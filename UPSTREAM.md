@@ -1,0 +1,101 @@
+# UPSTREAM.md
+
+This repository is a fork of `esp-mosaico/esp-mosaico-claw`, kept as a real git merge
+history (decision D-09), not a snapshot. This file is the single record of what is
+pinned, what must not be bumped, and which files owned by upstream carry a local edit.
+
+`python3 tools/ci/check_fork.py` reads this file and fails on drift. Do not reformat the
+two tables below: the check parses them by their header rows.
+
+## Pins
+
+Every row needs all three cells filled. Row order does not matter. A component may appear
+once.
+
+| component | pin | where enforced |
+| --- | --- | --- |
+| esp-mosaico-claw | 1074bac0b11b23c27d2b9953c7205b57122d62be | check_fork.py: base of `git diff --name-only PIN..HEAD`; project version 0.8.1 (`CMakeLists.txt`) |
+| esp-claw | 50072775cfa20d7ce25a9b27591d9d7c8b9dbab5 | check_fork.py: gitlink `third-party/esp-claw` in HEAD |
+| esp-mosaico-utils | be151ae047014e79a9c7ae0092dd203844499003 | check_fork.py: gitlink `third-party/esp-mosaico-utils` in HEAD |
+| esp-mosaico-bsp (modules) | bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a | check_fork.py: `version:` prefix in `components/mosaico_camera_service/idf_component.yml` and `components/mosaic_ui/idf_component.yml` |
+| esp-mosaico-bsp (spi_nand_flash) | 841f6245850e84ec210ec1818db148e9c3172e4e | check_fork.py: `version:` prefix in `boards/esp_mosaico/board_devices.yaml` |
+| esp-idf | 2b10d1278a547f5dc92efbe516144b4ae85f80cb | check_fork.py: Base-commit header of `tools/esp-idf-release-v6.2-spi2-sct-fix.patch`; build container and patch-applied assertion in 01-19 |
+| container | sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d | not yet enforced: the CI workflow and build recipe arrive in 01-19. Image `espressif/idf:release-v6.2`; the IDF commit inside it is unverified until 01-19 |
+| spi2-sct-fix patch base | 2b10d1278a547f5dc92efbe516144b4ae85f80cb | check_fork.py: must equal the esp-idf row and the patch header |
+| esp_board_manager | ~0.6.2 | not yet enforced: upstream manifest says `^0.6` (`main/idf_component.yml`); the tightening and `dependencies.lock` arrive in 01-19 |
+| esp-sr | 2.6.1 | not yet enforced: not in the tree before Phase 2; recorded here so that nobody takes 2.6.2 |
+
+How the pins were checked on 2026-11-24: the esp-idf SHA is the tip of `release/v6.2` at
+that date (no `v6.2` tag exists); both esp-mosaico-bsp SHAs were fetched by full SHA from
+`github.com/esp-mosaico/esp-mosaico-bsp` and resolve to commits (the tree names them with
+7-character prefixes `bf64ec0` and `841f624`); the esp-claw and utils SHAs are the gitlinks
+of the pinned upstream commit.
+
+## Do not bump
+
+| component | stays at | reason |
+| --- | --- | --- |
+| esp-mosaico-utils | be151ae | C3: upstream HEAD `f58f4f9` moved `esp_mosaico_app_recovery` and `esp_mosaico_boot` from `esp-mosaico-vibe-mode/components/` to `mosaico-tools/components/` and added `firmware/recovery/`. `main/idf_component.yml` points at the old paths, so a bump breaks the build. |
+| esp-mosaico-bsp | bf64ec0 and 841f624, not `d1eef04` | C2: the `d1eef04` display fix lives in `components/esp-mosaico-bsp/onboard/display.c`, which this tree does not use (`CONFIG_BSP_DISPLAY_ENABLE=n` in `boards/esp_mosaico/sdkconfig.defaults.board`). The panel is configured in `boards/esp_mosaico/board_devices.yaml` with `psram_dma_direct: true`. |
+| esp-sr | 2.6.1, not 2.6.2 | 2.6.2 pins `esp-dl ==3.3.13` exactly, which clashes with the `~3.3.14` model packages. Unverified until `idf.py reconfigure` runs with both. |
+| esp_board_manager | ~0.6.2, not 0.7.x | 0.7.x requires `esp_codec_dev ^2.0.0-beta*`, which conflicts with the BSP and esp-claw (`~1.6`). |
+
+## Local edits to upstream-owned files
+
+An "upstream-owned" file is one that exists at the esp-mosaico-claw pin. Any such file that
+differs from the pin, or is deleted, must be listed here with a reason and the plan that
+did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not belong here.
+
+| path | reason | plan |
+| --- | --- | --- |
+| .gitignore | C6: removed the `dependencies.lock` line so the lock can be committed; added `/.local/` and `components/gen_bmgr_codes/` | 01-02 |
+| .github/workflows/build.yml | deleted: upstream job `Upload firmware` posts build output to a vendor firmware API with `FIRMWARE_API_URL` and `FIRMWARE_API_KEY` (Pitfall 9, T-01-07). Our own CI is `.github/workflows/ci.yml` | 01-02 |
+| tools/upload_firmware.py | deleted: the script that job ran | 01-02 |
+
+`.gitlab-ci.yml` and `.gitlab/` are left in place on purpose: GitHub ignores them and
+keeping them reduces merge conflicts. They contain no upload job.
+
+`.planning/` and `.claude/` are not part of the repository. They are excluded locally
+through `.git/info/exclude` (D-11), and check_fork.py fails if any tracked path starts with
+`.planning/` or `.local/`.
+
+## Update procedure
+
+Reversibility: costly. D-09 chose a merge-based fork; switching to a snapshot or a GitHub
+fork later rewrites shared history.
+
+1. Make sure the working tree is clean and CI is green on the current head.
+2. `git fetch upstream`. The `upstream` remote is fetch-only; its push URL is `DISABLED`.
+3. Choose one full 40-character SHA on upstream `master`. Never merge a branch name, so the
+   result is reproducible: `git merge <full-sha>`.
+4. Resolve conflicts in the files listed under "Local edits" first. Keep upstream's change
+   unless it removes one of our edits.
+5. Update every row in "Pins" that changed: the esp-mosaico-claw row, both gitlinks (check
+   `git submodule status`), the BSP SHAs and the patch Base-commit if upstream moved them.
+   Re-read "Do not bump" before accepting any dependency move.
+6. Run `git submodule update --init --recursive`, rebuild in the pinned container, and run
+   `python3 tools/ci/check_fork.py`. It must exit 0. Because the diff base is the
+   esp-mosaico-claw row, step 5 is what moves that base.
+7. Commit the table update together with the merge, or immediately after it.
+
+## Upstream behaviours to review in Phase 2
+
+Recorded now so they are not forgotten; none is changed in Phase 1.
+
+- `components/region_service`: looks up the country over HTTPS at
+  `https://gspe1-ssl.ls.apple.com/pep/gcc` (`CONFIG_REGION_SERVICE_GEOIP_URL`). A voice
+  satellite should not call a third-party geolocation service on its own.
+- `components/trial_provider`: contacts the vendor trial servers
+  `https://as.esp-claw.com` and `https://mosaico-asr.espressif.com.cn`
+  (`CONFIG_TRIAL_SERVER_URL_INTL`, `CONFIG_TRIAL_SERVER_URL_CN`) to obtain trial
+  credentials.
+- `sdkconfig.defaults:152`: `CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=n` lets the
+  WebSocket client follow a redirect to another host. A client that sends a bearer token
+  must not do that.
+
+## Facts found while planning
+
+- `project_identity.cmake` does not exist at utils pin `be151ae`; it appears only at utils
+  HEAD `f58f4f9`. There is nothing to patch for project identity at the pin.
+- `esp_mosaico_app_recovery` and `esp_mosaico_boot` are under
+  `esp-mosaico-vibe-mode/components/` at the pin, not under `mosaico-tools/components/`.
