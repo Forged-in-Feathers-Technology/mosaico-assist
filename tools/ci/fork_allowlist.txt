@@ -1,0 +1,46 @@
+# Paths this fork may add, change or delete relative to the esp-mosaico-claw pin
+# in UPSTREAM.md. tools/ci/check_fork.py rejects every other path in
+# `git diff --name-only PIN..HEAD`.
+#
+# One entry per line. Two forms only:
+#   - an exact path, matched whole (main/main.c does not allow main/main.c.orig)
+#   - a directory prefix ending in a slash (spikes/ does not allow spikes-old/).
+#     A single * may stand for one path segment inside the prefix:
+#     components/ma_*/ allows components/ma_memprobe/x.c but not components/mar_x/.
+#
+# A path that exists at the pin and is changed here must ALSO be listed in the
+# "Local edits to upstream-owned files" table of UPSTREAM.md.
+
+# Our own code, spikes and records (D-12)
+components/ma_*/
+spikes/
+docs/
+tools/ci/
+tools/host/
+tools/common/
+tools/board/
+
+# Our CI and records
+.github/workflows/ci.yml
+UPSTREAM.md
+LICENSES.md
+dependencies.lock
+requirements.lock
+.gitleaks.toml
+.gitleaks-baseline.json
+.mosaico.json
+
+# Upstream-owned files we expect to touch (each needs a row in UPSTREAM.md)
+.gitignore
+main/main.c
+main/CMakeLists.txt
+main/idf_component.yml
+sdkconfig.defaults
+README.md
+
+# Local-only project instructions; kept untracked through .git/info/exclude
+.claude/CLAUDE.md
+
+# Removed on purpose (vendor firmware upload, T-01-07)
+.github/workflows/build.yml
+tools/upload_firmware.py
