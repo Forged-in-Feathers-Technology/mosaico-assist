@@ -116,13 +116,13 @@ class Bench:
         (self.sysfs / "class/tty" / tty).mkdir()
         (self.sysfs / "class/tty" / tty / "device").symlink_to(interface)
         if link:
-            (self.byid / ("usb-Espressif_Test_%s-if00" % serial)).symlink_to(self.root / "dev" / tty)
+            name = "usb-Espressif_Test_%s%s-if00" % (serial, "" if self.devices == 1 else "_%d" % self.devices)
+            (self.byid / name).symlink_to(self.root / "dev" / tty)
         return bus
 
     def make_dump(self, table=None, tamper_b=False, mac=None):
         directory = self.root / "dump"
         directory.mkdir(mode=0o700)
-        image = bytearray()
         table = table if table is not None else encode_table(self.layout.partitions)
         key = hashlib.sha256(table).hexdigest()
         for name in ("a.bin", "b.bin"):
