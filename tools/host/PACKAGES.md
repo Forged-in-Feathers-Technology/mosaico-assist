@@ -1,0 +1,243 @@
+# Package legitimacy sheet
+
+Everything this phase installs, in one place, for the two blocking human checkpoints in
+plan 01-04 (host environments, npm). Written by plan 01-19 on 2026-11-24. **Nothing listed
+here has been installed**: no virtual environment, no `node_modules`, no downloaded wheel
+or tarball exists in the repository. The lock files were produced by `uv pip compile`,
+which only resolves; hashes come from the PyPI index and were then compared one by one
+with the PyPI JSON API (every hash in all three lock files appears among the digests of
+that exact release, and every file of each release has a hash). That comparison used a
+throwaway script that is not committed.
+
+The seam verdicts are the ones recorded in `01-RESEARCH.md` ("Package Legitimacy Audit").
+The seam rates a package SUS when its latest release is recent or its download count is
+unknown; the research found every flagged package long established, but each stays flagged
+until a human approves it. A package that research did not audit is marked ASSUMED.
+
+Lock files and the command that installs each (run these only after approval):
+
+| set | lock file | python floor | install command |
+| --- | --- | --- | --- |
+| container (firmware build) | `requirements.lock` | 3.10 | `python -m pip install --require-hashes --only-binary :all: -r requirements.lock` |
+| board host environment | `tools/host/requirements-board.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: --no-binary esptool -r tools/host/requirements-board.lock` |
+| HA host environment | `tools/host/requirements-ha.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: -r tools/host/requirements-ha.lock` |
+
+`--only-binary :all:` keeps pip from running any package's build code. The one exception is
+`esptool` 5.7.0, which PyPI publishes only as a source archive (no wheel yet); the board
+lock therefore needs `--no-binary esptool`, and installing it runs esptool's build backend
+once. `uv pip compile` also had to read esptool's sdist metadata to resolve it.
+pytest is not locked: every test in this repository is stdlib `unittest`.
+
+## 1. Container: firmware build
+
+The container image and the pip set that `tools/ci/build_inside.sh` installs with
+`--require-hashes`.
+
+| name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| espressif/idf (image, not a package) | `release-v6.2` | hub.docker.com/r/espressif/idf | not verified (Espressif Docker Hub organisation) | tag pushed 2026-11-15T20:54:57Z | not covered by the seam | image | digest `sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d`, read from the Docker Hub API by the research; the IDF commit inside is **not yet verified** (01-04) |
+
+| name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| esp-bmgr-assist | 0.8.4 | https://pypi.org/project/esp-bmgr-assist/0.8.4/ | github.com/espressif/esp-board-manager/tree/main/tools/esp_bmgr_assist | 2026-11-03 | ASSUMED (not audited by the seam) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+| esp-gsp-tools | 0.1.2 | https://pypi.org/project/esp-gsp-tools/0.1.2/ | none listed on PyPI (author field: Espressif Systems) | 2026-10-10 | ASSUMED (not audited by the seam) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+| idf-component-manager | 3.1.2 | https://pypi.org/project/idf-component-manager/3.1.2/ | github.com/espressif/idf-component-manager.git | 2026-09-02 | ASSUMED (not audited by the seam) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+| pillow `; python_full_version < '3.11'` | 12.3.0 | https://pypi.org/project/pillow/12.3.0/ | python-pillow.github.io | 2026-07-01 | ASSUMED (not audited by the seam) | wheel | uv index digests, 87 hashes, all in PyPI JSON |
+| pillow `; python_full_version >= '3.11'` | 13.0.0 | https://pypi.org/project/pillow/13.0.0/ | python-pillow.org | 2026-10-16 | ASSUMED (not audited by the seam) | wheel | uv index digests, 83 hashes, all in PyPI JSON |
+| pyserial | 3.5 | https://pypi.org/project/pyserial/3.5/ | github.com/pyserial/pyserial | 2020-11-23 | SUS (unknown-downloads only) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+
+esp-gsp-tools needs a human look before approval. PyPI lists no source repository for it,
+and its PyPI summary reads "Resolve, verify, cache, and run pinned esp-gsp-tools releases",
+which suggests the package downloads and runs further code during the build. The baseline
+build keeps GSP on (Pitfall 5), so it runs. Inspect where it downloads from and whether it
+verifies what it runs, then decide.
+
+IDF registry components (`esp-sr`, `mcp-c-sdk`, `esp_websocket_client`, ...) are not pip
+packages and are not installed by this plan; they arrive with `dependencies.lock` from the
+first build.
+
+Transitive packages of `requirements.lock` (36 more, all hash-locked, none audited by the seam):
+
+| name | version | marker | upload date | wheel or sdist |
+| --- | --- | --- | --- | --- |
+| annotated-types | 0.8.0 |  | 2026-07-23 | wheel |
+| certifi | 2026.11.20 |  | 2026-11-20 | wheel |
+| cffi | 2.1.1 | `platform_python_implementation != 'PyPy'` | 2026-08-03 | wheel |
+| charset-normalizer | 3.5.3 |  | 2026-11-23 | wheel |
+| click | 8.5.1 |  | 2026-11-06 | wheel |
+| colorama | 0.4.6 | `sys_platform == 'win32'` | 2022-10-25 | wheel |
+| cryptography | 50.0.2 |  | 2026-09-30 | wheel |
+| esp-pylib | 1.2.1 |  | 2026-11-02 | wheel |
+| filelock | 4.1.0 | `python_full_version < '3.11'` | 2026-10-09 | wheel |
+| filelock | 4.3.1 | `python_full_version >= '3.11'` | 2026-11-23 | wheel |
+| idna | 3.20 |  | 2026-09-17 | wheel |
+| jsonref | 1.1.0 |  | 2023-01-16 | wheel |
+| markdown-it-py | 4.3.0 |  | 2026-11-10 | wheel |
+| mdurl | 0.1.2 |  | 2022-08-14 | wheel |
+| pathvalidate | 3.3.1 |  | 2025-06-15 | wheel |
+| psutil | 7.2.2 |  | 2026-01-28 | wheel |
+| pycparser | 3.11 | `python_full_version < '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-09 | wheel |
+| pycparser | 3.12 | `python_full_version >= '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
+| pydantic | 2.14.4 |  | 2026-11-19 | wheel |
+| pydantic-core | 2.50.5 |  | 2026-11-19 | wheel |
+| pydantic-settings | 2.15.0 | `python_full_version < '3.11'` | 2026-08-07 | wheel |
+| pydantic-settings | 2.16.3 | `python_full_version >= '3.11'` | 2026-11-13 | wheel |
+| pygments | 2.21.0 |  | 2026-08-17 | wheel |
+| pyparsing | 3.3.3 |  | 2026-09-20 | wheel |
+| python-dotenv | 1.2.4 |  | 2026-10-01 | wheel |
+| pyyaml | 6.0.4 |  | 2026-11-20 | wheel |
+| requests | 2.34.2 |  | 2026-05-14 | wheel |
+| requests-file | 3.0.1 |  | 2025-10-20 | wheel |
+| requests-toolbelt | 1.0.0 |  | 2023-05-01 | wheel |
+| rich | 15.0.0 |  | 2026-04-12 | wheel |
+| rich-click | 1.9.9 |  | 2026-09-05 | wheel |
+| ruamel-yaml | 0.19.1 |  | 2026-01-02 | wheel |
+| truststore | 0.10.5 |  | 2026-10-12 | wheel |
+| typing-extensions | 4.16.0 |  | 2026-07-02 | wheel |
+| typing-inspection | 0.4.5 |  | 2026-11-04 | wheel |
+| urllib3 | 2.8.0 |  | 2026-09-15 | wheel |
+
+## 2. Board host environment (flashing tool, isolated from section 3)
+
+| name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| esptool | 5.7.0 | https://pypi.org/project/esptool/5.7.0/ | github.com/espressif/esptool | 2026-11-24 | SUS (too-new: 5.7.0 is 2026-11-24) | sdist only | uv index digests, 1 hashes, all in PyPI JSON |
+| pyserial | 3.5 | https://pypi.org/project/pyserial/3.5/ | github.com/pyserial/pyserial | 2020-11-23 | SUS (unknown-downloads only) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+
+Transitive packages of `tools/host/requirements-board.lock`:
+
+| name | version | marker | upload date | wheel or sdist |
+| --- | --- | --- | --- | --- |
+| cffi | 2.1.1 | `platform_python_implementation != 'PyPy'` | 2026-08-03 | wheel |
+| click | 8.5.1 |  | 2026-11-06 | wheel |
+| colorama | 0.4.6 | `sys_platform == 'win32'` | 2022-10-25 | wheel |
+| cryptography | 50.0.2 |  | 2026-09-30 | wheel |
+| esp-pylib | 1.2.1 |  | 2026-11-02 | wheel |
+| intelhex | 2.3.0 |  | 2020-10-20 | wheel |
+| markdown-it-py | 4.3.0 |  | 2026-11-10 | wheel |
+| mdurl | 0.1.2 |  | 2022-08-14 | wheel |
+| pycparser | 3.12 | `implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
+| pygments | 2.21.0 |  | 2026-08-17 | wheel |
+| pyyaml | 6.0.4 |  | 2026-11-20 | wheel |
+| reedsolo | 1.7.0 |  | 2023-01-17 | wheel |
+| rich | 15.0.0 |  | 2026-04-12 | wheel |
+| rich-click | 1.9.9 |  | 2026-09-05 | wheel |
+| websockets | 17.4 |  | 2026-10-30 | wheel |
+
+## 3. Home Assistant host environment (capture and Wyoming spikes)
+
+| name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| mcp | 2.3.0 | https://pypi.org/project/mcp/2.3.0/ | modelcontextprotocol.io | 2026-10-02 | SUS (unknown-downloads) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+| websockets | 17.4 | https://pypi.org/project/websockets/17.4/ | github.com/python-websockets/websockets | 2026-10-30 | SUS (too-new, unknown-downloads) | wheel | uv index digests, 154 hashes, all in PyPI JSON |
+| wyoming | 1.10.2 | https://pypi.org/project/wyoming/1.10.2/ | github.com/OHF-voice/wyoming | 2026-08-27 | SUS (too-new, unknown-downloads) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
+| zeroconf | 0.154.0 | https://pypi.org/project/zeroconf/0.154.0/ | github.com/python-zeroconf/python-zeroconf (from PyPI metadata; the seam found none) | 2026-11-06 | SUS (too-new, unknown-downloads, no-repository) | wheel | uv index digests, 71 hashes, all in PyPI JSON |
+
+`mcp` 2.3.0 is the same pin as Home Assistant's own `mcp_server` manifest; `wyoming`
+1.10.2 is HA's pin (PyPI latest is 1.11.0).
+
+Transitive packages of `tools/host/requirements-ha.lock`:
+
+| name | version | marker | upload date | wheel or sdist |
+| --- | --- | --- | --- | --- |
+| annotated-types | 0.8.0 |  | 2026-07-23 | wheel |
+| anyio | 4.16.0 |  | 2026-11-01 | wheel |
+| attrs | 26.1.0 |  | 2026-03-19 | wheel |
+| cffi | 2.1.1 | `platform_python_implementation != 'PyPy'` | 2026-08-03 | wheel |
+| click | 8.5.1 | `sys_platform != 'emscripten'` | 2026-11-06 | wheel |
+| cryptography | 50.0.2 |  | 2026-09-30 | wheel |
+| h11 | 0.16.0 | `sys_platform != 'emscripten'` | 2025-04-24 | wheel |
+| httpcore2 | 2.16.2 | `sys_platform != 'emscripten'` | 2026-11-16 | wheel |
+| httpx2 | 2.16.2 |  | 2026-11-16 | wheel |
+| httpx2-jsfetch | 1.0 | `python_full_version >= '3.12' and sys_platform == 'emscripten'` | 2026-08-07 | wheel |
+| idna | 3.20 |  | 2026-09-17 | wheel |
+| ifaddr | 0.2.0 |  | 2022-06-15 | wheel |
+| jsonschema | 4.26.0 |  | 2026-01-07 | wheel |
+| jsonschema-specifications | 2025.9.1 |  | 2025-09-08 | wheel |
+| mcp-types | 2.3.0 |  | 2026-10-02 | wheel |
+| opentelemetry-api | 1.45.2 |  | 2026-10-29 | wheel |
+| pycparser | 3.12 | `implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
+| pydantic | 2.14.4 |  | 2026-11-19 | wheel |
+| pydantic-core | 2.50.5 |  | 2026-11-19 | wheel |
+| pyjwt | 2.15.1 |  | 2026-09-28 | wheel |
+| python-multipart | 0.0.34 |  | 2026-11-16 | wheel |
+| pywin32 | 312 | `sys_platform == 'win32'` | 2026-06-04 | wheel |
+| referencing | 0.37.0 |  | 2025-10-13 | wheel |
+| rpds-py | 2026.9.1 |  | 2026-10-04 | wheel |
+| sse-starlette | 3.7.1 |  | 2026-11-22 | wheel |
+| starlette | 1.10.0 |  | 2026-10-24 | wheel |
+| truststore | 0.10.5 | `sys_platform != 'emscripten'` | 2026-10-12 | wheel |
+| typing-extensions | 4.16.0 |  | 2026-07-02 | wheel |
+| typing-inspection | 0.4.5 |  | 2026-11-04 | wheel |
+| uvicorn | 0.54.0 | `sys_platform != 'emscripten'` | 2026-09-25 | wheel |
+
+## 4. npm (web-flasher spike, installed in 01-04 after approval)
+
+Read with `npm view` (read-only) on 2026-11-24. Registry: https://registry.npmjs.org/.
+
+| name | version | registry URL | source repository | published | seam verdict | `dist.integrity` | lifecycle scripts that run on install |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| esp-web-tools | 10.5.2 | https://www.npmjs.com/package/esp-web-tools/v/10.5.2 | github.com/esphome/esp-web-tools | 2026-11-12T18:14:25Z | SUS (too-new: 10.5.2 on 2026-11-12) | `sha512-i5qsHv1bnrb/9gmKEN7qIaDTMOMy6OctrgFVXStrU2s79erY2Z7IKydveNk0eDhQTarfwyR4eXspOUIF6kYawg==` | none (`prepublishOnly` runs only when the maintainers publish) |
+| esptool-js | 0.7.1 | https://www.npmjs.com/package/esptool-js/v/0.7.1 | github.com/espressif/esptool-js | 2026-11-02T08:23:15Z | SUS (too-new: 0.7.1 on 2026-11-02) | `sha512-vw1isT5ROHgpRmMG3y6B81dceeZ7O1WhF1x05qFbAlH8N0N/pOQqODzJLA+36lCbOXCw06iA4CWctyrQQ7VeSA==` | none from the registry tarball (`prepare` = `npm run build` runs only for git or local installs, `prepublishOnly` only at publish) |
+
+Version conflict, resolved: SUMMARY and STACK mention esp-web-tools 10.5.3, and research
+says 10.5.2. `npm view esp-web-tools` on 2026-11-24 returned `dist-tags.latest` = 10.5.2,
+published 2026-11-12T18:14:25Z, and the version list ends at 10.5.2: **no 10.5.3 has been
+published**. Decision: pin **10.5.2**, with esptool-js 0.7.1 (`dist-tags.latest` = 0.7.1,
+published 2026-11-02; 0.7.0 is 2026-09-21).
+
+Direct dependencies (ranges as published; newest version satisfying the range today, from
+`npm view`; `dist.integrity` in the install's `package-lock.json` is what 01-04 must check):
+
+| depends | range | newest satisfying today | `dist.integrity` | install-time scripts |
+| --- | --- | --- | --- | --- |
+| esp-web-tools -> lit | ^3.2.1 | 3.3.3 | `sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==` | none reported |
+| esp-web-tools -> tslib | ^2.8.1 | 2.9.1 | `sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==` | none reported |
+| esp-web-tools -> esptool-js | ^0.7.0 | 0.7.1 | see above | none from the registry |
+| esp-web-tools -> @material/web | ^2.5.0 | 2.5.0 | `sha512-x2Uovyq8E/Zc1xHXd9s1eBMXF5pMHVAt70pISKd0fL3Ajj4L6zQaQUY/awcfR2RDAMKXC7i4+vr0arv1YaOR/g==` | none reported |
+| esp-web-tools -> @improv-wifi/serial-sdk | 3.0.0 | 3.0.0 | `sha512-XU3ferx91w97AgW6K9wCXtBlg3N4umzZEKYhumdiNMzwZy9YqDOQH/QcinpJ3p34ykrft6EQTykfAs+uDPzjgw==` | none reported |
+| esptool-js -> pako | ^2.1.0 | 2.2.0 | `sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==` | none reported |
+| esptool-js -> atob-lite | ^2.0.0 | 2.0.0 | `sha512-LEeSAWeh2Gfa2FtlQE1shxQ8zi5F9GHarrGKz08TMdODD5T4eH6BMsvtnhbWZ+XQn+Gb6om/917ucvRu7l7ukw==` | none reported |
+
+Second-level dependencies (`lit-html`, `lit-element`, `@lit/reactive-element`, `@lit/context`)
+are ranges that npm resolves at install time and are not listed here. The npm install in
+01-04 must use a committed `package-lock.json` (`npm ci`) and `--ignore-scripts`, and the
+reviewer should read the resolved tree before the first install.
+
+## 5. Vendor Iris host lock (not ours, not hashed)
+
+`third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/requirements.lock` (30
+lines, versions pinned, **no hashes**). The vendor tool `mosaico.py` (function
+`ensure_iris_tools` in `mosaico-tools/tools/mosaico_cli/gateway.py`) creates a virtual
+environment and runs `pip install --requirement` on that file by itself the first time a
+Gateway is started, without `--require-hashes`. This plan does not change it (it is
+pinned upstream code, see `UPSTREAM.md`). Treat the first `mosaico.py iris ...` call as a
+package install and approve it as such.
+
+| name | version for Python >= 3.10 |
+| --- | --- |
+| aiohappyeyeballs | 2.7.1 |
+| aiohttp | 3.14.3 |
+| aiosignal | 1.4.0 |
+| async-timeout | 5.0.1 (only Python < 3.11) |
+| attrs | 26.1.0 |
+| cffi | 2.1.1 |
+| cryptography | 46.0.7 |
+| frozenlist | 1.8.0 |
+| idna | 3.19 |
+| ifaddr | 0.2.0 |
+| multidict | 6.7.1 |
+| propcache | 0.5.2 |
+| pycparser | 3.0 |
+| pyserial | 3.5 |
+| typing_extensions | 4.16.0 |
+| yarl | 1.24.5 |
+| zeroconf | 0.151.3 |
+
+The file also carries older versions for Python < 3.10 (aiohttp 3.10.11, zeroconf 0.136.2 and others).
+
+## Approvals
+
+(empty; filled in by plan 01-04. One entry per checkpoint: date, who approved, which lock
+file and hash set, and any package that was refused.)
+
