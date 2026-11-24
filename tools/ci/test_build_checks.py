@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Tests for check_patch_applied.sh, check_lock_unchanged.sh and docker_build.sh's build lock.
+"""Tests for the build checks and the build recipe (no docker, network or ESP-IDF needed).
 
-Every script is copied into a throwaway tree (tools/ci/ and tools/host/ under a temporary
-directory) so that it resolves its tree root there. No test needs docker, a network or
-an ESP-IDF checkout: the IDF tree is a tiny git repository with a one-line patch.
+check_patch_applied.sh, check_lock_unchanged.sh, build_manifest.py, the early refusals of
+build_inside.sh and the lock, clone and refusal paths of docker_build.sh (run with
+--prepare-only, which stops before docker). Every script is copied into a throwaway tree
+so that it resolves its tree root there. The IDF tree is a tiny git repository with a
+one-line patch; the "main checkout" of the docker_build tests is a temporary repository
+with one temporary submodule.
 """
 import fcntl
+import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -306,6 +313,316 @@ class LockCases(TreeCase):
         self.assertEqual(r.returncode, 1, combined(r))
         self.assertIn("more changed lines", combined(r))
         self.assertEqual(combined(r).count("::error file=dependencies.lock"), 30)
+
+
+class ManifestCases(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.build = self.root / "build-ci"
+        self.build.mkdir()
+        for name, data in (("boot.bin", b"b" * 10), ("app.bin", b"a" * 20), ("ui.bin", b"u" * 30), ("sys.bin", b"s" * 40), ("otadata.bin", b"o" * 8)):
+            (self.build / name).write_bytes(data)
+        (self.root / "dependencies.lock").write_text("dependencies: {}\n", encoding="utf-8")
+        self.flasher = {
+            "flash_files": {"0x210000": "app.bin", "0x2000": "boot.bin", "0x9000": "otadata.bin", "0x9e0000": "ui.bin", "0xd00000": "sys.bin"},
+            "app": {"offset": "0x210000", "file": "app.bin", "encrypted": "false"},
+            "ui_apps": {"offset": "0x9e0000", "file": "ui.bin", "encrypted": "false"},
+            "system": {"offset": "0xd00000", "file": "sys.bin", "encrypted": "false"},
+        }
+        (self.build / "flasher_args.json").write_text(json.dumps(self.flasher), encoding="utf-8")
+        (self.build / "project_description.json").write_text(
+            json.dumps({"project_name": "Mosaico-Claw", "project_version": "0.8.1", "target": "esp32s31"}), encoding="utf-8")
+        self.out = self.root / "m.json"
+
+    def run_manifest(self, *extra):
+        return subprocess.run([sys.executable, "-I", str(HERE / "build_manifest.py"), str(self.build),
+                               "--out", str(self.out), "--image-digest", "sha256:abc",
+                               "--idf-commit", "2b10d12", "--component-manager", "3.1.2", *extra],
+                              capture_output=True, text=True)
+
+    def test_manifest_records_inputs_sizes_and_hashes(self):
+        r = self.run_manifest()
+        self.assertEqual(r.returncode, 0, combined(r))
+        m = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(m["image_digest"], "sha256:abc")
+        self.assertEqual(m["idf_commit"], "2b10d12")
+        self.assertEqual(m["component_manager_version"], "3.1.2")
+        self.assertEqual((m["app"]["size"], m["ui_apps"]["size"], m["system"]["size"]), (20, 30, 40))
+        self.assertEqual(m["app"]["sha256"], hashlib.sha256(b"a" * 20).hexdigest())
+        self.assertEqual(set(m["flash_files"]), {"0x2000", "0x9000", "0x210000", "0x9e0000", "0xd00000"})
+        self.assertEqual(m["flash_files"]["0x9000"]["size"], 8)
+        self.assertEqual(len(m["dependencies_lock_sha256"]), 64)
+
+    def test_missing_image_file_is_an_error_and_no_manifest_is_written(self):
+        (self.build / "ui.bin").unlink()
+        r = self.run_manifest()
+        self.assertEqual(r.returncode, 1, combined(r))
+        self.assertIn("missing", combined(r))
+        self.assertFalse(self.out.exists())
+
+    def test_missing_flasher_args_is_an_error(self):
+        (self.build / "flasher_args.json").unlink()
+        r = self.run_manifest()
+        self.assertEqual(r.returncode, 1, combined(r))
+
+    def test_irisfw_is_recorded(self):
+        bundle = self.root / "Mosaico-Claw-system-update.irisfw"
+        bundle.write_bytes(b"z" * 5)
+        r = self.run_manifest("--irisfw", str(bundle))
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual(json.loads(self.out.read_text(encoding="utf-8"))["irisfw"]["size"], 5)
+
+
+class BuildInsideCases(TreeCase):
+    """The refusals of build_inside.sh that come before anything is installed."""
+
+    def setUp(self):
+        super().setUp()
+        shutil.copy(HERE / "build_inside.sh", self.tree / "tools/ci/build_inside.sh")
+        self.script = self.tree / "tools/ci/build_inside.sh"
+        self.idf = self.tmp / "idf"
+        self.idf.mkdir()
+        git(self.idf, "init", "-q")
+        (self.idf / "x").write_text("x\n", encoding="utf-8")
+        git(self.idf, "add", "x")
+        git(self.idf, "commit", "-q", "-m", "not the pinned commit")
+
+    def test_wrong_idf_commit_exits_20(self):
+        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        self.assertEqual(r.returncode, 20, combined(r))
+        self.assertIn("expected 2b10d1278a547f5dc92efbe516144b4ae85f80cb", combined(r))
+        self.assertFalse((self.tree / "build-ci").exists(), "nothing may be created before the IDF check")
+
+    def test_idf_path_unset_exits_2(self):
+        r = run_script(self.script, "build-ci")
+        self.assertEqual(r.returncode, 2, combined(r))
+        self.assertIn("IDF_PATH", combined(r))
+
+    def test_non_empty_build_dir_exits_22(self):
+        (self.tree / "build-ci").mkdir()
+        (self.tree / "build-ci" / "old.txt").write_text("x", encoding="utf-8")
+        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        self.assertEqual(r.returncode, 22, combined(r))
+        self.assertIn("not empty", combined(r))
+
+    def test_empty_existing_build_dir_is_allowed_to_reach_the_idf_check(self):
+        (self.tree / "build-ci").mkdir()
+        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        self.assertEqual(r.returncode, 20, combined(r))
+
+    def test_usage_errors_exit_2(self):
+        for args in ([], ["/abs"], ["../up"], ["build-ci", "/abs"], ["build-ci", "../p"], ["build-ci", "proj", "extra"]):
+            r = run_script(self.script, *args, env_extra={"IDF_PATH": str(self.idf)})
+            self.assertEqual(r.returncode, 2, "%r: %s" % (args, combined(r)))
+
+
+class DockerBuildCases(unittest.TestCase):
+    """docker_build.sh up to the point where docker would start (--prepare-only)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.local = self.tmp / "local"
+        # A tiny submodule and a main checkout that uses it, built with real git.
+        sub = self.tmp / "sub"
+        sub.mkdir()
+        git(sub, "init", "-q")
+        (sub / "lib.c").write_text("int lib;\n", encoding="utf-8")
+        git(sub, "add", "lib.c")
+        git(sub, "commit", "-q", "-m", "lib")
+        self.main = self.tmp / "main"
+        (self.main / "tools/host").mkdir(parents=True)
+        git(self.main, "init", "-q")
+        shutil.copy(HERE.parent / "host/docker_build.sh", self.main / "tools/host/docker_build.sh")
+        (self.main / "CMakeLists.txt").write_text("project(x)\n", encoding="utf-8")
+        (self.main / "profile.cmake").write_text("# profile\n", encoding="utf-8")
+        git(self.main, "add", "-A")
+        git(self.main, "commit", "-q", "-m", "base")
+        git(self.main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "third-party/sub")
+        git(self.main, "commit", "-q", "-m", "submodule")
+        self.script = self.main / "tools/host/docker_build.sh"
+        # These tests must never reach a real docker, even if the script under test is
+        # broken: a stub first in PATH records the call and fails.
+        self.fakebin = self.tmp / "fakebin"
+        self.fakebin.mkdir()
+        self.docker_calls = self.tmp / "docker-calls"
+        stub = self.fakebin / "docker"
+        stub.write_text('#!/bin/sh\necho "$@" >> "%s"\nexit 97\n' % self.docker_calls, encoding="utf-8")
+        stub.chmod(0o755)
+        self.addCleanup(self.assert_docker_untouched)
+
+    expect_docker = False
+
+    def recording_docker(self, run_status=0):
+        """A stub that records every call; `docker run` of the build image exits run_status."""
+        self.expect_docker = True
+        stub = self.fakebin / "docker"
+        stub.write_text(
+            '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n'
+            'case "$*" in *"--entrypoint chown"*) exit 0;; "info") exit 0;; esac\n'
+            'case "$1" in run) exit %d;; esac\nexit 0\n' % (self.docker_calls, run_status), encoding="utf-8")
+        stub.chmod(0o755)
+
+    def assert_docker_untouched(self):
+        if not self.expect_docker and self.docker_calls.exists():
+            self.fail("docker_build.sh called docker: %s" % self.docker_calls.read_text(encoding="utf-8"))
+
+    def run_build(self, *args):
+        return run_script(self.script, *args, cwd=self.main, env_extra={
+            "MA_LOCAL_DIR": str(self.local),
+            "PATH": "%s:%s" % (self.fakebin, os.environ["PATH"]),
+        })
+
+    def test_lock_held_exits_21_before_anything_else(self):
+        self.local.mkdir()
+        with open(self.local / "build.lock", "w") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            r = self.run_build("one", "--prepare-only")
+        self.assertEqual(r.returncode, 21, combined(r))
+        self.assertIn("build.lock", combined(r))
+        self.assertFalse((self.local / "build").exists(), "no clone, no log, no label directory while the lock is held")
+
+    def test_lock_is_released_when_the_build_ends(self):
+        self.assertEqual(self.run_build("one", "--prepare-only").returncode, 0)
+        self.assertEqual(self.run_build("two", "--prepare-only").returncode, 0)
+
+    def test_prepare_clones_the_commit_with_submodule_and_writes_a_log(self):
+        r = self.run_build("one", "--prepare-only")
+        self.assertEqual(r.returncode, 0, combined(r))
+        src = self.local / "build/one/src"
+        self.assertEqual(git(src, "rev-parse", "HEAD").strip(), git(self.main, "rev-parse", "HEAD").strip())
+        self.assertTrue((src / "third-party/sub/lib.c").is_file())
+        self.assertEqual(git(src, "remote").strip(), "", "the clone must have no remote")
+        self.assertTrue((self.local / "build/one.log").is_file())
+        self.assertIn("prepared", (self.local / "build/one.log").read_text(encoding="utf-8"))
+        self.assertEqual(oct((self.local).stat().st_mode & 0o777), "0o700")
+
+    def test_clone_is_self_contained(self):
+        # The container sees only the clone: no alternates pointing at the host checkout
+        # (--dissociate) and no hard links to its objects (--no-local).
+        self.assertEqual(self.run_build("one", "--prepare-only").returncode, 0)
+        src = self.local / "build/one/src"
+        for gitdir in (src / ".git", Path(git(src / "third-party/sub", "rev-parse", "--absolute-git-dir").strip())):
+            self.assertFalse((gitdir / "objects/info/alternates").exists(), gitdir)
+            linked = [str(f) for f in (gitdir / "objects").rglob("*") if f.is_file() and f.stat().st_nlink > 1]
+            self.assertEqual(linked, [], "objects hard-linked to another repository")
+
+    def test_uncommitted_changes_are_not_built_and_the_user_is_told(self):
+        (self.main / "CMakeLists.txt").write_text("project(changed)\n", encoding="utf-8")
+        r = self.run_build("one", "--prepare-only")
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertIn("uncommitted changes", combined(r))
+        self.assertEqual((self.local / "build/one/src/CMakeLists.txt").read_text(encoding="utf-8"), "project(x)\n")
+
+    def test_existing_label_exits_23_and_replace_overwrites(self):
+        self.assertEqual(self.run_build("one", "--prepare-only").returncode, 0)
+        marker = self.local / "build/one/marker"
+        marker.write_text("x", encoding="utf-8")
+        r = self.run_build("one", "--prepare-only")
+        self.assertEqual(r.returncode, 23, combined(r))
+        self.assertTrue(marker.exists(), "a refused build must not touch the existing label")
+        r = self.run_build("one", "--prepare-only", "--replace")
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertFalse(marker.exists())
+
+    def test_ref_is_resolved_and_a_bad_ref_exits_24(self):
+        first = git(self.main, "rev-parse", "HEAD~1").strip()
+        r = self.run_build("old", "--prepare-only", "--ref", first)
+        self.assertEqual(r.returncode, 0, combined(r))
+        self.assertEqual(git(self.local / "build/old/src", "rev-parse", "HEAD").strip(), first)
+        r = self.run_build("bad", "--prepare-only", "--ref", "no-such-ref")
+        self.assertEqual(r.returncode, 24, combined(r))
+
+    def test_profile_and_project_must_exist_in_the_clone(self):
+        r = self.run_build("p1", "--prepare-only", "--profile", "profile.cmake")
+        self.assertEqual(r.returncode, 0, combined(r))
+        r = self.run_build("p2", "--prepare-only", "--profile", "missing.cmake")
+        self.assertEqual(r.returncode, 24, combined(r))
+        r = self.run_build("p3", "--prepare-only", "--project", "spikes/none")
+        self.assertEqual(r.returncode, 24, combined(r))
+
+    def test_usage_errors_exit_2(self):
+        for args in ([], ["bad/label"], ["x", "--bogus"], ["x", "--ref"], ["x", "--profile", "/etc/passwd"],
+                     ["x", "--project", "../up"], [".hidden"]):
+            r = self.run_build(*args)
+            self.assertEqual(r.returncode, 2, "%r: %s" % (args, combined(r)))
+        self.assertFalse((self.local / "build").exists())
+
+    def test_docker_command_line(self):
+        self.recording_docker()
+        r = self.run_build("one", "--profile", "profile.cmake", "--", "-DFOO=bar")
+        self.assertEqual(r.returncode, 0, combined(r))
+        calls = self.docker_calls.read_text(encoding="utf-8").splitlines()
+        run = [c for c in calls if c.startswith("run") and "--entrypoint" not in c]
+        chown = [c for c in calls if "--entrypoint chown" in c]
+        self.assertEqual(len(run), 1, calls)
+        self.assertEqual(len(chown), 1, calls)
+        src = str(self.local / "build/one/src")
+        line = run[0]
+        image = "espressif/idf@sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d"
+        for part in ("--user 0:0", "--volume %s:/work" % src, "--workdir /work",
+                     "--volume ma-idf-component-cache:/cache", "--env MA_IMAGE_DIGEST=sha256:0e714292",
+                     "--security-opt no-new-privileges"):
+            self.assertIn(part, line)
+        self.assertTrue(line.endswith("%s bash tools/ci/build_inside.sh build-ci -- -DFOO=bar "
+                                      "-DESP_MOSAICO_BUILD_PROFILE=profile.cmake" % image), line)
+        self.assertIn("%s:/work %s -R %d:%d /work" % (src, image, os.getuid(), os.getgid()), chown[0])
+        self.assertLess(calls.index(run[0]), calls.index(chown[0]), "files must be handed back after the build")
+
+    def test_project_mode_passes_the_project_to_the_container(self):
+        (self.main / "spikes/s1").mkdir(parents=True)
+        (self.main / "spikes/s1/CMakeLists.txt").write_text("project(s1)\n", encoding="utf-8")
+        git(self.main, "add", "spikes")
+        git(self.main, "commit", "-q", "-m", "spike")
+        self.recording_docker()
+        r = self.run_build("sp", "--project", "spikes/s1")
+        self.assertEqual(r.returncode, 0, combined(r))
+        run = [c for c in self.docker_calls.read_text(encoding="utf-8").splitlines()
+               if c.startswith("run") and "--entrypoint" not in c]
+        self.assertTrue(run[0].endswith("bash tools/ci/build_inside.sh build-ci spikes/s1"), run[0])
+
+    def test_failed_container_passes_its_status_on_and_still_hands_files_back(self):
+        for status in (20, 22, 1):
+            self.docker_calls.unlink(missing_ok=True)
+            self.recording_docker(run_status=status)
+            r = self.run_build("f%d" % status)
+            self.assertEqual(r.returncode, status, combined(r))
+            self.assertIn("--entrypoint chown", self.docker_calls.read_text(encoding="utf-8"))
+            self.assertNotIn("docker_build: OK", combined(r))
+
+    def test_results_are_copied_next_to_the_clone(self):
+        # A stub that writes what build_inside.sh would have written into the mounted clone.
+        self.expect_docker = True
+        stub = self.fakebin / "docker"
+        stub.write_text(
+            '#!/bin/sh\ncase "$*" in *"--entrypoint chown"*) exit 0;; "info") exit 0;; esac\n'
+            'src=""; for a in "$@"; do case "$a" in *:/work) src="${a%%:/work}";; esac; done\n'
+            'mkdir -p "$src/build-ci/artifacts"; echo log > "$src/build-ci/build.log"\n'
+            'echo m > "$src/build-ci/build-manifest.json"; echo f > "$src/build-ci/flasher_args.json"\n'
+            'echo app > "$src/build-ci/artifacts/app.bin"\nexit 0\n', encoding="utf-8")
+        stub.chmod(0o755)
+        r = self.run_build("res")
+        self.assertEqual(r.returncode, 0, combined(r))
+        out = self.local / "build/res"
+        for name in ("build.log", "build-manifest.json", "flasher_args.json", "app.bin"):
+            self.assertTrue((out / name).is_file(), name)
+
+    def test_script_text_pins_the_image_and_grants_no_extra_access(self):
+        text = (HERE.parent / "host/docker_build.sh").read_text(encoding="utf-8")
+        self.assertIn("0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d", text)
+        self.assertNotIn("--device", text)
+        self.assertNotIn("--privileged", text)
+        self.assertNotIn("--net=host", text)
+        self.assertNotIn("--network host", text)
+        self.assertNotIn("$HOME", text)
+        self.assertNotIn("/home/", text)
+        mounts = re.findall(r"(?:--volume|\s-v)\s+(\S+:\S+)", text)
+        # clone for the chown, clone for the build, component cache: nothing else
+        self.assertEqual(mounts, ['"$SRC:/work"', '"$SRC:/work"', "ma-idf-component-cache:/cache"])
+        self.assertIn("no-new-privileges", text)
 
 
 if __name__ == "__main__":

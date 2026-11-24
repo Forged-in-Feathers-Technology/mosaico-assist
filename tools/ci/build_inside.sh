@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# The one build recipe, run inside the pinned espressif/idf container. docker_build.sh
+# runs it for a local build and the CI "build" job runs it unchanged, so a green CI build
+# and a local build mean the same thing.
+#
+# What the recipe refuses to do silently (each one was a way for the research to find a
+# build that "worked" and was wrong):
+#   - build on another ESP-IDF commit than the pinned one              (exit 20)
+#   - install a Python package that is not pinned by hash in requirements.lock
+#   - build over a non-empty build directory: CMake would not configure again, the log
+#     would not contain the patch lines and the patch check would prove nothing (exit 22)
+#   - carry on after the SPI2 SCT-DMA patch was skipped (CMake only warns)
+#     -> check_patch_applied.sh
+#   - finish while dependencies.lock differs from the committed one
+#     -> check_lock_unchanged.sh
+#
+#   tools/ci/build_inside.sh BUILD_DIR [PROJECT_DIR] [-- IDF_PY_GLOBAL_ARGS...]
+#
+# Run as root from anywhere; it changes into the tree root (the directory above tools/).
+# BUILD_DIR is relative to the tree root. Without PROJECT_DIR it builds the product: the
+# board manager step, the build and the .irisfw bundle. With PROJECT_DIR (relative to
+# the tree root) it builds that standalone project only: no board manager step, no
+# bundle; flasher_args.json and the app image are copied to BUILD_DIR/artifacts/.
+# Extra arguments after `--` are idf.py global options (for example
+# -DESP_MOSAICO_BUILD_PROFILE=FILE) and go before every idf.py subcommand.
+#
+# MOSAICO_APP_PROJECT_ID is deliberately not passed: it is not defined anywhere under
+# third-party/esp-mosaico-utils at the pinned commit (searched when this was written),
+# so the flag would do nothing. If an upstream bump adds it, add it here and pin a value.
+#
+# Output: BUILD_DIR/build.log, BUILD_DIR/build-manifest.json and, for the product,
+# BUILD_DIR/Mosaico-Claw-system-update.irisfw.
+set -euo pipefail
+
+IDF_COMMIT_EXPECTED="2b10d1278a547f5dc92efbe516144b4ae85f80cb"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+usage() {
+    echo "usage: $0 BUILD_DIR [PROJECT_DIR] [-- IDF_PY_GLOBAL_ARGS...]" >&2
+    exit 2
+}
+
+[[ $# -ge 1 ]] || usage
+BUILD_DIR="$1"
+shift
+PROJECT_DIR=""
+if [[ $# -gt 0 && "$1" != "--" ]]; then
+    PROJECT_DIR="$1"
+    shift
+fi
+IDF_ARGS=()
+if [[ $# -gt 0 ]]; then
+    [[ "$1" == "--" ]] || usage
+    shift
+    IDF_ARGS=("$@")
+fi
+case "$BUILD_DIR" in
+    /* | *..*) echo "::error::build_inside: BUILD_DIR must be a relative path without '..': $BUILD_DIR" >&2; exit 2 ;;
+esac
+case "$PROJECT_DIR" in
+    /* | *..*) echo "::error::build_inside: PROJECT_DIR must be a relative path without '..': $PROJECT_DIR" >&2; exit 2 ;;
+esac
+
+cd "$ROOT"
+
+# Before anything is installed or run: a used build directory makes the rest meaningless.
+build_abs="$ROOT/$BUILD_DIR"
+if [[ -e "$build_abs" ]] && [[ -n "$(ls -A "$build_abs" 2> /dev/null || true)" ]]; then
+    echo "::error::build_inside: $BUILD_DIR already exists and is not empty. CMake would not configure again, so the log would lack the patch lines and the patch check would prove nothing. Build in a fresh clone." >&2
+    exit 22
+fi
+
+if [[ -z "${IDF_PATH:-}" ]]; then
+    echo "::error::build_inside: IDF_PATH is not set; run this inside the espressif/idf container" >&2
+    exit 2
+fi
+
+# The tree and the IDF checkout are owned by other users than root (the clone by the
+# caller). Trust exactly those two directories, unless the caller already configured it.
+if [[ -z "${GIT_CONFIG_COUNT:-}" ]]; then
+    export GIT_CONFIG_COUNT=2
+    export GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$ROOT"
+    export GIT_CONFIG_KEY_1=safe.directory GIT_CONFIG_VALUE_1="$IDF_PATH"
+fi
+
+echo "==> ESP-IDF commit"
+idf_commit="$(git -C "$IDF_PATH" rev-parse HEAD)"
+if [[ "$idf_commit" != "$IDF_COMMIT_EXPECTED" ]]; then
+    echo "::error::build_inside: ESP-IDF at $IDF_PATH is $idf_commit, expected $IDF_COMMIT_EXPECTED. The SPI2 patch and the pinned components were verified only on the expected commit." >&2
+    exit 20
+fi
+echo "ESP-IDF $idf_commit"
+
+echo "==> Environment"
+set +eu
+# shellcheck disable=SC1091
+. "$IDF_PATH/export.sh" > /dev/null
+export_rc=$?
+set -eu
+if [[ $export_rc -ne 0 ]]; then
+    echo "::error::build_inside: $IDF_PATH/export.sh failed with status $export_rc" >&2
+    exit 1
+fi
+
+echo "==> Python packages (hashes required, wheels only)"
+python -m pip install --disable-pip-version-check --no-input --no-deps \
+    --require-hashes --only-binary :all: -r requirements.lock
+python -m pip check
+component_manager="$(python -c 'import importlib.metadata as m; print(m.version("idf-component-manager"))')"
+echo "idf-component-manager $component_manager"
+
+mkdir -p "$build_abs"
+log="$build_abs/build.log"
+: > "$log"
+
+# Run a command, show its output and keep it in the log. The pipe's status is the
+# command's (pipefail), so a failed build is a failed script.
+logged() {
+    "$@" 2>&1 | tee -a "$log"
+}
+
+if [[ -n "$PROJECT_DIR" ]]; then
+    [[ -f "$PROJECT_DIR/CMakeLists.txt" ]] || { echo "::error::build_inside: no CMakeLists.txt in $PROJECT_DIR" >&2; exit 2; }
+    idf=(idf.py -C "$ROOT/$PROJECT_DIR" -B "$build_abs" "${IDF_ARGS[@]}")
+    lock_file="$ROOT/$PROJECT_DIR/dependencies.lock"
+    echo "==> Standalone project $PROJECT_DIR: build"
+    logged "${idf[@]}" build
+else
+    idf=(idf.py -B "$build_abs" "${IDF_ARGS[@]}")
+    lock_file="$ROOT/dependencies.lock"
+    echo "==> Board manager"
+    logged "${idf[@]}" bmgr -c ./boards -b esp_mosaico
+    echo "==> Build"
+    logged "${idf[@]}" build
+fi
+
+echo "==> Check: SPI2 patch applied"
+if [[ -z "$PROJECT_DIR" ]] || grep -q 'esp_idf_patch.cmake' "$PROJECT_DIR/CMakeLists.txt"; then
+    "$ROOT/tools/ci/check_patch_applied.sh" "$log"
+else
+    echo "build_inside: $PROJECT_DIR does not include esp_idf_patch.cmake, so the SPI2 patch is not part of this build; check skipped"
+fi
+
+echo "==> Check: dependencies.lock unchanged"
+if [[ -n "$PROJECT_DIR" ]]; then
+    echo "build_inside: standalone project; its lock ($PROJECT_DIR/dependencies.lock) is not checked here"
+elif git cat-file -e HEAD:dependencies.lock 2> /dev/null; then
+    "$ROOT/tools/ci/check_lock_unchanged.sh"
+else
+    echo "::warning::build_inside: no committed dependencies.lock yet; this build wrote one. Commit it before any build is compared (FND-02)."
+fi
+
+irisfw_args=()
+if [[ -z "$PROJECT_DIR" ]]; then
+    echo "==> Iris firmware bundle"
+    python tools/package_irisfw.py --build-dir "$build_abs"
+    irisfw_args=(--irisfw "$build_abs/Mosaico-Claw-system-update.irisfw")
+    [[ -f "${irisfw_args[1]}" ]] || { echo "::error::build_inside: package_irisfw.py did not write ${irisfw_args[1]}" >&2; exit 1; }
+else
+    echo "==> Artifacts"
+    mkdir -p "$build_abs/artifacts"
+    cp "$build_abs/flasher_args.json" "$build_abs/artifacts/"
+    app_image="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["app"]["file"])' "$build_abs/flasher_args.json")"
+    cp "$build_abs/$app_image" "$build_abs/artifacts/"
+fi
+
+echo "==> Manifest"
+python "$ROOT/tools/ci/build_manifest.py" "$build_abs" --out "$build_abs/build-manifest.json" \
+    --image-digest "${MA_IMAGE_DIGEST:-}" --idf-commit "$idf_commit" \
+    --component-manager "$component_manager" --lock "$lock_file" "${irisfw_args[@]}"
+if [[ -n "$PROJECT_DIR" ]]; then
+    cp "$build_abs/build-manifest.json" "$build_abs/artifacts/"
+fi
+echo "build_inside: OK ($BUILD_DIR)"

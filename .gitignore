@@ -53,3 +53,6 @@ components/common/mosaic_ui/docs/
 # mosaico-assist (local-only state and generated board code)
 /.local/
 components/gen_bmgr_codes/
+# upstream ignores build_* (build output); these two are source files of ours
+!/tools/ci/build_inside.sh
+!/tools/ci/build_manifest.py

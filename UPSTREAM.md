@@ -48,7 +48,7 @@ did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not be
 
 | path | reason | plan |
 | --- | --- | --- |
-| .gitignore | C6: removed the `dependencies.lock` line so the lock can be committed; added `/.local/` and `components/gen_bmgr_codes/` | 01-02 |
+| .gitignore | C6: removed the `dependencies.lock` line so the lock can be committed; added `/.local/` and `components/gen_bmgr_codes/`; un-ignored `tools/ci/build_inside.sh` and `tools/ci/build_manifest.py`, which the upstream `build_*` rule would hide | 01-02, 01-19 |
 | .github/workflows/build.yml | deleted: upstream job `Upload firmware` posts build output to a vendor firmware API with `FIRMWARE_API_URL` and `FIRMWARE_API_KEY` (Pitfall 9, T-01-07). Our own CI is `.github/workflows/ci.yml` | 01-02 |
 | tools/upload_firmware.py | deleted: the script that job ran | 01-02 |
 
