@@ -20,9 +20,9 @@ once.
 | esp-mosaico-bsp (modules) | bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a | check_fork.py: `version:` prefix in `components/mosaico_camera_service/idf_component.yml` and `components/mosaic_ui/idf_component.yml` |
 | esp-mosaico-bsp (spi_nand_flash) | 841f6245850e84ec210ec1818db148e9c3172e4e | check_fork.py: `version:` prefix in `boards/esp_mosaico/board_devices.yaml` |
 | esp-idf | 2b10d1278a547f5dc92efbe516144b4ae85f80cb | check_fork.py: Base-commit header of `tools/esp-idf-release-v6.2-spi2-sct-fix.patch`; build container and patch-applied assertion in 01-19 |
-| container | sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d | not yet enforced: the CI workflow and build recipe arrive in 01-19. Image `espressif/idf:release-v6.2`; the IDF commit inside it is unverified until 01-19 |
+| container | sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d | `tools/host/docker_build.sh` runs the image `espressif/idf` by this digest (text checked in `tools/ci/test_build_checks.py`); `tools/ci/build_inside.sh` exits 20 when the IDF commit inside is not the esp-idf row. The CI job arrives in 01-06; the first real run, and so the proof that the IDF commit inside matches, is 01-04 |
 | spi2-sct-fix patch base | 2b10d1278a547f5dc92efbe516144b4ae85f80cb | check_fork.py: must equal the esp-idf row and the patch header |
-| esp_board_manager | ~0.6.2 | not yet enforced: upstream manifest says `^0.6` (`main/idf_component.yml`); the tightening and `dependencies.lock` arrive in 01-19 |
+| esp_board_manager | ~0.6.2 | not yet enforced: upstream manifest says `^0.6` (`main/idf_component.yml`). What holds the resolved version is the committed `dependencies.lock` (first written by 01-04), which `tools/ci/check_lock_unchanged.sh` guards; the `~0.6.2` tightening of the manifest itself is not made yet |
 | esp-sr | 2.6.1 | not yet enforced: not in the tree before Phase 2; recorded here so that nobody takes 2.6.2 |
 
 How the pins were checked on 2026-11-24: the esp-idf SHA is the tip of `release/v6.2` at
