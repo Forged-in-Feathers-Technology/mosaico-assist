@@ -79,6 +79,14 @@ jobs:
           python3 -m unittest discover -s spikes/03-ha-payloads/scripts -p 'test_record_utterances.py' \
             || { echo "::error title=Recorder tests failed::the utterance recorder wrote outside .local/wav or kept a partial file; the unittest output above names the case"; exit 1; }
 
+      # The wake-word bench scorer (spike S6): standard library only, no board, no audio. Its
+      # tests fail if a threshold of D-02 moves or if empty, partial, duplicated or mistimed data
+      # can be scored as a pass.
+      - name: Unit tests for the wake-word bench scorer (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/06-wakeword/scripts -p 'test_score.py' \
+            || { echo "::error title=Wake-word scorer tests failed::a D-02 threshold, the matching window or a refusal of the wake-word scorer changed behaviour; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \

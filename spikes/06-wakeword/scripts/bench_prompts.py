@@ -46,6 +46,7 @@ GAP_RANGE_MS = (6000, 9000)     # pause after each cue; must stay above score.MI
 TV_WINDOW_MIN = 60
 TV_WINDOW_MS = TV_WINDOW_MIN * 60 * 1000
 DEFAULT_SEED = 20261125
+MAX_EARLY_PRESSES = 50
 LOG_VERSION = 1
 
 
@@ -133,7 +134,7 @@ def run_session(log, models, seed, dry_run, texts, clock, sleep, ask, say):
         % (time.strftime("%H:%M:%S", time.gmtime(until / 1000)), TV_WINDOW_MIN))
     if dry_run:
         sleep(TV_WINDOW_MS)
-    while True:
+    for _ in range(MAX_EARLY_PRESSES):          # bounded: an input that never lets time pass must still end
         answer = ask("Press Enter when the window is over (type 'end' to stop early): ").strip().lower()
         left = until - clock()
         if left <= 0:
@@ -142,6 +143,8 @@ def run_session(log, models, seed, dry_run, texts, clock, sleep, ask, say):
             say("Ending %d minutes early. score.py will report the window as INCOMPLETE." % (left // 60000 + 1))
             break
         say("Only %d minutes are left of the %d. Wait, then press Enter." % (left // 60000 + 1, TV_WINDOW_MIN))
+    else:
+        say("Ending the window after %d early key presses; score.py will report it as INCOMPLETE." % MAX_EARLY_PRESSES)
     log.write({"kind": "tv_window", "edge": "end", "t_ms": clock()})
     say("Done. Note anything that could change the result: other voices, music instead of "
         "speech, the board moved, a cue you missed.")
