@@ -68,6 +68,17 @@ jobs:
           python3 -m unittest discover -s tools/board -p 'test_*.py' \
             || { echo "::error title=tools/board tests failed::the flash policy or the guard changed behaviour; the unittest output above names the case"; exit 1; }
 
+      # The Home Assistant client guards (spikes/common) and the voice recorder: standard
+      # library only, loopback only, no Home Assistant, no microphone. The fake Wyoming
+      # satellite test needs the wyoming package of the hash-locked HA environment and is
+      # run locally with .local/venv-ha; the websockets cases in the first suite skip here.
+      - name: Unit tests for the Home Assistant spike guards (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/common -p 'test_ha_common.py' \
+            || { echo "::error title=HA guard tests failed::a refusal of the Home Assistant guards or the token loader changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/03-ha-payloads/scripts -p 'test_record_utterances.py' \
+            || { echo "::error title=Recorder tests failed::the utterance recorder wrote outside .local/wav or kept a partial file; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \
