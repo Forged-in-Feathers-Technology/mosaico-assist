@@ -1,0 +1,1 @@
+{"type": "mcp_step", "format": "guard", "kind": "guard_listed_names", "https": false, "decision": {"on": {"code": "tool-not-allowed"}, "off": {"code": "tool-not-allowed"}}}

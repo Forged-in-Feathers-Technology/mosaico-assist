@@ -213,12 +213,43 @@ class Refusals(unittest.TestCase):
             self.assertEqual(fake.received, [])
 
 
+class ListedCalls(unittest.TestCase):
+    def test_listed_names_are_refused_by_the_guard_before_any_request(self):
+        with FakeServer() as fake, tempfile.TemporaryDirectory() as tmp:
+            env = make_env(fake.port)
+            gate = make_gate(env, tmp)
+            with self.assertRaises(ha_guard.Refused) as ctx:
+                mcp_control.listed_calls(env, gate=gate, directory=tmp)
+            self.assertEqual(ctx.exception.code, "tool-not-allowed")
+            self.assertEqual(fake.received, [])
+
+
 class Names(unittest.TestCase):
     def test_only_known_tool_names_are_printed(self):
         known, others = mcp_control.split_names(
-            ["HassTurnOn", "GetLiveContext", "a_script_named_after_a_room", "HassTurnOff"])
-        self.assertEqual(known, ["GetLiveContext", "HassTurnOff", "HassTurnOn"])
-        self.assertEqual(others, 1)
+            ["HassTurnOn", "GetLiveContext", "a_script_named_after_a_room", "HassTurnOff",
+             "intent__HassTurnOn", "media_player__HassSetVolume", "kitchen_radio__HassSetVolume",
+             "intent__a_script_named_after_a_room"])
+        self.assertEqual(known, ["GetLiveContext", "HassTurnOff", "HassTurnOn",
+                                 "intent__HassTurnOn", "media_player__HassSetVolume"])
+        self.assertEqual(others, 3)
+
+    def test_listed_helper_tools_find_plain_and_prefixed_names(self):
+        self.assertEqual(mcp_control.listed_helper_tools(
+            ["light__HassLightSet", "intent__HassTurnOff", "intent__HassTurnOn"]),
+            ("intent__HassTurnOn", "intent__HassTurnOff"))
+        self.assertEqual(mcp_control.listed_helper_tools(["HassTurnOn", "HassTurnOff"]),
+                         ("HassTurnOn", "HassTurnOff"))
+        self.assertEqual(mcp_control.listed_helper_tools(["x__HassTurnOnX"]), (None, None))
+
+    def test_the_guard_refuses_the_prefixed_name_a_server_may_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = make_env(1)
+            gate = make_gate(env, tmp)
+            with self.assertRaises(ha_guard.Refused) as ctx:
+                ha_guard.check_jsonrpc(mcp_control.helper_call_message(env, "intent__HassTurnOn", 1),
+                                       env, gate=gate)
+            self.assertEqual(ctx.exception.code, "tool-not-allowed")
 
 
 @unittest.skipUnless(HAVE_MCP, "the mcp package is not installed (use .local/venv-ha)")
@@ -256,6 +287,20 @@ class ClientPath(unittest.TestCase):
                     asyncio.run(hook(request))
             self.assertEqual([o for _m, o in log if o == "sent"], [])
             self.assertEqual(fake.received, [])
+
+
+class Decorate(unittest.TestCase):
+    def test_kind_and_tool_summary(self):
+        record = {"kind": "tools_call_HassTurnOn", "response": {"body": {"result": {"tools": [
+            {"name": "intent__HassTurnOn"}, {"name": "kitchen_radio__HassSetVolume"},
+            {"name": "GetDateTime"}]}}}}
+        out = mcp_control.decorate(record)
+        self.assertEqual(out["kind"], "tools_call_on")
+        self.assertEqual(out["tools_total"], 3)
+        self.assertEqual(out["tools_other"], 1)
+        self.assertEqual(out["tools"], [{"name": "GetDateTime"},
+                                        {"domain": "intent", "name": "HassTurnOn"}])
+        self.assertEqual(mcp_control.decorate(out), out)  # idempotent
 
 
 class Fixtures(unittest.TestCase):

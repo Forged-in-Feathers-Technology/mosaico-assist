@@ -32,6 +32,8 @@ Safety (D-05 to D-08, T-01-60, T-01-61)
 Usage (run with .local/venv-ha/bin/python from the repository folder)
   mcp_control.py refusals    forbidden calls through both paths: all refused, no network
   mcp_control.py host        the whole host experiment, then the scrubbed fixtures
+  mcp_control.py listed-calls  the helper pair with the names the server lists (after the guard accepts them)
+  mcp_control.py fixtures    rewrite the fixtures from the private record of the last run
 Nothing here prints a body, a name, an address or a credential.
 """
 import argparse
@@ -61,8 +63,11 @@ ACCEPT_FULL = "application/json, text/event-stream"
 TIMEOUT_S = 30.0
 MAX_BODY = 4 * 1024 * 1024
 # Tool names that may be printed or kept by name. Assist exposes scripts as tools named after
-# the script, so any other name is counted and never printed.
+# the script, so any other name is counted and never printed. Home Assistant 2026.11 names a
+# tool `<owning domain>__<IntentName>`; the prefix is printed only when it is a Home Assistant
+# domain from the scrubber's own list (or one of the three generic owners below).
 KNOWN_TOOL = re.compile(r"^(?:Hass[A-Z][A-Za-z]{2,40}|GetLiveContext|GetDateTime)$")
+GENERIC_OWNERS = frozenset(("intent", "homeassistant", "assist", "conversation"))
 
 
 class ControlError(Exception):
@@ -199,10 +204,30 @@ def tool_names(answer):
     return [t.get("name") for t in tools if type(t) is dict and type(t.get("name")) is str]
 
 
+def printable_tool(name):
+    """True when `name` is `<known owner>__<known tool>` or a bare known tool."""
+    owner, sep, tool = name.rpartition("__")
+    if not sep:
+        return bool(KNOWN_TOOL.match(name))
+    domains = ha_env.load_repo_module("scrub", "tools", "ci", "scrub.py").HA_DOMAINS
+    return bool(KNOWN_TOOL.match(tool)) and (owner in domains or owner in GENERIC_OWNERS)
+
+
 def split_names(names):
-    """(known names, count of the others)."""
-    known = sorted(n for n in names if KNOWN_TOOL.match(n))
+    """(printable names, count of the others)."""
+    known = sorted(n for n in names if printable_tool(n))
     return known, len(names) - len(known)
+
+
+def listed_helper_tools(names):
+    """The names this server lists for the two helper actuators: (on, off), None when absent.
+    Home Assistant 2026.11 prefixes them with their owner (`intent__HassTurnOn`)."""
+    def find(tool):
+        for name in names:
+            if name == tool or name.endswith("__" + tool):
+                return name
+        return None
+    return find("HassTurnOn"), find("HassTurnOff")
 
 
 # ---------------------------------------------------------------- client path
@@ -335,6 +360,43 @@ def public_request(message):
 
 # --------------------------------------------------------------- experiment
 
+def split_tool(name):
+    owner, sep, tool = name.rpartition("__")
+    return (owner, tool) if sep else (None, name)
+
+
+def tools_summary(names):
+    """What a fixture may say about tools/list: the printable names as {domain, name} pairs
+    (both survive the scrubber) and the counts of the rest."""
+    known, others = split_names(names)
+    pairs = []
+    for name in known:
+        owner, tool = split_tool(name)
+        pairs.append({"domain": owner, "name": tool} if owner else {"name": tool})
+    return {"tools_total": len(names), "tools_other": others, "tools": pairs}
+
+
+def decorate(record):
+    """Final form of a step record before scrubbing: stable lower-case kinds and the tool
+    summary. Idempotent, so a fixture can be rebuilt from the private record."""
+    record = json.loads(json.dumps(record))
+    kind = record.get("kind")
+    if kind == "tools_call_HassTurnOn":
+        record["kind"] = "tools_call_on"
+    elif kind == "tools_call_HassTurnOff":
+        record["kind"] = "tools_call_off"
+    listed = None
+    body = (record.get("response") or {}).get("body")
+    if type(body) is dict and type((body.get("result") or {}).get("tools")) is list:
+        listed = body["result"]["tools"]
+    elif type((record.get("tools_list") or {}).get("tools")) is list:
+        listed = record["tools_list"]["tools"]
+    if listed is not None:
+        names = [t["name"] for t in listed if type(t) is dict and type(t.get("name")) is str]
+        record.update(tools_summary(names))
+    return record
+
+
 class Evidence:
     """Private and public records of one run."""
 
@@ -350,13 +412,16 @@ class Evidence:
         self.fixtures[name] = record
 
     def save_private(self):
+        self.save_private_as("steps.jsonl")
+
+    def save_private_as(self, name):
         text = "".join(json.dumps(r, default=str, sort_keys=True) + "\n" for r in self.private)
-        write_private(run_dir() / "steps.jsonl", text)
+        write_private(run_dir() / name, text)
 
     def save_fixtures(self, directory=FIXTURE_DIR):
         deny = deny_values(self.env)
         for name, record in self.fixtures.items():
-            write_fixture(Path(directory) / name, record, self.env.helper_entity, deny)
+            write_fixture(Path(directory) / name, decorate(record), self.env.helper_entity, deny)
 
 
 def helper_state_of(env, scheme):
@@ -374,7 +439,7 @@ def guarded_helper_call(env, scheme, tool, ident, session_id=None, *, ev, name):
     ev.facts[name] = {"before": before[env.helper_entity], "after": after[env.helper_entity],
                       "watched": len(before)}
     record = step_record("raw-http" if scheme == "http" else "raw-https",
-                         "tools_call_" + tool, scheme, public_request(message), answer,
+                         "tools_call_" + ("on" if tool.endswith("HassTurnOn") else "off"), scheme, public_request(message), answer,
                          {"state": {"helper_before": before[env.helper_entity],
                                     "helper_after": after[env.helper_entity],
                                     "watched_count": len(before), "others_changed": 0}})
@@ -414,12 +479,31 @@ def run_scheme(env, scheme, ev, *, gate=None):
     ev.facts[scheme + "_variants"] = {"accept_json_only": v1["status"], "no_version_header": v2["status"]}
     ev.facts[scheme + "_session_header"] = bool(session)
     if scheme == "http":
-        if "HassTurnOn" not in names or "HassTurnOff" not in names:
-            raise ControlError("tools/list does not offer HassTurnOn and HassTurnOff; no tools/call")
+        listed_on, listed_off = listed_helper_tools(names)
+        ev.facts["listed_on_prefixed"] = bool(listed_on) and listed_on != "HassTurnOn"
+        ev.facts["listed_off_prefixed"] = bool(listed_off) and listed_off != "HassTurnOff"
+        if not (listed_on and listed_off):
+            raise ControlError("tools/list does not offer the helper actuators; no tools/call")
+        # What the guard says about the names the server really lists (no network).
+        for label, listed in (("on", listed_on), ("off", listed_off)):
+            try:
+                ha_guard.check_jsonrpc(helper_call_message(env, listed, 9), env, gate=gate)
+                ev.facts["guard_listed_" + label] = "allowed"
+            except ha_guard.Refused as refusal:
+                ev.facts["guard_listed_" + label] = "refused:" + refusal.code
         if helper_state_of(env, scheme) != "off":
             raise ControlError("the helper is not off at the start; no tools/call")
+        # The calls use the names the guard allows (the plain intent names). If the server
+        # lists only prefixed names this probes whether it also accepts the plain ones.
         on = guarded_helper_call(env, scheme, "HassTurnOn", 5, ev=ev, name=prefix + "-tools_call-on.json")
         off = guarded_helper_call(env, scheme, "HassTurnOff", 6, ev=ev, name=prefix + "-tools_call-off.json")
+        for label, answer in (("on", on), ("off", off)):
+            body = answer.get("body") if type(answer.get("body")) is dict else {}
+            result = body.get("result") if type(body.get("result")) is dict else {}
+            ev.facts["call_" + label] = {
+                "status": answer["status"], "rpc_error": "error" in body,
+                "rpc_error_code": (body.get("error") or {}).get("code") if type(body.get("error")) is dict else None,
+                "is_error": result.get("isError")}
         ev.facts["calls"] = {"on_status": on["status"], "off_status": off["status"]}
     return ev.facts
 
@@ -534,6 +618,59 @@ def make_guard_check(env, message, gate=None):
     ha_guard.check_jsonrpc(json.dumps(message), env, gate=gate)
 
 
+def listed_calls(env, *, gate=None, directory=FIXTURE_DIR):
+    """The helper pair with the names the server lists (`intent__HassTurnOn` and Off), for the
+    day the guard accepts them. One HassTurnOn and one HassTurnOff, each inside state_guard.
+    Until then the guard refuses before any network use and this raises ha_guard.Refused."""
+    for tool_label in ("on", "off"):
+        listed = "intent__Hass" + ("TurnOn" if tool_label == "on" else "TurnOff")
+        ha_guard.check_jsonrpc(helper_call_message(env, listed, 9), env, gate=gate)  # may raise
+    ev = Evidence(env)
+    with ha_guard.acquire_lock(wait=120):
+        init = raw_jsonrpc(env, "http", ASSIST_PATH, initialize_message(1), gate=gate)
+        listing = raw_jsonrpc(env, "http", ASSIST_PATH, request_message("tools/list", 2), gate=gate)
+        on_name, off_name = listed_helper_tools(tool_names(listing))
+        if (on_name, off_name) != ("intent__HassTurnOn", "intent__HassTurnOff") or init["status"] != 200:
+            raise ControlError("the server does not list the expected helper actuators")
+        if helper_state_of(env, "http") != "off":
+            raise ControlError("the helper is not off at the start; no tools/call")
+        try:
+            guarded_helper_call(env, "http", on_name, 3, ev=ev, name="raw-http-tools_call-listed-on.json")
+            guarded_helper_call(env, "http", off_name, 4, ev=ev, name="raw-http-tools_call-listed-off.json")
+        finally:
+            ev.facts["helper_end"] = helper_state_of(env, "http")
+    ev.save_private_as("steps-listed-calls.jsonl")
+    ev.save_fixtures(directory)
+    return ev
+
+
+def guard_fixture_record(env, gate=None):
+    """What the guard says about the names the server lists (no network): the codes only."""
+    out = {}
+    for label, tool in (("on", "intent__HassTurnOn"), ("off", "intent__HassTurnOff")):
+        try:
+            ha_guard.check_jsonrpc(helper_call_message(env, tool, 9), env, gate=gate)
+            out[label] = {"code": "allowed"}
+        except ha_guard.Refused as refusal:
+            out[label] = {"code": refusal.code}
+    return {"type": "mcp_step", "format": "guard", "kind": "guard_listed_names", "https": False,
+            "decision": out}
+
+
+def rebuild_fixtures(env, directory=FIXTURE_DIR):
+    """Rewrite every fixture from the private record of the last run (no network)."""
+    path = run_dir() / "steps.jsonl"
+    deny = deny_values(env)
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        item = json.loads(line)
+        write_fixture(Path(directory) / item["step"], decorate(item["record"]), env.helper_entity, deny)
+        count += 1
+    write_fixture(Path(directory) / "guard-listed-names.json", guard_fixture_record(env),
+                  env.helper_entity, deny)
+    return count + 1
+
+
 def summary_lines(ev):
     f = ev.facts
     lines = []
@@ -547,13 +684,21 @@ def summary_lines(ev):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("command", choices=("refusals", "host"))
+    parser.add_argument("command", choices=("refusals", "host", "fixtures", "listed-calls"))
     args = parser.parse_args(argv)
     try:
         env = ha_env.load()
         if args.command == "refusals":
             for label, code in refusals(env):
                 print("refused %-28s %s" % (label, code))
+            return 0
+        if args.command == "fixtures":
+            print("rebuilt %d fixtures" % rebuild_fixtures(env))
+            return 0
+        if args.command == "listed-calls":
+            ev = listed_calls(env)
+            for line in summary_lines(ev):
+                print(line)
             return 0
         ev = host_run(env)
         for line in summary_lines(ev):
