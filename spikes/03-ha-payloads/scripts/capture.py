@@ -30,7 +30,7 @@ Safety (D-05 to D-08, T-01-37 to T-01-39)
 
 Usage (run with .local/venv-ha/bin/python from the repository folder)
   capture.py preflight | text-cases | render [--variant N] [--text T] [ID ...] | verify-audio
-  capture.py tracer | batch [--reps N] | restore
+  capture.py tracer | batch [--reps N] | lazy-tts | restore
 Nothing here prints a transcript, an answer, a name, an address or a credential.
 """
 import argparse
@@ -549,6 +549,29 @@ async def run_text_case(env, table, row, facts):
     return record
 
 
+async def run_lazy_tts(env, table, text, wait_s):
+    """Does Home Assistant make the speech when the answer is announced (tts-end) or when the
+    URL is fetched? Run a speech-only pipeline for a sentence that was never spoken before,
+    wait `wait_s` seconds without fetching, then fetch. A fetch that is as slow as one made at
+    once means nothing was made in the meantime: a device that does not fetch costs nothing
+    (the non-fetch variant of A's cancel). A fast fetch means it is made in the background."""
+    record = {"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok",
+              "wait_s": wait_s}
+    async with open_client(env, table) as ha:
+        run = await ha.run_pipeline("tts", "tts", {"text": text}, timeout=RUN_TIMEOUT_S)
+        if error_code_of(run["events"]):
+            return dict(record, status="error", code="tts-failed")
+        end = first_event(run["events"], "tts-end")
+        start = first_event(run["events"], "tts-start")
+        record["tts_start_to_end_ms"] = ms(end["t"] - start["t"]) if start and end else None
+        if wait_s:
+            await asyncio.sleep(wait_s)
+        got, _flags = await fetch_speech(ha, env, run["events"])
+        record["fetch_first_byte_ms"] = ms(got["t_first"] - got["t_request"])
+        record["bytes"] = got["bytes"]
+    return record
+
+
 async def check_audio(env, table, row, pcm, times=3):
     """Transcribe `pcm` `times` times without an intent stage; returns (exact count, mismatch
     count, error count, last three transcripts). Transcripts stay in memory."""
@@ -815,12 +838,44 @@ async def cmd_batch(env, table, args):
                 record.update(run=rep)
                 record.setdefault("kind", row["id"])
                 record.setdefault("format", name)
+                append_private(run_dir() / ("raw-%s-%s.jsonl" % (name, row["id"])), record)
                 cells.add(name, row["id"], record)
                 print("%s: %s eos->first_audio %s ms" % (label, record["status"],
                                                           record.get("eos_to_first_audio_ms")), flush=True)
                 if record["status"] == "transcript-mismatch" and name == "design-a":
                     disabled.add((name, row["id"]))
                     print("Design A is not used again for row %s: a run heard something else" % row["id"])
+                await asyncio.sleep(PACE_S)
+    finally:
+        lock.release()
+
+
+def unique_sentence(rng):
+    """A sentence Home Assistant cannot have made before: five spoken digits."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    return "speech test number " + " ".join(rng.choice(words) for _ in range(5))
+
+
+async def cmd_lazy_tts(env, table, args):
+    """Three fetches at once and three after a wait, each for a new sentence."""
+    import random
+    rng = random.SystemRandom()
+    lock = ha_guard.acquire_lock(wait=5)
+    cells = Cells(env)
+    try:
+        cells.start("tts", "lazy", {"runs_planned_count": 6, "https": False})
+        for rep in range(1, 4):
+            for wait_s in (0, 5):
+                text = unique_sentence(rng)
+                record = await safe_run(env, "lazy-tts rep %d wait %d" % (rep, wait_s),
+                                        lambda t=text, w=wait_s: run_lazy_tts(env, table, t, w))
+                record.setdefault("kind", "lazy-tts")
+                record.setdefault("format", "tts")
+                record["run"] = rep
+                cells.add("tts", "lazy", record)
+                print("lazy-tts wait %d s: %s fetch first byte %s ms (tts-end %s ms after tts-start)"
+                      % (wait_s, record["status"], record.get("fetch_first_byte_ms"),
+                         record.get("tts_start_to_end_ms")), flush=True)
                 await asyncio.sleep(PACE_S)
     finally:
         lock.release()
@@ -846,7 +901,7 @@ async def cmd_restore(env, table, _args):
 
 COMMANDS = {"preflight": cmd_preflight, "text-cases": cmd_text_cases, "render": cmd_render,
             "verify-audio": cmd_verify_audio, "tracer": cmd_tracer, "batch": cmd_batch,
-            "restore": cmd_restore}
+            "restore": cmd_restore, "lazy-tts": cmd_lazy_tts}
 
 
 def main(argv=None):

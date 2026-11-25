@@ -303,6 +303,10 @@ class EventCases(unittest.TestCase):
         self.assertTrue(all(0 < len(c) <= 640 for c in chunks))
 
 
+def normalise_words(text):
+    return " ".join(text.lower().split())
+
+
 class FakeClient:
     """Stands in for ha_ws.HaClient: scripted pipeline events, records every call."""
 
@@ -415,6 +419,25 @@ class DesignCases(unittest.TestCase):
             "marks": {"t_sent": 7.0, "t_audio_end": 10.0}}}
         out = run(capture.run_design_a(self.env, None, self.row, b"\x00\x01" * 16000, self.facts))
         self.assertEqual(out["status"], "transcript-mismatch")
+
+    def test_lazy_tts_times_the_fetch_after_the_wait_and_never_sends_a_table_text(self):
+        async def fetch(ha, env, events, keep_body=False):
+            return {"t_request": 5.0, "t_first": 5.004, "bytes": 90, "mime_type": "audio/mpeg"}, {}
+        FakeClient.script = {("tts", "tts"): {"events": [ev("tts-start", 1.0), ev("tts-end", 1.0, {"tts_output": {"url": "/x"}}),
+                                                         ev("run-end", 1.1)], "marks": {"t_sent": 0.9}}}
+        with mock.patch.object(capture, "fetch_speech", fetch):
+            out = run(capture.run_lazy_tts(self.env, None, "speech test number one", 0))
+        self.assertEqual((out["status"], out["fetch_first_byte_ms"], out["tts_start_to_end_ms"]), ("ok", 4.0, 0.0))
+        self.assertEqual(FakeClient.calls, [("run", "tts", "tts", None, "speech test number one")])
+
+    def test_unique_sentences_differ_and_are_speech_only(self):
+        import random
+        rng = random.Random(1)
+        seen = {capture.unique_sentence(rng) for _ in range(50)}
+        self.assertGreater(len(seen), 40)
+        for sentence in seen:
+            self.assertTrue(sentence.startswith("speech test number "))
+            self.assertEqual(sentence, normalise_words(sentence))
 
     def test_the_text_case_uses_only_the_table_text(self):
         FakeClient.script = {"process": {"result": self.answer, "t_sent": 1.0, "t_result": 1.1},

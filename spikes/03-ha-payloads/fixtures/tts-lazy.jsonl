@@ -1,0 +1,7 @@
+{"runs_planned_count": 6, "https": false, "type": "meta", "kind": "lazy", "format": "tts"}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 0, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 744.4, "bytes": 36884, "run": 1}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 5, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 3.6, "bytes": 35780, "run": 1}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 0, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 295.9, "bytes": 37364, "run": 2}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 5, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 3.0, "bytes": 33236, "run": 2}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 0, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 336.8, "bytes": 37748, "run": 3}
+{"type": "run", "kind": "lazy-tts", "format": "tts", "status": "ok", "wait_s": 5, "tts_start_to_end_ms": 0.0, "fetch_first_byte_ms": 4.4, "bytes": 34412, "run": 3}
