@@ -26,5 +26,9 @@ if(NOT _ma_ui_stack_base MATCHES "board_manager\\.defaults"
         "'${_ma_ui_stack_base}'); run `idf.py bmgr -c ./boards -b esp_mosaico` first. Not building a "
         "variant that would silently fall back to another target.")
 endif()
-set(SDKCONFIG_DEFAULTS "${_ma_ui_stack_base};${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gsp-off")
+# profile-native.cmake sets this to sdkconfig.gsp-off-system-ui-off before including this file.
+if(NOT _ma_ui_stack_overrides)
+    set(_ma_ui_stack_overrides "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gsp-off")
+endif()
+set(SDKCONFIG_DEFAULTS "${_ma_ui_stack_base};${_ma_ui_stack_overrides}")
 message(STATUS "[ui-stack spike] SDKCONFIG_DEFAULTS = ${SDKCONFIG_DEFAULTS}")
