@@ -1,0 +1,29 @@
+# gitleaks configuration (FND-06). CI runs a checksum-verified gitleaks binary over the
+# whole history and the tracked tree (tools/ci/run_gitleaks.sh), then proves the scanner
+# still works with tools/ci/test_gitleaks_selftest.py, which plants synthetic secrets in a
+# throwaway repository using THIS file.
+#
+# Nothing is allow-listed. There is no path allow-list for spikes, docs or fixtures, and no
+# allow-list for the redaction markers scrub.py writes ([[token]], [[host:1]], [[redacted:24]]
+# ...): none of them triggers a rule, which the self-test checks, so allowing them would only
+# widen what a real secret could hide behind. If a finding ever needs to be accepted, review
+# it with the owner and record it in .gitleaks-baseline.json (the reviewed baseline the
+# scripts pick up when it exists) rather than adding a rule-level or path-level allowance.
+
+title = "mosaico-assist"
+
+[extend]
+useDefault = true
+
+# The default rule set catches a Home Assistant long-lived access token (it is a JWT: the
+# `jwt` rule) and generic `api_key = "..."` assignments, which the self-test proves on
+# synthetic values. It does not catch a bare `Authorization: Bearer <opaque token>` line, as
+# the self-test showed, so this rule adds that one shape. The token has to be 20 or more
+# characters of a token alphabet, which keeps `Bearer %s`, `Bearer [[token]]` and prose out.
+[[rules]]
+id = "bearer-authorization-header"
+description = "Authorization header carrying a literal Bearer token"
+regex = '''(?i)authorization["']?\s*[:=]\s*["']?bearer\s+([A-Za-z0-9._~+/=-]{20,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["bearer"]
