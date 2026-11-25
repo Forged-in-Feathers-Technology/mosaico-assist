@@ -1,0 +1,25 @@
+{
+  "name": "mosaico-assist update",
+  "version": "0.8.1",
+  "new_install_prompt_erase": true,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S31",
+      "parts": [
+        {
+          "path": "firmware/Mosaico-Claw.bin",
+          "offset": 2162688
+        },
+        {
+          "path": "firmware/ui_apps.bin",
+          "offset": 10354688
+        },
+        {
+          "path": "firmware/system.bin",
+          "offset": 13631488
+        }
+      ]
+    }
+  ]
+}

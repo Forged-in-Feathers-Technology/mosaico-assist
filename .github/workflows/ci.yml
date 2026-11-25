@@ -91,6 +91,15 @@ jobs:
           python3 -m unittest discover -s spikes/06-wakeword/scripts -p 'test_score.py' \
             || { echo "::error title=Wake-word scorer tests failed::a D-02 threshold, the matching window or a refusal of the wake-word scorer changed behaviour; the unittest output above names the case"; exit 1; }
 
+      # The web flasher update manifest (spike S7): standard library only, no board, no browser.
+      # Its tests fail if the manifest can name vibe_mode, bootloader, partition table, otadata, nvs
+      # or an erase, if the silent-erase default comes back, or if the page guard stops blocking
+      # eraseFlash (the guard cases skip where node is missing; ubuntu-latest has it).
+      - name: Unit tests for the web flasher manifest generator (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_manifest.py' \
+            || { echo "::error title=Web flasher manifest tests failed::the manifest generator or the erase guard of the update page changed behaviour; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \
