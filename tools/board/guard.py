@@ -733,7 +733,7 @@ def cmd_enter_vibe(cmd, ctx):
 
 
 def cmd_leave_vibe(cmd, ctx):
-    return _transition(ctx, ("iris", "restart"), "application", "leave-vibe")
+    return _transition(ctx, ("iris", "restart"), "normal", "leave-vibe")
 
 
 def cmd_check_manifest(cmd, ctx):

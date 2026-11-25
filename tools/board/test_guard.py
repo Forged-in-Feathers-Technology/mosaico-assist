@@ -645,7 +645,7 @@ class IrisAndManifests(BenchCase):
         self.assertEqual(self.bench.spawn.calls, [])
 
     def test_iris_status_runs_the_read_only_vendor_command(self):
-        self.bench.spawn.stdout = '{"firmware_mode": "application"}'
+        self.bench.spawn.stdout = '{"firmware_mode": "normal"}'
         self.assertEqual(self.run_cli("iris-status"), 0)
         argv = self.bench.spawn.calls[0]
         self.assertEqual(argv[2:], ["--workspace", str(policy.REPO_ROOT), "--json", "iris", "device-status",
@@ -664,15 +664,23 @@ class IrisAndManifests(BenchCase):
         self.bench.spawn.by_command = [(lambda a: "device-status" in a, '{"status": {"firmware_mode": "recovery"}}')]
         self.assertEqual(self.run_cli("enter-vibe"), 0)
         self.assertIn("enter-recovery", self.bench.spawn.calls[0])
-        self.bench.spawn.by_command = [(lambda a: "device-status" in a, '{"firmware_mode": "application"}')]
+        self.bench.spawn.by_command = [(lambda a: "device-status" in a, '{"firmware_mode": "normal"}')]
         self.assertEqual(self.run_cli("enter-vibe"), 1)
 
-    def test_leave_vibe_requires_firmware_mode_application(self):
-        self.bench.spawn.by_command = [(lambda a: "device-status" in a, '{"firmware_mode": "application"}')]
+    def test_leave_vibe_requires_firmware_mode_normal(self):
+        # The vendor status reports "normal" for the running application (observed on the
+        # board in 01-08); "application" is not a value it ever returns.
+        self.bench.spawn.by_command = [(lambda a: "device-status" in a, '{"firmware_mode": "normal"}')]
         self.assertEqual(self.run_cli("leave-vibe"), 0)
         self.assertIn("restart", self.bench.spawn.calls[0])
         self.bench.spawn.by_command = [(lambda a: "device-status" in a, "not json")]
         self.assertEqual(self.run_cli("leave-vibe"), 1)
+
+    def test_leave_vibe_fails_while_the_board_is_still_in_recovery_or_reports_application(self):
+        for mode in ("recovery", "application"):
+            self.bench.spawn.by_command = [(lambda a: "device-status" in a,
+                                            '{"firmware_mode": "%s"}' % mode)]
+            self.assertEqual(self.run_cli("leave-vibe"), 1, mode)
 
     def test_vibe_transitions_need_the_gate(self):
         (self.bench.local / "dump_gate.json").unlink()
