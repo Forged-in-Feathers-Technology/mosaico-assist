@@ -442,6 +442,17 @@ class BuildInsideCases(TreeCase):
             text = (HERE.parent.parent / path).read_text(encoding="utf-8")
             self.assertNotIn("MA_BUILD_ROOT_FOR_TESTS", text, path)
 
+    def test_extra_idf_options_reach_the_build_but_not_the_board_manager_step(self):
+        # A -D option on a fresh tree makes the board manager bootstrap refuse to run
+        # (plans 01-12 and 01-23); the build step is where a build profile is read.
+        text = (HERE / "build_inside.sh").read_text(encoding="utf-8")
+        self.assertIn('logged idf.py -B "$build_abs" bmgr -c ./boards -b esp_mosaico', text)
+        self.assertIn('logged "${idf[@]}" build', text)
+        for line in text.splitlines():
+            if " bmgr " in line and not line.lstrip().startswith("#"):
+                self.assertNotIn("IDF_ARGS", line)
+                self.assertNotIn("${idf[@]}", line)
+
     def test_docker_build_runs_the_script_at_work(self):
         text = (HERE.parent / "host/docker_build.sh").read_text(encoding="utf-8")
         self.assertIn('--volume "$SRC:/work" --workdir /work', text)

@@ -35,7 +35,11 @@
 # the tree root) it builds that standalone project only: no board manager step, no
 # bundle; flasher_args.json and the app image are copied to BUILD_DIR/artifacts/.
 # Extra arguments after `--` are idf.py global options (for example
-# -DESP_MOSAICO_BUILD_PROFILE=FILE) and go before every idf.py subcommand.
+# -DESP_MOSAICO_BUILD_PROFILE=FILE). They go before `idf.py build` (and before the standalone
+# project's build), not before `idf.py bmgr`: on a fresh tree the board manager bootstrap
+# refuses to run when idf.py was given any -D option ("esp_board_manager is missing or failed to
+# load", measured in plans 01-12 and 01-23), and bmgr only generates board files, so no
+# configure-time option is lost. Without extra arguments nothing changes.
 #
 # MOSAICO_APP_PROJECT_ID is deliberately not passed: it is not defined anywhere under
 # third-party/esp-mosaico-utils at the pinned commit (searched when this was written),
@@ -149,7 +153,7 @@ else
     idf=(idf.py -B "$build_abs" "${IDF_ARGS[@]}")
     lock_file="$ROOT/dependencies.lock"
     echo "==> Board manager"
-    logged "${idf[@]}" bmgr -c ./boards -b esp_mosaico
+    logged idf.py -B "$build_abs" bmgr -c ./boards -b esp_mosaico
     echo "==> Build"
     logged "${idf[@]}" build
 fi
