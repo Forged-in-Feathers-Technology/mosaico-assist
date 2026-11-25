@@ -10,7 +10,7 @@
 # Cases:
 #   no-ui_apps-key   flasher_args.json without the "ui_apps" entry
 #   zero-length      ui_apps.bin of 0 bytes
-#   4096-bytes       ui_apps.bin of 4096 bytes (0xff)
+#   thin-image       ui_apps.bin of 4096 bytes (0xff)
 # The last case passes the vendor prepare_system_update.py stage and stops at the vendor bundle
 # builder because the host python lacks the Iris gateway packages (the container recipe
 # installs them from tools/ci/requirements-iris.lock); the stage result is what is measured.
@@ -52,6 +52,7 @@ make_case zero-length
 : > "$WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin"
 run_case zero-length
 
-make_case 4096-bytes
-python3 -c "import sys; open(sys.argv[1],'wb').write(b'\xff'*4096)" "$WORK/4096-bytes/mmap_build/ui_apps/ui_apps/ui_apps.bin"
-run_case 4096-bytes
+make_case thin-image
+thin_image="$WORK/thin-image/mmap_build/ui_apps/ui_apps/ui_apps.bin"
+head -c 4096 /dev/zero | tr '\0' '\377' > "$thin_image"
+run_case thin-image

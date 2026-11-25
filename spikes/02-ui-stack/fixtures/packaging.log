@@ -10,9 +10,9 @@ Traceback (most recent call last):
   File "ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py", line 69, in _require_image
     raise ValueError(f"{name} image is missing or empty: {path}")
 ValueError: ui_apps image is missing or empty: WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin
-Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py', '--partition-csv', 'ROOT/partitions_16MB.csv', '--partition-table', 'WORK/zero-length/partition_table/partition-table.bin', '--application', 'WORK/zero-length/Mosaico-Claw.bin', '--ui-apps', 'WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin', '--data', 'system=WORK/zero-length/system.bin', '--release', '0.8.1', '--stage-dir', '/tmp/irisfw-ls2wj7ze/firmware']' returned non-zero exit status 1.
+Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py', '--partition-csv', 'ROOT/partitions_16MB.csv', '--partition-table', 'WORK/zero-length/partition_table/partition-table.bin', '--application', 'WORK/zero-length/Mosaico-Claw.bin', '--ui-apps', 'WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin', '--data', 'system=WORK/zero-length/system.bin', '--release', '0.8.1', '--stage-dir', '/tmp/irisfw-9tfg4103/firmware']' returned non-zero exit status 1.
 exit=1
-== case: 4096-bytes
+== case: thin-image
 Traceback (most recent call last):
   File "ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/esp_iris.py", line 17, in <module>
     from iris_gateway.cli import main
@@ -21,5 +21,5 @@ Traceback (most recent call last):
     ...<7 lines>...
     )
 ModuleNotFoundError: No module named 'aiohttp'
-Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/esp_iris.py', 'bundle', 'build', '/tmp/irisfw-dy7a2078/firmware/manifest.json', '--component-root', '/tmp/irisfw-dy7a2078/firmware', '--output', 'WORK/4096-bytes/out.irisfw']' returned non-zero exit status 1.
+Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/esp_iris.py', 'bundle', 'build', '/tmp/irisfw-tn3ynf2_/firmware/manifest.json', '--component-root', '/tmp/irisfw-tn3ynf2_/firmware', '--output', 'WORK/thin-image/out.irisfw']' returned non-zero exit status 1.
 exit=1

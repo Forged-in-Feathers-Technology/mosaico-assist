@@ -90,7 +90,7 @@ Run for real on host copies (`package_probe.sh`, `fixtures/packaging.log`), scri
 - 0-byte `ui_apps.bin`: refused by the vendor stage,
   `ValueError: ui_apps image is missing or empty`, exit 1. A zero-length image is therefore not
   an option for a bundle.
-- 4,096-byte `ui_apps.bin`: the vendor stage `prepare_system_update.py` accepts it (the run
+- 4,096-byte `ui_apps.bin` (case `thin-image`): the vendor stage `prepare_system_update.py` accepts it (the run
   reaches the next step); the bundle builder then stops because the host python has no
   `aiohttp` (the container recipe installs the Iris packages for this step, the host does not).
   No bundle was built, so whether the board's System Update accepts a minimal `ui_apps` image
