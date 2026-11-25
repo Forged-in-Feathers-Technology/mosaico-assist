@@ -1,21 +1,29 @@
 # Build profile of the 02-ui-stack spike (FND-04): LVGL without GSP.
 # Loaded by the root CMakeLists.txt through ESP_MOSAICO_BUILD_PROFILE, before
-# flash_partition_defaults.cmake. It only appends spikes/02-ui-stack/sdkconfig.gsp-off to
-# SDKCONFIG_DEFAULTS, after everything the board manager put there, and edits no other file.
+# flash_partition_defaults.cmake. It appends spikes/02-ui-stack/sdkconfig.gsp-off to
+# SDKCONFIG_DEFAULTS, after the defaults the board manager owns, and edits no other file.
 #
-# The board manager's idf.py extension puts sdkconfig.defaults and board_manager.defaults into
-# the SDKCONFIG_DEFAULTS environment variable. flash_partition_defaults.cmake prefers a CMake
-# variable over that environment variable, so this file carries the environment value over
-# into the variable. If neither holds the board defaults the extension did not run (plan 01-12
-# measured that the build then falls back to target esp32): stop instead of building that.
+# Why it rebuilds the list itself when it is empty: with any -D option on its command line
+# (the profile is one), idf.py runs CMake once BEFORE it loads the board manager extension,
+# so SDKCONFIG_DEFAULTS is still empty in that first run (measured in plans 01-12 and 01-23:
+# without this the first run configures target esp32 and stops at mosaico_module_camera).
+# The list built here is the one the extension injects later, in the same order:
+# sdkconfig.defaults, then board_manager.defaults. When the extension has already set it
+# (environment variable or cache entry) that value is used as it is.
+# flash_partition_defaults.cmake prefers a CMake variable over the environment variable, so the
+# environment value is carried over into the variable here.
 if(SDKCONFIG_DEFAULTS)
     set(_ma_ui_stack_base "${SDKCONFIG_DEFAULTS}")
-else()
+elseif(NOT "$ENV{SDKCONFIG_DEFAULTS}" STREQUAL "")
     set(_ma_ui_stack_base "$ENV{SDKCONFIG_DEFAULTS}")
+else()
+    set(_ma_ui_stack_base
+        "${CMAKE_SOURCE_DIR}/sdkconfig.defaults;${CMAKE_SOURCE_DIR}/components/gen_bmgr_codes/board_manager.defaults")
 endif()
-if(NOT _ma_ui_stack_base MATCHES "board_manager\\.defaults")
-    message(FATAL_ERROR "ui-stack profile: SDKCONFIG_DEFAULTS does not contain board_manager.defaults "
-        "(got '${_ma_ui_stack_base}'). The board manager extension did not inject it; not building a "
+if(NOT _ma_ui_stack_base MATCHES "board_manager\\.defaults"
+        OR NOT EXISTS "${CMAKE_SOURCE_DIR}/components/gen_bmgr_codes/board_manager.defaults")
+    message(FATAL_ERROR "ui-stack profile: the board defaults are missing (SDKCONFIG_DEFAULTS "
+        "'${_ma_ui_stack_base}'); run `idf.py bmgr -c ./boards -b esp_mosaico` first. Not building a "
         "variant that would silently fall back to another target.")
 endif()
 set(SDKCONFIG_DEFAULTS "${_ma_ui_stack_base};${CMAKE_CURRENT_LIST_DIR}/sdkconfig.gsp-off")
