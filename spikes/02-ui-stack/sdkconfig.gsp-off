@@ -1,0 +1,6 @@
+# Spike 02-ui-stack (FND-04): LVGL system UI instead of the esp-gsp Mosaic UI.
+# Applied last (profile.cmake appends this file after the board manager defaults), so these two
+# lines win over boards/esp_mosaico/sdkconfig.defaults.board and sdkconfig.defaults.
+# Nothing else is overridden; no file of the product tree is edited.
+CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=n
+CONFIG_APP_CLAW_SYSTEM_UI_ENABLE=y
