@@ -99,6 +99,10 @@ jobs:
         run: |
           python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_manifest.py' \
             || { echo "::error title=Web flasher manifest tests failed::the manifest generator or the erase guard of the update page changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_fetch_vendor.py' \
+            || { echo "::error title=Vendor fetch tests failed::the npm tarball check let a wrong integrity, a hostile member or an unlisted file through; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_serve_and_check.py' \
+            || { echo "::error title=Served-artifact check tests failed::the check that compares served bytes with the built parts changed behaviour (the staged-directory cases skip on CI); the unittest output above names the case"; exit 1; }
 
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
