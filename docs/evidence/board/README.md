@@ -102,6 +102,45 @@ Read-only vendor status in that state (`guard.py iris-status`):
 | `crash_count` | 0 |
 
 The Mosaico Claw application was not touched: the dump read flash only, and the bootloader and
-table hashes are unchanged. Why the bootloader chose Vibe Mode after the ROM session is not
-established here (the ROM entry or the session close are the likely trigger); a power cycle is
-expected to boot the original application again and is recorded below once done.
+table hashes are unchanged.
+
+### Open question: why did the board leave ROM mode by itself and boot Vibe Mode?
+
+Evidence: `guard.py dump` ends its session with `reset: no-reset` (no `reset_chip` call), and
+nothing else (guard, vendor CLI, Claude) touched the board between the end of the dump and the
+next read. By the time the next command ran, the board had re-enumerated as `303a:4002` and was
+running Vibe Mode (`firmware_mode` `recovery`, `reset_reason` 3, uptime a few seconds), not the
+Mosaico Claw it ran before the ROM entry. The bootloader and partition-table hashes were the same
+before and after, and no write was issued, so the selection came from a boot flag, not from flash
+content. Not established: whether the trigger is the software ROM entry (`UnixTightReset` on the
+Iris port), the end of the esptool session (port close), or the ROM/USB behaviour of the S31
+after a stub session. It was not repeated, to avoid a second unrequested mode change.
+
+Consequence for later plans (01-09 and anything using mode transitions): after a software
+`enter-rom` plus a stub session, expect the board to come back in **Vibe Mode**, not the
+application, and plan for it (`leave-vibe` now waits for `normal`). A power cycle returned it to
+the application (below).
+
+## Final state after the power cycle (observed 2026-11-25)
+
+The user powered the board off and on without holding BOOT. Read-only `guard.py identify` and
+`guard.py iris-status` then showed the pre-dump state exactly:
+
+| check | before the dump | after the power cycle |
+| --- | --- | --- |
+| `guard.py identify` | one board, app mode | one board, app mode, product string `ESP-Iris Mosaico Claw` |
+| `project_name`, `app_version` | `Mosaico-Claw` 0.8.0 | `Mosaico-Claw` 0.8.0 |
+| `firmware_mode` | `normal` | `normal` |
+| partition table sha256 | `637a8e4a...` | equal |
+| bootloader sha256 | `46ebaa95...` | equal |
+| running app ELF sha256 | `ce9f5d16...` | equal |
+| `layout_id`, `recovery_abi`, `crash_count` | `mosaico-retained-test-2m-v2`, 2, 0 | equal |
+| `reset_reason` | 1 (power on) | 1 (power on) |
+| other by-id names (three `303a:1001`, two `1a86`) | present | identical list |
+
+## Backup directory
+
+`~/mosaico-assist-backup/20261125-dump/` (mode 700, outside the repo) holds `a.bin`, `b.bin`,
+`SHA256SUMS` (from the full hashes in the sentinel; `sha256sum -c` passes) and `dump-meta.json`
+(non-secret facts, no MAC or serial), all mode 600. The guard writes only the images and the
+sentinel; the other two were added by hand after the dump.
