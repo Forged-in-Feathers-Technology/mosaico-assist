@@ -112,6 +112,8 @@ jobs:
         run: |
           python3 -m unittest discover -s spikes/_template/host -p 'test_spike_prov_host.py' \
             || { echo "::error title=Provisioning parser tests failed::the bounded line reader, the strict JSON parser or the nonce check of spike_base changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/_template/tools -p 'test_package_spike_irisfw.py' \
+            || { echo "::error title=Spike bundle packager tests failed::the application-only bundle script accepted a wrong offset, overwrote a file or added a component; the unittest output above names the case"; exit 1; }
 
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
