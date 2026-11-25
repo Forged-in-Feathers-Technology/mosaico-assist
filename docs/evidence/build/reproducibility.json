@@ -10,8 +10,8 @@
       "offset": "0x2000",
       "file": "bootloader/bootloader.bin",
       "file_b": "bootloader/bootloader.bin",
-      "sha256_a": "5942f44822b19032f20f9d00f4c25838a0703dcceff1803d2132f6a06a6f51e7",
-      "sha256_b": "f04739719f19c686037174b6a1959b1eaddeb89cf13de007e57b40fd1b219e1f",
+      "sha256_a": "f8806160256dac090cab252e32de8716712edefc727558b03a26a4e26a93d088",
+      "sha256_b": "7632a6f928422f94474abc73663903c14fffd02e2cb6d2a62aad0a45f33929aa",
       "size_a": 19648,
       "size_b": 19648,
       "equal": false,
@@ -68,8 +68,8 @@
       "offset": "0x210000",
       "file": "Mosaico-Claw.bin",
       "file_b": "Mosaico-Claw.bin",
-      "sha256_a": "3b95145fc73ccf86a4ea6f23fa835ab530854c9bd7dab4b69c6a820e74d9369d",
-      "sha256_b": "d834bd6947d64dbdbc44610a781edd3a5bb385a71482a926b503eb54d7f782ff",
+      "sha256_a": "a76e67400018189e2f02ae4137753009dc643c57fc926f96bf354513cf97575f",
+      "sha256_b": "69a59666ce7f4fee5109f279bb06dddfff753d2a9d3768f5f60150c035e31252",
       "size_a": 6911888,
       "size_b": 6911888,
       "equal": false,
@@ -155,15 +155,15 @@
   "builds": {
     "a": {
       "label": "baseline-a",
-      "commit": "2af252b531a3628fb1db91d4d1fccadbd876ee5b",
-      "note": "no dependencies.lock committed; the build resolved components and wrote the lock"
+      "commit": "afca797b3f84cb1b4b54b9d64f1954d1254d87f9",
+      "note": "fresh clone; dependencies.lock committed; check_lock_unchanged.sh: OK; recipe exit 0, .irisfw built"
     },
     "b": {
       "label": "baseline-b",
-      "commit": "19227d02dc7880a14c7c0ae1eb285a02cce7e14a",
-      "note": "fresh clone at the commit that holds dependencies.lock; check_lock_unchanged.sh: OK (dependencies.lock equals HEAD), git diff --exit-code HEAD -- dependencies.lock: exit 0"
+      "commit": "afca797b3f84cb1b4b54b9d64f1954d1254d87f9",
+      "note": "second fresh clone of the same commit; check_lock_unchanged.sh: OK; git diff --exit-code HEAD -- dependencies.lock exit 0; recipe exit 0, .irisfw built"
     },
-    "commit_difference": "B adds dependencies.lock, docs/evidence/build/*, a .gitignore line and one UPSTREAM.md row; only dependencies.lock is a build input"
+    "history": "A first pair of builds (commits 2af252b and 19227d0, before the packaging set existed) gave the same comparison result: lock, partition table, offsets and sdkconfig equal; app and bootloader differing only in time stamps; their .irisfw step failed. They were kept out of the way and are not part of this record."
   },
   "analysis": {
     "required_bar": "lock_equal, offsets_equal, partition_table_equal, sdkconfig_equal (all true)",
@@ -177,11 +177,11 @@
       "0x210000 Mosaico-Claw.bin": {
         "size_equal": true,
         "bytes": 6911888,
-        "differing_bytes": 68,
+        "differing_bytes": 67,
         "differing_ranges": [
           [
-            "0x73",
-            "0x76"
+            "0x74",
+            "0x77"
           ],
           [
             "0xb0",
@@ -192,26 +192,36 @@
             "0x69778f"
           ]
         ],
-        "explained_by": "esp_app_desc_t time field (A 01:23:39, B 01:30:49, same date) at 0x70..0x7f, the app_elf_sha256 field at 0xb0..0xcf and the image checksum byte and trailing SHA-256 at 0x69776f..0x69778f; all derive from the build time string. No other byte differs, no path differs. Segment sizes are equal (see parts)."
+        "explained_by": "esp_app_desc_t time field (A 02:12:12, B 02:19:24, same date) at 0x70..0x7f, the app_elf_sha256 field at 0xb0..0xcf, and the image checksum byte and trailing SHA-256 at 0x69776f..0x69778f; all derive from the build time string. No other byte differs, no path differs."
       },
       "0x2000 bootloader/bootloader.bin": {
         "size_equal": true,
         "bytes": 19648,
-        "differing_bytes": 36,
+        "differing_bytes": 35,
         "differing_ranges": [
           [
-            "0x57",
-            "0x5b"
+            "0x58",
+            "0x5a"
           ],
           [
-            "0x4ca0",
+            "0x4c9f",
             "0x4cbf"
           ]
         ],
-        "explained_by": "the build date-and-time string at 0x54..0x5b (A 01:23:33, B 01:30:46) and the trailing 32-byte SHA-256 at 0x4ca0..0x4cbf. No other byte differs."
+        "explained_by": "the build date-and-time string at 0x54..0x5b (A 02:12:05, B 02:19:15) and the image checksum byte and trailing SHA-256 at 0x4c9f..0x4cbf. No other byte differs."
       }
     },
-    "app_reproducible_build_option": "CONFIG_APP_REPRODUCIBLE_BUILD is not set (as the plan requires); with it set the time fields would be fixed",
+    "irisfw": {
+      "a_sha256": "c18121cec531850c5564e174db231d09f31edc9232ad9059e662202b0bb67dd7",
+      "b_sha256": "385b7645c5a126d3a7f5a9e1127daadd5c411e166c79224284c80d503db42793",
+      "equal": false,
+      "differing_members": [
+        "manifest.json",
+        "ota_0.bin"
+      ],
+      "why": "ota_0.bin is the app image (differs as above) and manifest.json carries its sha256; partition-table.bin, ui_apps.bin and system.bin are byte-identical. Details in irisfw.json."
+    },
+    "app_reproducible_build_option": "CONFIG_APP_REPRODUCIBLE_BUILD is not set (as the plan requires)",
     "idf_version_string": "v6.1-dev-9362-g2b10d1278a5-dirt(y) in both builds: the IDF tree is dirty because the SPI2 patch is applied into it at configure time"
   }
 }

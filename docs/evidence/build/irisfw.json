@@ -1,0 +1,258 @@
+{
+  "note": "Read-only inspection of the two Mosaico-Claw-system-update.irisfw files (zip archives) with tools/board/policy.py check_bundle_manifest against partitions_16MB.csv. Nothing was flashed or sent.",
+  "bundles": {
+    "a": {
+      "size": 6182394,
+      "sha256": "c18121cec531850c5564e174db231d09f31edc9232ad9059e662202b0bb67dd7",
+      "members": [
+        {
+          "name": "manifest.json",
+          "size": 899,
+          "sha256": "fbbd09ede4d705582733224ce3cf9eb2a5511105cce6bae8e3f834b2a1e77ee0"
+        },
+        {
+          "name": "ota_0.bin",
+          "size": 6911888,
+          "sha256": "a76e67400018189e2f02ae4137753009dc643c57fc926f96bf354513cf97575f"
+        },
+        {
+          "name": "partition-table.bin",
+          "size": 4096,
+          "sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad"
+        },
+        {
+          "name": "system.bin",
+          "size": 3072000,
+          "sha256": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d"
+        },
+        {
+          "name": "ui_apps.bin",
+          "size": 3272464,
+          "sha256": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35"
+        }
+      ],
+      "manifest": {
+        "components": [
+          {
+            "file": "partition-table.bin",
+            "id": 1,
+            "kind": "partition_table",
+            "sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad",
+            "size": 4096,
+            "target_offset": 32768
+          },
+          {
+            "file": "ota_0.bin",
+            "id": 2,
+            "kind": "application",
+            "sha256": "a76e67400018189e2f02ae4137753009dc643c57fc926f96bf354513cf97575f",
+            "size": 6911888,
+            "target_offset": 2162688
+          },
+          {
+            "file": "ui_apps.bin",
+            "id": 3,
+            "kind": "data",
+            "sha256": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35",
+            "size": 3272464,
+            "target_offset": 10354688
+          },
+          {
+            "file": "system.bin",
+            "id": 4,
+            "kind": "data",
+            "sha256": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d",
+            "size": 3072000,
+            "target_offset": 13631488
+          }
+        ],
+        "minimum_recovery_version": "0.2.0",
+        "release": "0.8.1",
+        "schema": "esp-iris-system-update/0.2",
+        "target": {
+          "chip_id": 32,
+          "flash_size": 16777216
+        },
+        "target_layout_sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad"
+      },
+      "policy_check": "accepted",
+      "component_ranges": [
+        {
+          "id": 1,
+          "kind": "partition_table",
+          "target_offset": "0x8000",
+          "size": 4096,
+          "tier": "ASK",
+          "region": [
+            "partition_table"
+          ]
+        },
+        {
+          "id": 2,
+          "kind": "application",
+          "target_offset": "0x210000",
+          "size": 6911888,
+          "tier": "ALLOW",
+          "region": [
+            "main_app"
+          ]
+        },
+        {
+          "id": 3,
+          "kind": "data",
+          "target_offset": "0x9e0000",
+          "size": 3272464,
+          "tier": "ALLOW",
+          "region": [
+            "ui_apps"
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "data",
+          "target_offset": "0xd00000",
+          "size": 3072000,
+          "tier": "ALLOW",
+          "region": [
+            "system"
+          ]
+        }
+      ],
+      "protected_ranges": "no component targets vibe_mode, sysmeta, phy_init, coredump, nvs, the bootloader or a recovery; components are the partition table sector 0x8000 (4096 bytes, the build's 3072-byte table padded with 0xFF to 4096 bytes), main_app, ui_apps and system"
+    },
+    "b": {
+      "size": 6182390,
+      "sha256": "385b7645c5a126d3a7f5a9e1127daadd5c411e166c79224284c80d503db42793",
+      "members": [
+        {
+          "name": "manifest.json",
+          "size": 899,
+          "sha256": "226b22e0da546829020928a3c0015a04af141b6062d58f26c3725d8db1c4de79"
+        },
+        {
+          "name": "ota_0.bin",
+          "size": 6911888,
+          "sha256": "69a59666ce7f4fee5109f279bb06dddfff753d2a9d3768f5f60150c035e31252"
+        },
+        {
+          "name": "partition-table.bin",
+          "size": 4096,
+          "sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad"
+        },
+        {
+          "name": "system.bin",
+          "size": 3072000,
+          "sha256": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d"
+        },
+        {
+          "name": "ui_apps.bin",
+          "size": 3272464,
+          "sha256": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35"
+        }
+      ],
+      "manifest": {
+        "components": [
+          {
+            "file": "partition-table.bin",
+            "id": 1,
+            "kind": "partition_table",
+            "sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad",
+            "size": 4096,
+            "target_offset": 32768
+          },
+          {
+            "file": "ota_0.bin",
+            "id": 2,
+            "kind": "application",
+            "sha256": "69a59666ce7f4fee5109f279bb06dddfff753d2a9d3768f5f60150c035e31252",
+            "size": 6911888,
+            "target_offset": 2162688
+          },
+          {
+            "file": "ui_apps.bin",
+            "id": 3,
+            "kind": "data",
+            "sha256": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35",
+            "size": 3272464,
+            "target_offset": 10354688
+          },
+          {
+            "file": "system.bin",
+            "id": 4,
+            "kind": "data",
+            "sha256": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d",
+            "size": 3072000,
+            "target_offset": 13631488
+          }
+        ],
+        "minimum_recovery_version": "0.2.0",
+        "release": "0.8.1",
+        "schema": "esp-iris-system-update/0.2",
+        "target": {
+          "chip_id": 32,
+          "flash_size": 16777216
+        },
+        "target_layout_sha256": "637a8e4adf741b8a612a10937096c024e102dcdfebb809d879656b8fe9a2b0ad"
+      },
+      "policy_check": "accepted",
+      "component_ranges": [
+        {
+          "id": 1,
+          "kind": "partition_table",
+          "target_offset": "0x8000",
+          "size": 4096,
+          "tier": "ASK",
+          "region": [
+            "partition_table"
+          ]
+        },
+        {
+          "id": 2,
+          "kind": "application",
+          "target_offset": "0x210000",
+          "size": 6911888,
+          "tier": "ALLOW",
+          "region": [
+            "main_app"
+          ]
+        },
+        {
+          "id": 3,
+          "kind": "data",
+          "target_offset": "0x9e0000",
+          "size": 3272464,
+          "tier": "ALLOW",
+          "region": [
+            "ui_apps"
+          ]
+        },
+        {
+          "id": 4,
+          "kind": "data",
+          "target_offset": "0xd00000",
+          "size": 3072000,
+          "tier": "ALLOW",
+          "region": [
+            "system"
+          ]
+        }
+      ],
+      "protected_ranges": "no component targets vibe_mode, sysmeta, phy_init, coredump, nvs, the bootloader or a recovery; components are the partition table sector 0x8000 (4096 bytes, the build's 3072-byte table padded with 0xFF to 4096 bytes), main_app, ui_apps and system"
+    }
+  },
+  "comparison": {
+    "bundles_equal": false,
+    "size_a": 6182394,
+    "size_b": 6182390,
+    "differing_members": [
+      "manifest.json",
+      "ota_0.bin"
+    ],
+    "identical_members": [
+      "partition-table.bin",
+      "ui_apps.bin",
+      "system.bin"
+    ],
+    "why": "ota_0.bin is the app image, which differs by build time stamps (see reproducibility.json); manifest.json holds its sha256."
+  }
+}

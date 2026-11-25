@@ -1,0 +1,460 @@
+{
+  "build_environment_after_install": {
+    "aiohappyeyeballs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiohttp": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiosignal": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "attrs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "cffi": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cffi/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "2.1.1"
+    },
+    "cryptography": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cryptography/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "50.0.2"
+    },
+    "frozenlist": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "idna": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/idna/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.20"
+    },
+    "ifaddr": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "multidict": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "propcache": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "pycparser": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/pycparser/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.12"
+    },
+    "pyserial": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/serial/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.5"
+    },
+    "typing-extensions": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/typing_extensions.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "4.16.0"
+    },
+    "yarl": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "zeroconf": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    }
+  },
+  "build_environment_after_packaging": {
+    "aiohappyeyeballs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiohttp": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiosignal": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "attrs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "cffi": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cffi/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "2.1.1"
+    },
+    "cryptography": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cryptography/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "50.0.2"
+    },
+    "frozenlist": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "idna": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/idna/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.20"
+    },
+    "ifaddr": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "multidict": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "propcache": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "pycparser": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/pycparser/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.12"
+    },
+    "pyserial": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/serial/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.5"
+    },
+    "typing-extensions": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/typing_extensions.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "4.16.0"
+    },
+    "yarl": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "zeroconf": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    }
+  },
+  "build_environment_before": {
+    "aiohappyeyeballs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiohttp": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "aiosignal": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "attrs": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "cffi": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cffi/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "2.1.1"
+    },
+    "cryptography": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/cryptography/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "50.0.2"
+    },
+    "frozenlist": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "idna": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/idna/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.20"
+    },
+    "ifaddr": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "multidict": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "propcache": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "pycparser": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/pycparser/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.12"
+    },
+    "pyserial": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/serial/__init__.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "3.5"
+    },
+    "typing-extensions": {
+      "import_file": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages/typing_extensions.py",
+      "import_in_deps": false,
+      "metadata_dir": "/opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages",
+      "metadata_in_deps": false,
+      "version": "4.16.0"
+    },
+    "yarl": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    },
+    "zeroconf": {
+      "import_file": null,
+      "import_in_deps": false,
+      "metadata_dir": null,
+      "metadata_in_deps": false,
+      "version": null
+    }
+  },
+  "build_environment_unchanged": true,
+  "none_resolves_into_isolated_directory": true,
+  "packaging_step_view": {
+    "aiohappyeyeballs": {
+      "import_file": "/tmp/ma-iris-deps/aiohappyeyeballs/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "2.7.1"
+    },
+    "aiohttp": {
+      "import_file": "/tmp/ma-iris-deps/aiohttp/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "3.14.3"
+    },
+    "aiosignal": {
+      "import_file": "/tmp/ma-iris-deps/aiosignal/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "1.4.0"
+    },
+    "attrs": {
+      "import_file": "/tmp/ma-iris-deps/attr/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "26.1.0"
+    },
+    "cffi": {
+      "import_file": "/tmp/ma-iris-deps/cffi/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "2.1.1"
+    },
+    "cryptography": {
+      "import_file": "/tmp/ma-iris-deps/cryptography/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "46.0.7"
+    },
+    "frozenlist": {
+      "import_file": "/tmp/ma-iris-deps/frozenlist/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "1.8.0"
+    },
+    "idna": {
+      "import_file": "/tmp/ma-iris-deps/idna/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "3.19"
+    },
+    "ifaddr": {
+      "import_file": "/tmp/ma-iris-deps/ifaddr/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "0.2.0"
+    },
+    "multidict": {
+      "import_file": "/tmp/ma-iris-deps/multidict/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "6.7.1"
+    },
+    "propcache": {
+      "import_file": "/tmp/ma-iris-deps/propcache/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "0.5.2"
+    },
+    "pycparser": {
+      "import_file": "/tmp/ma-iris-deps/pycparser/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "3.0"
+    },
+    "pyserial": {
+      "import_file": "/tmp/ma-iris-deps/serial/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "3.5"
+    },
+    "typing-extensions": {
+      "import_file": "/tmp/ma-iris-deps/typing_extensions.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "4.16.0"
+    },
+    "yarl": {
+      "import_file": "/tmp/ma-iris-deps/yarl/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "1.24.5"
+    },
+    "zeroconf": {
+      "import_file": "/tmp/ma-iris-deps/zeroconf/__init__.py",
+      "import_in_deps": true,
+      "metadata_dir": "/tmp/ma-iris-deps",
+      "metadata_in_deps": true,
+      "version": "0.151.3"
+    }
+  }
+}

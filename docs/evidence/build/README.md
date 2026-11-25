@@ -1,7 +1,9 @@
 # First pinned build from a fresh clone (plan 01-04, FND-02)
 
-Measured on 2026-11-24 by `tools/host/docker_build.sh baseline-a` from a fresh
-`git clone --no-local` of commit `2af252b531a3628fb1db91d4d1fccadbd876ee5b`. The unmodified
+Measured on 2026-11-24 by `tools/host/docker_build.sh` from two fresh `git clone --no-local`
+copies (`baseline-a`, `baseline-b`) of the same commit `afca797b3f84`,
+both recipe runs exiting 0. An earlier pair of builds, made before the Iris packaging set existed,
+gave the same comparison result and is not part of this record. The unmodified
 upstream configuration was built: GSP is on (`CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=y`), no spike
 flag and no build profile was set, `CONFIG_APP_REPRODUCIBLE_BUILD` is not set.
 
@@ -65,11 +67,12 @@ The built `partition-table.bin` decodes to the nine partitions of `partitions_16
 
 ## Second fresh-clone build (`reproducibility.json`)
 
-`baseline-b` was built from a fresh clone at commit `19227d02dc7880a14c7c0ae1eb285a02cce7e14a`,
-the commit that holds `dependencies.lock`. The container's `check_lock_unchanged.sh` printed
-`OK (dependencies.lock equals HEAD)` and `git diff --exit-code HEAD -- dependencies.lock` in
-the clone exits 0. `tools/ci/compare_builds.py` on the two build directories (bar set by the
-plan: lock, partition table, offsets and sdkconfig):
+`baseline-a` and `baseline-b` are two fresh clones of `afca797b3f84`,
+which holds `dependencies.lock`. In each, `check_lock_unchanged.sh` printed
+`OK (dependencies.lock equals HEAD)`; in the `baseline-b` clone
+`git diff --exit-code HEAD -- dependencies.lock` exits 0, and the lock in the `baseline-a` clone after
+its build is byte-identical to the committed one (`cmp`). `tools/ci/compare_builds.py` on the two build
+directories (bar set by the plan: lock, partition table, offsets and sdkconfig):
 
 | check | result |
 | --- | --- |
@@ -80,30 +83,60 @@ plan: lock, partition table, offsets and sdkconfig):
 | protected_ranges_clear | true |
 
 Per flash part: partition table, `ota_data_initial.bin`, `ui_apps.bin` and `system.bin` are
-**byte-identical**. `Mosaico-Claw.bin` (68 of 6,911,888 bytes differ) and `bootloader.bin` (36 of
+**byte-identical**. `Mosaico-Claw.bin` (67 of 6,911,888 bytes differ) and `bootloader.bin` (35 of
 19,648 bytes differ) are **not**; both keep their size. Every differing byte is a build time
-stamp or a digest of it: the time-of-day in `esp_app_desc_t` (01:23:39 against 01:30:49), the
+stamp or a digest of it: the time-of-day in `esp_app_desc_t` (02:12:12 against 02:19:24), the
 `app_elf_sha256` field, the image checksum byte and the trailing SHA-256 in the app, and the
-build time string and trailing SHA-256 in the bootloader. No path and no other byte differs.
-`CONFIG_APP_REPRODUCIBLE_BUILD` stays off, as the plan requires. The user's definition of
+build time string, checksum byte and trailing SHA-256 in the bootloader. No path and no other byte
+differs. `CONFIG_APP_REPRODUCIBLE_BUILD` stays off, as the plan requires. The user's definition of
 reproducible for FND-02 (same lock, partition table, offsets and configuration; binaries only
 measured) is met; byte identity of the app and bootloader is not, for this reason only.
 
 Note: the build's IDF version string reads `v6.1-dev-9362-g2b10d1278a5-dirty` in both builds,
 because the SPI2 patch is applied into the IDF tree at configure time.
 
-## Not produced: the `.irisfw` bundle
+## The `.irisfw` bundles (`irisfw.json`)
 
-The recipe's last step, `tools/package_irisfw.py`, failed in the same container run (after
-the build, the patch check and the lock check had passed):
+`esp_iris.py bundle build` imports the whole vendor Iris gateway, which needs packages that are
+not in the build set. The first attempt failed at `import aiohttp`. The recipe now installs the
+vendor's own runtime versions from a second hash-locked file, `tools/ci/requirements-iris.lock`
+(16 packages, wheels only, all released before 2026-11-10, hash sets equal to PyPI), into an
+isolated `--target` directory with `--require-hashes --only-binary :all:` and puts that directory
+on `PYTHONPATH` for the packaging step only (`tools/ci/package_iris.sh`).
 
-```
-File ".../ESP-Iris/components/esp_iris/tools/iris_gateway/cli.py", line 23, in <module>
-    from aiohttp import (
-ModuleNotFoundError: No module named 'aiohttp'
-```
+Isolation, measured inside the container (`iris-isolation.json`, identical for both builds): the
+build environment's package versions and import locations are identical before the install, after
+the install and after packaging, and none of the 16 packages resolves into the isolated
+directory in the build's own view (cryptography 50.0.2, idna 3.20, pycparser 3.12 stay). The
+packaging step sees the vendor pins from the isolated directory (cryptography 46.0.7, idna 3.19,
+pycparser 3.0, aiohttp 3.14.3, and so on). The steps before packaging never had the directory on
+the path.
 
-`esp_iris.py bundle build` imports the whole Iris gateway, which needs the vendor's own
-runtime packages (aiohttp, zeroconf and their dependencies). They are in no hash lock of this
-repository and were not installed. `Mosaico-Claw-system-update.irisfw` therefore does not
-exist for this build, and `docker_build.sh` ended with status 1.
+| | `baseline-a` | `baseline-b` |
+| --- | --- | --- |
+| size | 6,182,394 bytes | 6,182,390 bytes |
+| sha256 | `c18121cec5318…` (full digest in `irisfw.json`) | `385b7645c5a12…` (full digest in `irisfw.json`) |
+
+Members of each (zip): `manifest.json` (899 bytes), `ota_0.bin` (6,911,888, the app image),
+`partition-table.bin` (4,096, the build's table padded with 0xFF), `ui_apps.bin` (3,272,464) and
+`system.bin` (3,072,000). The manifest (`esp-iris-system-update/0.2`, chip 32, flash 16 MiB,
+release 0.8.1) has four components: partition_table at 0x8000, application at 0x210000, data at
+0x9E0000 (ui_apps) and data at 0xD00000 (system). `policy.check_bundle_manifest` accepts both
+manifests. No component targets `vibe_mode`, `sysmeta`, `phy_init`, `coredump`, `nvs`, a
+bootloader or a recovery, and the bundle has no recovery or bootloader member.
+
+The two bundles **differ**, in `manifest.json` and `ota_0.bin` only: `ota_0.bin` is the app
+image, which differs by build time stamps as above, and the manifest holds its sha256. The
+partition table, `ui_apps.bin` and `system.bin` members are byte-identical.
+
+## Risks and notes
+
+- **ui_apps is 99.87% full: 4,336 bytes free of 3,276,800.** Any growth of the upstream UI assets
+  or a font set overflows the partition, which the retained layout fixes. Every later plan that
+  touches `ui_apps` content must check this number first.
+- `tools/ci/scrub.py --check` flags the public sha256 digests in `dependencies.lock` and in
+  `reproducibility.json`, `irisfw.json` and `iris-isolation.json` with its `hex-secret` rule.
+  They are component and binary digests, not secrets. The scrubber was not loosened; plan 01-06
+  (secret scanning) decides how to allow them. This README and `flasher_args.json` scrub clean.
+- `system.bin` is written at the full size of its partition, so how full the LittleFS is was not
+  measured.
