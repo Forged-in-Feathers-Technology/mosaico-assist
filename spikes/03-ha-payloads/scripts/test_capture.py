@@ -30,6 +30,7 @@ def mkurl(rest, scheme="http"):
 BASE = mkurl("ha.test:8123")
 HELPER = "input_boolean" + ".mosaico_test_lamp"
 LOOPBACK = "127" + ".0.0.1"
+SOCKET = "switch" + ".some_socket"
 ULID = "01HABCDEFGH" + "JKMNPQRSTVWXYZ0"
 
 
@@ -305,6 +306,102 @@ class EventCases(unittest.TestCase):
 
 def normalise_words(text):
     return " ".join(text.lower().split())
+
+
+class ActionCases(unittest.TestCase):
+    def env(self):
+        env = mock.Mock()
+        env.helper_entity = HELPER
+        return env
+
+    def answer(self, success, failed=(), kind="action_done"):
+        return {"response_type": kind, "data": {"success": list(success), "failed": list(failed)}}
+
+    def test_only_one_target_that_is_the_helper_counts_as_the_helper(self):
+        env = self.env()
+        good = {"name": "mosaico test lamp", "type": "entity", "id": HELPER}
+        self.assertTrue(capture.helper_only(env, self.answer([good])))
+        for bad in (self.answer([]), self.answer([good, good]), self.answer([dict(good, id=HELPER + "_2")]),
+                    self.answer([dict(good, type="area")]), self.answer([good], failed=[good]),
+                    self.answer([good], kind="query_answer"), self.answer([good], kind="error"),
+                    {"response_type": "action_done"}, {}, {"response_type": "action_done",
+                                                           "data": {"success": "x"}}):
+            self.assertFalse(capture.helper_only(env, bad), bad)
+
+    def test_acted_count_counts_the_success_list_only(self):
+        self.assertEqual(capture.acted_count(self.answer([{}, {}])), 2)
+        self.assertEqual(capture.acted_count({}), 0)
+        self.assertEqual(capture.acted_count({"data": {"success": None}}), 0)
+
+    def test_run_names_are_restricted(self):
+        old = capture.RUN_DIR_NAME
+        try:
+            capture.set_run_name("run-0111b")
+            self.assertEqual(capture.RUN_DIR_NAME, "run-0111b")
+            for bad in ("", "../x", "run-", "run-A", "run-0111/b", None, "x" * 30):
+                with self.assertRaises(capture.CaptureError):
+                    capture.set_run_name(bad)
+            self.assertEqual(capture.RUN_DIR_NAME, "run-0111b")
+        finally:
+            capture.RUN_DIR_NAME = old
+
+
+class GuardedCases(unittest.TestCase):
+    """What happens to a run when the state guard sees another entity change."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(capture, "run_dir", lambda: Path(self.tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.env = mock.Mock()
+
+    def guard(self, trip):
+        import contextlib
+
+        @contextlib.contextmanager
+        def fake(_env, **_kw):
+            try:
+                yield {}
+            except BaseException as error:
+                if trip:  # like state_guard: a state change wins over the body's own error
+                    raise ha_guard.StateDiffError([SOCKET]) from error
+                raise
+            if trip:
+                raise ha_guard.StateDiffError([SOCKET])
+        return mock.patch.object(ha_guard, "state_guard", fake)
+
+    def test_a_tripped_guard_saves_the_run_that_was_in_progress_and_stops(self):
+        async def factory():
+            return {"type": "run", "status": "ok", "stt_events": [{"data": {"stt_output": {"text": "heard words"}}}]}
+        with self.guard(True):
+            with self.assertRaises(capture.BatchStop) as caught:
+                run(capture.guarded(self.env, "A helper-on rep 3", factory))
+        self.assertEqual(caught.exception.reason, "state-change")
+        files = list(Path(self.tmp.name).glob("trip-*.json"))
+        self.assertEqual(len(files), 1)
+        saved = json.loads(files[0].read_text())
+        self.assertEqual(saved["where"], "A helper-on rep 3")
+        self.assertEqual(saved["changed_entities"], [SOCKET])
+        self.assertEqual(saved["run_record"]["stt_events"][0]["data"]["stt_output"]["text"], "heard words")
+        self.assertEqual(files[0].stat().st_mode & 0o777, 0o600)
+
+    def test_a_run_that_failed_before_a_trip_has_no_record_to_save(self):
+        async def factory():
+            raise ha_guard.HaError("closed")
+        with self.guard(True):
+            with self.assertRaises(capture.BatchStop):
+                run(capture.guarded(self.env, "x", factory))
+        saved = json.loads(next(Path(self.tmp.name).glob("trip-*.json")).read_text())
+        self.assertIsNone(saved["run_record"])
+
+    def test_without_a_trip_the_record_is_returned_and_nothing_is_saved(self):
+        async def factory():
+            return {"status": "ok"}
+        with self.guard(False):
+            self.assertEqual(run(capture.guarded(self.env, "x", factory)), {"status": "ok"})
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
 
 
 class FakeClient:

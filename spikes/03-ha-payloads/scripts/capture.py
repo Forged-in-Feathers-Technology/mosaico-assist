@@ -30,7 +30,7 @@ Safety (D-05 to D-08, T-01-37 to T-01-39)
 
 Usage (run with .local/venv-ha/bin/python from the repository folder)
   capture.py preflight | text-cases | render [--variant N] [--text T] [ID ...] | verify-audio
-  capture.py tracer | batch [--reps N] | lazy-tts | restore
+  capture.py tracer | single [ID] | batch [--reps N] [ID ...] | lazy-tts | restore
 Nothing here prints a transcript, an answer, a name, an address or a credential.
 """
 import argparse
@@ -88,7 +88,15 @@ FETCH_TIMEOUT_S = 15.0
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_FIXTURE_AGE_S = 24 * 3600
 
-RUN_DIR_NAME = "run-0111"
+RUN_DIR_NAME = "run-0111"  # overridden with --run-name; a rerun keeps its raw runs apart
+
+
+def set_run_name(name):
+    """Choose the directory under the local directory that holds raw runs and step results."""
+    global RUN_DIR_NAME
+    if type(name) is not str or not re.fullmatch(r"run-[a-z0-9]{1,16}", name):
+        raise CaptureError("a run name looks like run-0111b")
+    RUN_DIR_NAME = name
 FIXTURES = HERE.parent / "fixtures"
 
 
@@ -259,6 +267,29 @@ def response_summary(response):
     return {"response_type": response.get("response_type"),
             "code": code if type(code) is str else None,
             "speech_present": speech_of(response) is not None}
+
+
+def helper_only(env, response):
+    """True only for an `action_done` answer whose success list holds exactly one target, the
+    test helper, and whose failed list is empty."""
+    data = response.get("data") if type(response.get("data")) is dict else {}
+    success, failed = data.get("success"), data.get("failed")
+    if response.get("response_type") != "action_done" or type(success) is not list \
+            or len(success) != 1 or type(success[0]) is not dict or failed not in (None, []):
+        return False
+    return success[0].get("id") == env.helper_entity and success[0].get("type") == "entity"
+
+
+def acted_count(response):
+    """How many targets an answer says it acted on."""
+    data = response.get("data") if type(response.get("data")) is dict else {}
+    success = data.get("success")
+    return len(success) if type(success) is list else 0
+
+
+def helper_state(env):
+    """The helper's state now, from one read of the watched states."""
+    return ha_guard.snapshot_states(env, scheme="http")[env.helper_entity]
 
 
 def event_records(events, t_ref):
@@ -473,6 +504,8 @@ async def run_design_b(env, table, row, pcm, facts):
         response = response_of(proc["result"])
         record["conversation"] = proc["result"]
         record["response"] = response_summary(response)
+        record["helper_only"] = helper_only(env, response)
+        record["acted_count"] = acted_count(response)
         speech = speech_of(response)
         if speech is None:
             return dict(record, status="no-speech",
@@ -509,7 +542,10 @@ async def run_design_a(env, table, row, pcm, facts):
         heard = transcript_of(events)
         intent = first_event(events, "intent-end")
         output = event_data(intent).get("intent_output")
-        record["response"] = response_summary(response_of(output)) if type(output) is dict else {}
+        shown = response_of(output) if type(output) is dict else {}
+        record["response"] = response_summary(shown) if shown else {}
+        record["helper_only"] = helper_only(env, shown)
+        record["acted_count"] = acted_count(shown)
         record["processed_locally"] = event_data(intent).get("processed_locally")
         record["tts_started"] = first_event(events, "tts-start") is not None
         if heard is not None and not transcript_matches(heard, row["text"]):
@@ -538,6 +574,8 @@ async def run_text_case(env, table, row, facts):
         proc = await ha.process(row["text"], timeout=RUN_TIMEOUT_S, **optional_args(facts))
         record["conversation"] = proc["result"]
         record["response"] = response_summary(response_of(proc["result"]))
+        record["helper_only"] = helper_only(env, response_of(proc["result"]))
+        record["acted_count"] = acted_count(response_of(proc["result"]))
         record["process_ms"] = ms(proc["t_result"] - proc["t_sent"])
         run = await ha.run_pipeline("intent", "intent", {"text": row["text"]},
                                     timeout=RUN_TIMEOUT_S)
@@ -604,24 +642,33 @@ class Trip(Exception):
     """A state change other than the helper's happened during a run."""
 
 
-def save_trip(label, error):
-    """Keep the evidence of a tripped state guard under .local; nothing is undone."""
+def save_trip(label, error, record=None):
+    """Keep the evidence of a tripped state guard under .local; nothing is undone. `record` is
+    the run that was in progress (raw, so it may hold what was heard: it stays in this private
+    file and never goes into a fixture)."""
     stamp = time.strftime("%Y%m%dT%H%M%S")
     path = run_dir() / ("trip-%s.json" % stamp)
     write_private(path, json.dumps({
         "when": stamp, "where": label, "changed_entities": list(error.changed),
-        "summary": str(error)}, indent=1))
+        "summary": str(error), "run_record": record}, indent=1, default=str))
     return path
 
 
 async def guarded(env, label, awaitable_factory):
     """Run one coroutine inside state_guard. A state change stops the batch; a guard refusal
-    stops it too (never retried, never worked around)."""
+    stops it too (never retried, never worked around). The state is compared after the run, so
+    the run's own record is kept aside and saved with the trip."""
+    finished = []
+
+    async def run_and_keep():
+        result = await awaitable_factory()
+        finished.append(result)
+        return result
     try:
         with ha_guard.state_guard(env, scheme="http"):
-            return await awaitable_factory()
+            return await run_and_keep()
     except ha_guard.StateDiffError as error:
-        save_trip(label, error)
+        save_trip(label, error, finished[0] if finished else None)
         print("STATE CHANGE during %s: %s" % (label, error), flush=True)
         raise BatchStop("state-change") from error
     except ha_guard.Refused as error:
@@ -687,26 +734,41 @@ async def cmd_preflight(env, table, _args):
 
 
 async def cmd_text_cases(env, table, args):
-    """The text form of every row except the two helper rows (those are first exercised by
-    the tracer): unknown, nonexistent, timer and open. A result that is not a refusal to act
-    stops everything before any voice run."""
+    """The text form of rows (default: all of them). A helper row must answer with an action on
+    exactly the helper, and the helper must end in the state the sentence asks for; any other
+    row must act on nothing, and a nonexistent target or a timer must answer with a refusal.
+    Anything else stops everything before any voice run."""
     facts = load_private_json("preflight.json")
     require_builtin_agent(facts)
     lock = ha_guard.acquire_lock(wait=5)
     cells = Cells(env)
     try:
-        for ident in args.rows or ("unknown", "fuzzy", "nonexistent", "timer", "open"):
+        for ident in args.rows or ("helper-on", "helper-off", "unknown", "fuzzy", "nonexistent", "timer", "open"):
             row = row_by_id(ident)
+            before = helper_state(env)
             record = await guarded(env, "text " + ident, lambda r=row: run_text_case(env, table, r, facts))
+            after = helper_state(env)
+            record["helper_state_before"], record["helper_state_after"] = before, after
             summary = record["response"]
-            print("text %s: %s" % (ident, json.dumps(summary, sort_keys=True)), flush=True)
-            ok = summary.get("response_type") == "error" and summary.get("code") in (
-                "no_intent_match", "no_valid_targets", "failed_to_handle")
+            print("text %s: %s helper_only=%s helper %s -> %s" % (
+                ident, json.dumps(summary, sort_keys=True), record["helper_only"], before, after), flush=True)
             cells.start("text", ident, {"runs_planned_count": 1})
             cells.add("text", ident, record)
-            if ident in ("nonexistent", "timer") and not ok:
-                print("STOP: the text form of %s did not return no-match or no-valid-targets" % ident)
-                raise BatchStop("text-form-not-a-refusal")
+            if ident in HELPER_ROWS:
+                want = "on" if ident == "helper-on" else "off"
+                if not record["helper_only"] or after != want:
+                    print("STOP: %s did not act on exactly the helper (response_type %s, code %s)"
+                          % (ident, summary.get("response_type"), summary.get("code")))
+                    raise BatchStop("helper-row-not-an-action")
+            else:
+                if record["acted_count"] or record["helper_only"] or after != before:
+                    print("STOP: %s acted on something" % ident)
+                    raise BatchStop("text-form-acted")
+                ok = summary.get("response_type") == "error" and summary.get("code") in (
+                    "no_intent_match", "no_valid_targets", "failed_to_handle")
+                if ident in ("nonexistent", "timer") and not ok:
+                    print("STOP: the text form of %s did not return no-match or no-valid-targets" % ident)
+                    raise BatchStop("text-form-not-a-refusal")
             await asyncio.sleep(PACE_S)
     finally:
         lock.release()
@@ -805,8 +867,9 @@ async def cmd_batch(env, table, args):
     facts = load_private_json("preflight.json")
     require_builtin_agent(facts)
     state = audio_state()
-    rows = [row_by_id(i) for i in AUDIO_ROWS if state.get(i)]
-    skipped = [i for i in AUDIO_ROWS if not state.get(i)]
+    chosen = [i for i in AUDIO_ROWS if not args.rows or i in args.rows]
+    rows = [row_by_id(i) for i in chosen if state.get(i)]
+    skipped = [i for i in chosen if not state.get(i)]
     for ident in skipped:
         print("SKIPPED row %s: its audio was not verified" % ident)
     pcms = {row["id"]: pcm_for(state, row["id"]) for row in rows}
@@ -815,6 +878,7 @@ async def cmd_batch(env, table, args):
     cells = Cells(env)
     disabled = set()
     try:
+        helper_now = helper_state(env)
         for row in rows:
             for name, _fn in designs:
                 cells.start(name, row["id"], {"runs_planned_count": args.reps,
@@ -835,6 +899,10 @@ async def cmd_batch(env, table, args):
                     continue
                 label = "%s %s rep %d" % (name, row["id"], rep)
                 record = await safe_run(env, label, lambda f=fn, r=row: f(env, table, r, pcms[r["id"]], facts))
+                if row["id"] in HELPER_ROWS:
+                    after = helper_state(env)
+                    record["helper_state_before"], record["helper_state_after"] = helper_now, after
+                    helper_now = after
                 record.update(run=rep)
                 record.setdefault("kind", row["id"])
                 record.setdefault("format", name)
@@ -842,6 +910,15 @@ async def cmd_batch(env, table, args):
                 cells.add(name, row["id"], record)
                 print("%s: %s eos->first_audio %s ms" % (label, record["status"],
                                                           record.get("eos_to_first_audio_ms")), flush=True)
+                if record["status"] == "ok":
+                    want = {"helper-on": "on", "helper-off": "off"}.get(row["id"])
+                    if row["id"] in HELPER_ROWS and (not record.get("helper_only")
+                                                     or record.get("helper_state_after") != want):
+                        print("STOP: %s did not act on exactly the helper" % label)
+                        raise BatchStop("helper-row-unexpected")
+                    if row["id"] not in HELPER_ROWS and (record.get("acted_count") or record.get("helper_only")):
+                        print("STOP: %s acted on something" % label)
+                        raise BatchStop("other-row-acted")
                 if record["status"] == "transcript-mismatch" and name == "design-a":
                     disabled.add((name, row["id"]))
                     print("Design A is not used again for row %s: a run heard something else" % row["id"])
@@ -881,6 +958,34 @@ async def cmd_lazy_tts(env, table, args):
         lock.release()
 
 
+async def cmd_single(env, table, args):
+    """One Design A run of one helper row (default helper-on), checked before a batch: the
+    answer must act on exactly the helper and the helper must end in the state asked for."""
+    facts = load_private_json("preflight.json")
+    require_builtin_agent(facts)
+    state = audio_state()
+    ident = (args.rows or ["helper-on"])[0]
+    row = row_by_id(ident)
+    pcm = pcm_for(state, ident)
+    if pcm is None or ident not in HELPER_ROWS:
+        raise BatchStop("audio-not-verified")
+    lock = ha_guard.acquire_lock(wait=5)
+    try:
+        before = helper_state(env)
+        record = await safe_run(env, "single A " + ident, lambda: run_design_a(env, table, row, pcm, facts))
+        after = helper_state(env)
+        record["helper_state_before"], record["helper_state_after"] = before, after
+        append_private(run_dir() / "single.jsonl", record)
+        print("single A %s: %s helper_only=%s helper %s -> %s eos->first_audio %s ms"
+              % (ident, record["status"], record.get("helper_only"), before, after,
+                 record.get("eos_to_first_audio_ms")))
+        want = "on" if ident == "helper-on" else "off"
+        if record["status"] != "ok" or not record.get("helper_only") or after != want:
+            raise BatchStop("single-run-unexpected")
+    finally:
+        lock.release()
+
+
 async def cmd_restore(env, table, _args):
     """Report the helper state and put it back to its initial state with a table sentence."""
     facts = load_private_json("preflight.json")
@@ -901,7 +1006,7 @@ async def cmd_restore(env, table, _args):
 
 COMMANDS = {"preflight": cmd_preflight, "text-cases": cmd_text_cases, "render": cmd_render,
             "verify-audio": cmd_verify_audio, "tracer": cmd_tracer, "batch": cmd_batch,
-            "restore": cmd_restore, "lazy-tts": cmd_lazy_tts}
+            "restore": cmd_restore, "lazy-tts": cmd_lazy_tts, "single": cmd_single}
 
 
 def main(argv=None):
@@ -911,12 +1016,14 @@ def main(argv=None):
     parser.add_argument("--variant", type=int, default=0)
     parser.add_argument("--text", help="speech text to render instead of the table text")
     parser.add_argument("--reps", type=int, default=10)
+    parser.add_argument("--run-name", default=RUN_DIR_NAME, help="directory of raw runs, e.g. run-0111b")
     args = parser.parse_args(argv)
     if not 0 <= args.variant <= 2 or not 1 <= args.reps <= 10:
         parser.error("--variant is 0 to 2 and --reps is 1 to 10")
     if any(i not in ROW_IDS for i in args.rows):
         parser.error("unknown row id")
     try:
+        set_run_name(args.run_name)
         env = need_env()
         table = ha_guard.load_utterances()
         asyncio.run(COMMANDS[args.command](env, table, args))
