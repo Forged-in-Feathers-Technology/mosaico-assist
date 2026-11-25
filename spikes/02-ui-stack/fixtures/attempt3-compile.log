@@ -1,0 +1,14 @@
+[2930/3630] Building C object esp-idf/app_claw/CMakeFiles/__idf_app_claw.dir/app_claw.c.obj
+FAILED: [code=1] esp-idf/app_claw/CMakeFiles/__idf_app_claw.dir/app_claw.c.obj 
+/work/components/app_claw/app_claw.c:597:10: error: 'system_ui_callbacks_t' has no member named 'on_app_exit_swipe'
+/work/components/app_claw/app_claw.c:597:30: error: excess elements in struct initializer [-Werror]
+[2932/3630] Building C object esp-idf/system_ui/CMakeFiles/__idf_system_ui.dir/src/system_ui.c.obj
+FAILED: [code=1] esp-idf/system_ui/CMakeFiles/__idf_system_ui.dir/src/system_ui.c.obj 
+/work/third-party/esp-claw/components/common/system_ui/src/system_ui.c:22:8: error: unknown type name 'display_service_touch_observer_handle_t'; did you mean 'display_service_touch_observer_cb_t'?
+/work/third-party/esp-claw/components/common/system_ui/src/system_ui.c:397:31: error: 'DISPLAY_SERVICE_TOUCH_OBSERVER_INVALID' undeclared (first use in this function)
+/work/third-party/esp-claw/components/common/system_ui/src/system_ui.c:398:23: error: implicit declaration of function 'display_service_add_touch_observer'; did you mean 'display_service_set_touch_observer'? [-Wimplicit-function-declaration]
+/work/third-party/esp-claw/components/common/system_ui/src/system_ui.c:439:36: error: 'DISPLAY_SERVICE_TOUCH_OBSERVER_INVALID' undeclared (first use in this function)
+/work/third-party/esp-claw/components/common/system_ui/src/system_ui.c:441:29: error: implicit declaration of function 'display_service_remove_touch_observer'; did you mean 'display_service_set_touch_observer'? [-Wimplicit-function-declaration]
+ninja: build stopped: subcommand failed.
+ERROR: ninja failed with exit code 1, output of the command is in the /work/build-ci/log/idf_py_stderr_output_2175 and /work/build-ci/log/idf_py_stdout_output_2175
+::error::docker_build: the container build failed with status 2 (20 = wrong IDF commit, 22 = build directory not empty)

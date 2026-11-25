@@ -1,0 +1,31 @@
+1:==> Clone /home/[[person:1]]/github/mosaico-assist at [[token]] into /home/[[person:1]]/github/mosaico-assist/.local/build/ui-lvgl/src
+2:==> Submodules (from the local copies in /home/[[person:1]]/github/mosaico-assist, no network)
+11:==> docker run espressif/idf@sha256:[[token]]
+29:==> ESP-IDF commit
+31:==> Environment
+41:==> Python packages (hashes required, wheels only)
+61:Requirement already satisfied: idf-component-manager==3.1.2 in /opt/esp/python_env/idf6.2_py3.14_env/lib/python3.14/site-packages (from -r requirements.lock (line 376)) (3.1.2)
+114:idf-component-manager 3.1.2
+115:==> Board manager
+129:ERROR: esp_board_manager is missing or failed to load.
+133:Executing action: bmgr
+==> Board manager
+[ESP_BMGR_ASSIST] Waiting for board manager bootstrap lock.
+project: /work
+lock: /tmp/esp_bmgr_py_locks/0c9a453fad615c83.lock
+timeout: 60s
+If this waits unexpectedly, check the process holding the lock:
+  lsof /tmp/esp_bmgr_py_locks/0c9a453fad615c83.lock
+  fuser -v /tmp/esp_bmgr_py_locks/0c9a453fad615c83.lock
+NOTE: Dependencies lock doesn't exist, solving dependencies.
+...NOTE: Updating lock file at /tmp/esp_bmgr_direct_d7eqxgbf/dependencies.lock
+NOTE: Processing 3 dependencies:
+NOTE: [1/3] espressif/esp_board_manager (0.6.2)
+NOTE: [2/3] espressif/esp_boards (0.5.3~1)
+NOTE: [3/3] idf (6.1.0)
+ERROR: esp_board_manager is missing or failed to load.
+- Run `idf.py bmgr` once without extra flags to finish downloading `managed_components/espressif__esp_board_manager`, or use the legacy `idf.py gen-bmgr-config`, or add a local component under `components/esp_board_manager`.
+- With ESP_BMGR_DEBUG=1, check bootstrap logs from esp-bmgr-assist.
+- If the component exists but you still see this message, verify `managed_components/espressif__esp_board_manager/idf_ext.py` imports cleanly.
+Executing action: bmgr
+::error::docker_build: the container build failed with status 2 (20 = wrong IDF commit, 22 = build directory not empty)

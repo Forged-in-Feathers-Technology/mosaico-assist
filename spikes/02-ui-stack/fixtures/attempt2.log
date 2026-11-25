@@ -1,0 +1,28 @@
+==> Build
+-- [edge_agent] Applied ESP-IDF patch 'spi2_sct_fix'
+-- [edge_agent] ESP-IDF patch 'parlio_tx_edge' already applied
+-- [edge_agent] ESP-IDF patch 'http_client_set_event_handler_impl' already applied
+-- [edge_agent] ESP-IDF patch 'http_client_set_event_handler_decl' already applied
+-- Configuring incomplete, errors occurred!
+CMake Warning at tools/cmake/esp_idf_patch.cmake:66 (message):
+  [edge_agent] ESP-IDF patch 'usb_iad_desc_size' skipped: file not found:
+  /opt/esp/idf/components/usb/include/usb/usb_types_ch9.h
+Call Stack (most recent call first):
+  tools/cmake/esp_idf_patch.cmake:119 (edge_agent_patch_file_replace)
+  CMakeLists.txt:3 (include)
+
+
+CMake Error at spikes/02-ui-stack/profile.cmake:17 (message):
+  ui-stack profile: SDKCONFIG_DEFAULTS does not contain
+  board_manager.defaults (got '').  The board manager extension did not
+  inject it; not building a variant that would silently fall back to another
+  target.
+Call Stack (most recent call first):
+  CMakeLists.txt:19 (include)
+
+
+ERROR: cmake failed with exit code 1, output of the command is in the /work/build-ci/log/idf_py_stderr_output_341 and /work/build-ci/log/idf_py_stdout_output_341
+Executing action: all (aliases: build)
+Running cmake in directory /work/build-ci
+Executing "cmake -G Ninja -B /work/build-ci -DPYTHON_DEPS_CHECKED=1 -DPYTHON=/opt/esp/python_env/idf6.2_py3.14_env/bin/python -DESP_PLATFORM=1 -DESP_MOSAICO_BUILD_PROFILE=spikes/02-ui-stack/profile.cmake -DCCACHE_ENABLE=True -DCONFIGDEP_ENABLE=True /work"...
+::error::docker_build: the container build failed with status 2 (20 = wrong IDF commit, 22 = build directory not empty)

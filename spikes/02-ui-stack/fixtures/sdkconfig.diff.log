@@ -1,0 +1,12 @@
+# sdkconfig of the product build (baseline-probe-a, commit 86e395a) against the variant (ui-lvgl): symbols whose set of assigned lines differs (comment lines and order ignored)
+# lines only in the product (<) / only in the variant (>):
+< CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=y
+> CONFIG_APP_CLAW_SYSTEM_UI_ENABLE=y
+< CONFIG_MOSAIC_UI_BLUETOOTH_AUDIO=y
+# assigned lines: product 2054, variant 2053
+# explicitly 'is not set' lines that differ:
+> # CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE is not set
+< # CONFIG_APP_CLAW_SYSTEM_UI_ENABLE is not set
+< # CONFIG_MOSAIC_UI_AI_CREATE_DEVICE_MOCK is not set
+# target and defaults chain of the variant configure:
+1000:CONFIG_IDF_TARGET="esp32s31"

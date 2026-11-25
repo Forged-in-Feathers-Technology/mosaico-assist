@@ -1,0 +1,25 @@
+== case: no-ui_apps-key
+Iris firmware packaging failed: 'ui_apps'
+exit=1
+== case: zero-length
+Traceback (most recent call last):
+  File "ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py", line 179, in <module>
+    raise SystemExit(main())
+  File "ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py", line 133, in main
+    _require_image(image, label, partition.size)
+  File "ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py", line 69, in _require_image
+    raise ValueError(f"{name} image is missing or empty: {path}")
+ValueError: ui_apps image is missing or empty: WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin
+Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/mosaico-tools/tools/prepare_system_update.py', '--partition-csv', 'ROOT/partitions_16MB.csv', '--partition-table', 'WORK/zero-length/partition_table/partition-table.bin', '--application', 'WORK/zero-length/Mosaico-Claw.bin', '--ui-apps', 'WORK/zero-length/mmap_build/ui_apps/ui_apps/ui_apps.bin', '--data', 'system=WORK/zero-length/system.bin', '--release', '0.8.1', '--stage-dir', '/tmp/irisfw-ls2wj7ze/firmware']' returned non-zero exit status 1.
+exit=1
+== case: 4096-bytes
+Traceback (most recent call last):
+  File "ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/esp_iris.py", line 17, in <module>
+    from iris_gateway.cli import main
+  File "ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/iris_gateway/cli.py", line 23, in <module>
+    from aiohttp import (
+    ...<7 lines>...
+    )
+ModuleNotFoundError: No module named 'aiohttp'
+Iris firmware packaging failed: Command '['/usr/bin/python3', 'ROOT/third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/esp_iris.py', 'bundle', 'build', '/tmp/irisfw-dy7a2078/firmware/manifest.json', '--component-root', '/tmp/irisfw-dy7a2078/firmware', '--output', 'WORK/4096-bytes/out.irisfw']' returned non-zero exit status 1.
+exit=1
