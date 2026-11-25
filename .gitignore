@@ -56,3 +56,5 @@ components/gen_bmgr_codes/
 # upstream ignores build_* (build output); these two are source files of ours
 !/tools/ci/build_inside.sh
 !/tools/ci/build_manifest.py
+# the build evidence directory is named build; the upstream `build` rule would hide it
+!/docs/evidence/build/
