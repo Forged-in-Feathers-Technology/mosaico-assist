@@ -101,7 +101,7 @@ NOTE: Status: Finished successfully
 -- Performing Test compiler_supports_ftrivial_auto_var_init
 -- Performing Test compiler_supports_ftrivial_auto_var_init - Success
 -- Adding linker script /opt/esp/idf/components/riscv/ld/rom.api.ld
--- App "resolver_spike" version: 4153f08
+-- App "resolver_spike" version: 64544f5
 -- Adding linker script /opt/esp/idf/components/esp_hal_wdt/esp32s31/rom.wdt.ld
 -- Adding linker script /opt/esp/idf/components/esp_hal_systimer/esp32s31/rom.systimer.ld
 -- Adding linker script /opt/esp/idf/components/esp_system/ld/esp32s31/memory.ld.in
@@ -187,7 +187,7 @@ NOTE: Status: Finished successfully
 -- Detecting CXX compiler ABI info
 -- Detecting CXX compiler ABI info - done
 -- Adding linker script /opt/esp/idf/components/riscv/ld/rom.api.ld
--- App "resolver_spike" version: 4153f08
+-- App "resolver_spike" version: 64544f5
 -- Adding linker script /opt/esp/idf/components/esp_hal_wdt/esp32s31/rom.wdt.ld
 -- Adding linker script /opt/esp/idf/components/esp_hal_systimer/esp32s31/rom.systimer.ld
 -- Adding linker script /opt/esp/idf/components/esp_system/ld/esp32s31/memory.ld.in

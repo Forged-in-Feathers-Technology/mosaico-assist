@@ -7,7 +7,7 @@ reason: esp-sr 2.6.1 + human_face_detect 0.5.2 resolve on IDF 2b10d12 for esp32s
 fallback: none
 blocking: none
 affects_phases: [2, 4]
-versions: {idf: 2b10d12, fw: 4153f08, esp-sr: 2.6.1, human_face_detect: 0.5.2, esp-dl: 3.3.15, dl_fft: 0.8.0, esp_new_jpeg: 1.0.2, cjson: 1.7.19~2, component-manager: 3.1.2}
+versions: {idf: 2b10d12, fw: 64544f5, esp-sr: 2.6.1, human_face_detect: 0.5.2, esp-dl: 3.3.15, dl_fft: 0.8.0, esp_new_jpeg: 1.0.2, cjson: 1.7.19~2, component-manager: 3.1.2}
 numbers:
   tested_combinations_count: 1
   successful_reconfigure_runs: 2
@@ -42,7 +42,7 @@ not flashable) whose only manifest entries are the two components. `run_resolver
 the committed tree, runs `idf.py set-target esp32s31` and then `idf.py reconfigure` in the
 container pinned by digest in UPSTREAM.md, with the registry as the only network use and
 no package installed (component manager 3.1.2 is the version `requirements.lock` pins).
-Run 1 was done with the script at commit 4153f08; run 2 repeated it with the script as committed in 7036f19
+Run 1 was done with the script at commit 64544f5; run 2 repeated it with the script as committed in 22f468f
 and printed the same resolution and an identical lock. The product `dependencies.lock` was
 not touched (`git diff HEAD -- dependencies.lock` is empty).
 
@@ -67,7 +67,7 @@ esp-dl 3.3.15 asks for dl_fft `>=0.8.0`; the solver chose 3.3.15 and 0.8.0. `esp
 skipped as an optional dependency of esp-sr that does not apply to this target. The lock
 lists `esp32s31` among esp-dl's targets.
 
-Product tree (fixtures/product-control-3.excerpt.log and product-3.excerpt.log, tree a3e54df):
+Product tree (fixtures/product-control-3.excerpt.log and product-3.excerpt.log, tree 62409d0):
 the locked Python set of `requirements.lock` was installed in the container with
 `--require-hashes --only-binary :all:` as `build_inside.sh` does (`pip check` clean), then
 `idf.py -B build-ci bmgr -c ./boards -b esp_mosaico` and `idf.py -B build-ci reconfigure`,

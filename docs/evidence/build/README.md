@@ -1,7 +1,7 @@
 # First pinned build from a fresh clone (plan 01-04, FND-02)
 
 Measured on 2026-11-24 by `tools/host/docker_build.sh` from two fresh `git clone --no-local`
-copies (`baseline-a`, `baseline-b`) of the same commit `afca797b3f84`,
+copies (`baseline-a`, `baseline-b`) of the same commit `ecb59355301c`,
 both recipe runs exiting 0. An earlier pair of builds, made before the Iris packaging set existed,
 gave the same comparison result and is not part of this record. The unmodified
 upstream configuration was built: GSP is on (`CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=y`), no spike
@@ -67,7 +67,7 @@ The built `partition-table.bin` decodes to the nine partitions of `partitions_16
 
 ## Second fresh-clone build (`reproducibility.json`)
 
-`baseline-a` and `baseline-b` are two fresh clones of `afca797b3f84`,
+`baseline-a` and `baseline-b` are two fresh clones of `ecb59355301c`,
 which holds `dependencies.lock`. In each, `check_lock_unchanged.sh` printed
 `OK (dependencies.lock equals HEAD)`; in the `baseline-b` clone
 `git diff --exit-code HEAD -- dependencies.lock` exits 0, and the lock in the `baseline-a` clone after

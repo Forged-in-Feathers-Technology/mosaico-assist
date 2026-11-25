@@ -155,15 +155,15 @@
   "builds": {
     "a": {
       "label": "baseline-a",
-      "commit": "afca797b3f84cb1b4b54b9d64f1954d1254d87f9",
+      "commit": "ecb59355301c4b9642b5a03cc23537051557af58",
       "note": "fresh clone; dependencies.lock committed; check_lock_unchanged.sh: OK; recipe exit 0, .irisfw built"
     },
     "b": {
       "label": "baseline-b",
-      "commit": "afca797b3f84cb1b4b54b9d64f1954d1254d87f9",
+      "commit": "ecb59355301c4b9642b5a03cc23537051557af58",
       "note": "second fresh clone of the same commit; check_lock_unchanged.sh: OK; git diff --exit-code HEAD -- dependencies.lock exit 0; recipe exit 0, .irisfw built"
     },
-    "history": "A first pair of builds (commits 2af252b and 19227d0, before the packaging set existed) gave the same comparison result: lock, partition table, offsets and sdkconfig equal; app and bootloader differing only in time stamps; their .irisfw step failed. They were kept out of the way and are not part of this record."
+    "history": "A first pair of builds (commits de4297a and aa6aab6, before the packaging set existed) gave the same comparison result: lock, partition table, offsets and sdkconfig equal; app and bootloader differing only in time stamps; their .irisfw step failed. They were kept out of the way and are not part of this record."
   },
   "analysis": {
     "required_bar": "lock_equal, offsets_equal, partition_table_equal, sdkconfig_equal (all true)",

@@ -316,7 +316,7 @@ plan 01-04 (relayed by the orchestrator). Nothing was refused.
 
 | checkpoint | what was approved | lock file and hash set | answer |
 | --- | --- | --- | --- |
-| Task 1: container build set | `requirements.lock` (sections 1) | the post-cooldown lock of commit `9997592`: 38 packages, every hash cross-checked with PyPI | approved with cooldown: re-lock so every package is at least 14 days old, keep hashes, report the diff, then install |
+| Task 1: container build set | `requirements.lock` (sections 1) | the post-cooldown lock of commit `7b67ea5`: 38 packages, every hash cross-checked with PyPI | approved with cooldown: re-lock so every package is at least 14 days old, keep hashes, report the diff, then install |
 | Task 1: host board set | `tools/host/requirements-board.lock` (section 2), esptool 5.6.0 built from the sdist | same commit, 17 packages | approved with cooldown (as above); stop if it cannot resolve, if the guard's esptool API use differs or if ESP32-S31 support is missing: none of the three happened |
 | Task 1: host HA set | `tools/host/requirements-ha.lock` (section 3) | same commit, 34 packages | approved with cooldown (as above) |
 | Task 1: vendor Iris lock (section 5, unhashed) | the vendor CLI may install its own unhashed lock on first use | `third-party/.../esp_iris/tools/requirements.lock`, versions only | approved; the executor creates `.local/vendor-approved` |
