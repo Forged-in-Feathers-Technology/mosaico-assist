@@ -31,7 +31,7 @@ planted_token_approval: C2 answered by the user on 2026-11-25 (recorded in the l
 - gitleaks_rejection_of_planted_commit=OPEN. The plan's wording names the gitleaks step; the gates job rejected the planted token, but at an earlier step, so that wording is not met. `spikes/**` is in the scrub's scope and the scrub has its own jwt, bearer and key rules, so a value planted under `spikes/` is always stopped there first. The gitleaks rules are proven by the "gitleaks planted-secret proof" step in every Gates run (generic-api-key, jwt and bearer header planted in a throwaway repository, all found). The owner has not yet decided between accepting this and approving a second planted push (a value that passes the scrub and the credential-shape check, in a path outside `spikes/` and `docs/evidence/`). No second planted push was made.
 - cleanup: pull request #1 closed, remote branch deleted, local clone removed; `git ls-remote --heads origin` showed only `main` afterwards. GitHub keeps the objects and the closed pull request's refs.
 
-## Run 3: pull request #2, phase-01 at 633d879 (GREEN)
+## Run 3: pull request #2, phase-01 at 633d879 (GREEN, first green run)
 
 - run id 45662448886 (Actions tab of the repository, path actions/runs/45662448886), 2026-11-25 17:13Z to 17:25Z, event pull_request, conclusion **success**
 - **This green run is on the phase-01 pull request commit 633d879 (merged with main), not on 3882ce2, the commit that was first pushed.** The acceptance wording "a successful CI run on the pushed commit" is therefore not met by the first push, which stays red (run 1); the fix is the difference between the two commits.
@@ -39,13 +39,23 @@ planted_token_approval: C2 answered by the user on 2026-11-25 (recorded in the l
 - container digest proven in CI (record `build-manifest.json` of the `build-records` artifact of this run): image_digest sha256:0e714292... (full value in `.github/workflows/ci.yml`), idf_commit 2b10d1278a547f5dc92efbe516144b4ae85f80cb equal to the pin, component manager 3.1.2, target esp32s31, project Mosaico-Claw 0.8.1.
 - images built in CI (sha256 prefixes): app 14af55ba..., system a81e745b..., ui_apps 12d9c953..., partition table 07ec24c7..., irisfw af2146a9.... The partition table, otadata and ui_apps hashes equal the local builds recorded in `docs/evidence/build/reproducibility.json`. The app, bootloader and system hashes differ from those records: the app and the bootloader differ by build time stamps and, for the app, by the later source changes; the system image was not investigated.
 
+## Run 4: pull request #2 at 26505a1, the commit that added this README (RED, flaky test)
+
+- run id 45664949635 (path actions/runs/45664949635), 17:27Z, conclusion **failure**, Gates only (30 s), the build was skipped
+- failing step: "Unit tests for the board safety wrapper": `test_a_good_bundle_is_staged_and_handed_to_the_vendor_cli` in `tools/board/test_guard.py`. The test helper built each bundle with `zipfile.writestr(name, data)`, which stamps the current time (2 s resolution), so two bundles built a second apart differ; the test hashed one bundle and compared with the staged copy of another. The same suite had passed on 633d879 and locally. Nothing in 26505a1 touched it (the only change was this README): a time-dependent test, an error of this phase's own test code.
+- fix (commit a86ce36): the helper uses a fixed timestamp for every member; verified identical bytes across a 2.2 s gap and three consecutive passes of the suite. No gate was disabled or loosened.
+
+## Run 5: pull request #2 at a86ce36 (GREEN)
+
+- run id 45665399331 (path actions/runs/45665399331), 17:30Z to 17:43Z, conclusion **success**. Gates 49 s, Pinned build 12 min 14 s, both success; pull request #2 is open and mergeable, not merged (the owner merges). This is the latest green run on the phase-01 branch at the time of writing. The run that the commit adding this paragraph starts is not recorded here.
+
 ## Gates in CI
 
 Unit tests (tools/ci, tools/board, HA guards, wake-word scorer), fork discipline, decision records (`--allow-pending`, still lenient), licence inventory, evidence scrub, credential shapes, checksum-verified gitleaks over history and tree, gitleaks planted-secret self-test; the pinned container build runs only after the gates pass. gitleaks finding counts: 0 and 0 in every run.
 
 ## Actions time used
 
-Billed Linux minutes, each job rounded up: run 1 about 16 (Gates 1, build 15), run 2 about 1 (Gates 1, build skipped), run 3 about 13 (Gates 1, build 12). About 30 of the 2000 a month of the free plan, before the run this README itself starts.
+Billed Linux minutes, each job rounded up: run 1 about 16 (Gates 1, build 15), run 2 about 1 (Gates 1, build skipped), run 3 about 13 (Gates 1, build 12), run 4 about 1 (Gates 1, build skipped), run 5 about 14 (Gates 1, build 13). About 45 of the 2000 a month of the free plan, before the run that the commit of this paragraph starts.
 
 ## Rule for the rest of the phase
 
