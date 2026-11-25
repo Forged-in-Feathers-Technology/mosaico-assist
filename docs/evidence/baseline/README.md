@@ -214,3 +214,7 @@ and the replayed lines are byte-identical to the originals that did arrive (the 
 then `guard.py leave-vibe` (exit 0, `firmware_mode` `normal`, `Mosaico-Claw` 0.8.1, same Device ID, new Boot ID).
 After the install and before the round trip: `crash_count` 0, `crash_loop_triggered` false, no panic, abort
 or rollback line in either log. The board did not enter Vibe Mode on its own.
+
+## Human display check
+
+The user confirmed the panel on the probe build on 2026-11-25, verbatim "screen ok" (asked: stock UI, tap and swipe, no corrupted bands).

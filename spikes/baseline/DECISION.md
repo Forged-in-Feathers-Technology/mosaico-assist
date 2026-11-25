@@ -71,3 +71,5 @@ GO. The retained layout and Vibe Mode survive a System Update of this build, and
 Phase 2 spikes is what the table in the evidence README shows: about 31 KB for the largest contiguous
 internal block is the number to watch. The plan's human display check (stock UI, touch, no corrupted
 bands) on the probe build is a separate user confirmation recorded in the plan summary.
+
+Human display check, done: the user confirmed the panel on the probe build on 2026-11-25, verbatim "screen ok" (asked: stock UI, tap and swipe, no corrupted bands).
