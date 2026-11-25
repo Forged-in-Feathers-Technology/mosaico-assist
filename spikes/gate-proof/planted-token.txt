@@ -1,0 +1,2 @@
+synthetic inert test token, random bytes, issued by nobody, valid nowhere
+token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiI3YmJjNDE2MDgwNTIzZGJmZjgwN2RjN2QwOGQ3OGVmMSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjoyMDAwMDAwMDAwfQ.-RwZl9wTV80PtGNd7Tf6ukOZtNf7Sk9C_aT6PKgsPsA
