@@ -42,8 +42,8 @@ _DEVICE = re.compile(r"^[A-Za-z0-9_:,.=-]{1,64}$")
 PROMPTS = (
     ("helper-on", "turn on the mosaico test lamp"),
     ("helper-off", "turn off the mosaico test lamp"),
-    ("unknown", "what is the name of my cat"),
-    ("nonexistent", "turn on the flurbo zanzibar lamp"),
+    ("unknown", "the parrot sat on the wooden fence"),
+    ("nonexistent", "turn on the flibbertigibbet"),
     ("timer", "set a timer for one minute"),
     ("open", "why is the sky blue"),
 )
