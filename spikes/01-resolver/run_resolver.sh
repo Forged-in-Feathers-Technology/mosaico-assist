@@ -3,7 +3,7 @@
 # human_face_detect pair, inside the digest-pinned espressif/idf container (spike
 # 01-resolver, FND-04). Nothing here is part of the product build (D-12).
 #
-#   spikes/01-resolver/run_resolver.sh N [--esp-sr X.Y.Z] [--hfd X.Y.Z] [--product [--control] [--fresh-lock]]
+#   spikes/01-resolver/run_resolver.sh N [--esp-sr X.Y.Z] [--hfd X.Y.Z] [--product [--control]]
 #
 #   N           run number; output is $LOCAL/resolver/PREFIX-N.log and PREFIX-N.dependencies.lock
 #               (PREFIX is solver, product or product-control)
@@ -12,13 +12,12 @@
 #   --product   run in the product tree (with submodules) instead of the throwaway project: the
 #               locked Python set of requirements.lock is installed the way build_inside.sh does
 #               (--require-hashes, wheels only), then idf.py bmgr and idf.py reconfigure with a
-#               build profile that adds the probe component (esp-sr + human_face_detect); the
-#               product manifests are not edited. The resulting dependencies.lock is compared
-#               with the committed one by lockdiff.py.
+#               probe component (esp-sr + human_face_detect) copied into the clone's components/
+#               directory after bmgr. No product file is edited. (A build profile passed as a -D
+#               flag was tried first: the board manager extension is then not loaded; DECISION.md.)
+#               The resulting dependencies.lock is compared with the committed one by lockdiff.py.
 #   --control   with --product: the same run without the probe, to show what the product lock
 #               does by itself in this container
-#   --fresh-lock with --product: delete the clone's dependencies.lock first, so the solver starts
-#               from nothing instead of from the committed lock
 #
 # Same rules as tools/host/docker_build.sh: a clone of HEAD (uncommitted changes are NOT in
 # the run), the image by digest from UPSTREAM.md, one build at a time (flock on
@@ -35,22 +34,21 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fail() { local c="$1"; shift; echo "::error::run_resolver: $*" >&2; exit "$c"; }
-usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
 [[ $# -ge 1 ]] || usage
 N="$1"; shift
-ESP_SR="2.6.1"; HFD="0.5.2"; PRODUCT=0; CONTROL=0; FRESH=0
+ESP_SR="2.6.1"; HFD="0.5.2"; PRODUCT=0; CONTROL=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --esp-sr) [[ $# -ge 2 ]] || usage; ESP_SR="$2"; shift 2 ;;
         --hfd) [[ $# -ge 2 ]] || usage; HFD="$2"; shift 2 ;;
         --product) PRODUCT=1; shift ;;
         --control) CONTROL=1; shift ;;
-        --fresh-lock) FRESH=1; shift ;;
         *) usage ;;
     esac
 done
-[[ $PRODUCT -eq 1 || ($CONTROL -eq 0 && $FRESH -eq 0) ]] || fail 2 "--control and --fresh-lock need --product"
+[[ $PRODUCT -eq 1 || $CONTROL -eq 0 ]] || fail 2 "--control needs --product"
 [[ "$N" =~ ^[0-9a-z]+$ ]] || fail 2 "N must match [0-9a-z]+: $N"
 [[ "$ESP_SR" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 2 "--esp-sr must be X.Y.Z: $ESP_SR"
 [[ "$HFD" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 2 "--hfd must be X.Y.Z: $HFD"
@@ -75,7 +73,6 @@ PREFIX="solver"
 if [[ $PRODUCT -eq 1 ]]; then
     PREFIX="product"
     [[ $CONTROL -eq 0 ]] || PREFIX="product-control"
-    [[ $FRESH -eq 0 ]] || PREFIX="$PREFIX-fresh"
 fi
 LOG="$OUT/$PREFIX-$N.log"
 LABEL="resolver-$PREFIX-$N"
@@ -124,22 +121,20 @@ grep -qx "  espressif/esp-sr: \"$ESP_SR\"" "$MANIFEST" && grep -qx "  espressif/
 
 MANIFEST_REL="spikes/01-resolver/main/idf_component.yml"
 [[ $PRODUCT -eq 0 ]] || MANIFEST_REL="spikes/01-resolver/product_probe/idf_component.yml"
-PROFILE_ARG=""
-[[ $CONTROL -eq 1 ]] || PROFILE_ARG="-DESP_MOSAICO_BUILD_PROFILE=spikes/01-resolver/product_probe_profile.cmake"
-FRESH_STEP=""
-[[ $FRESH -eq 0 ]] || FRESH_STEP='rm -f /work/dependencies.lock; echo "== committed dependencies.lock removed (--fresh-lock)"'
+PROBE_STEP=""
+[[ $CONTROL -eq 1 ]] || PROBE_STEP='cp -r /work/spikes/01-resolver/product_probe /work/components/ma_resolver_probe; echo "== probe component added: components/ma_resolver_probe"'
 if [[ $PRODUCT -eq 1 ]]; then
     RUN_STEPS='cd /work
-'"$FRESH_STEP"'
 echo "== pip install -r requirements.lock (hashes required, wheels only)"
 python -m pip install --disable-pip-version-check --no-input --no-deps --require-hashes --only-binary :all: -r requirements.lock || { echo "RESOLVER_EXIT pip=$?"; exit 30; }
 python -m pip check || { echo "RESOLVER_EXIT pip-check=$?"; exit 31; }
 cm_check
-echo "== idf.py bmgr -c ./boards -b esp_mosaico"
-idf.py bmgr -c ./boards -b esp_mosaico; rcb=$?; echo "RESOLVER_EXIT bmgr=$rcb"
+echo "== idf.py -B build-ci bmgr -c ./boards -b esp_mosaico"
+idf.py -B build-ci bmgr -c ./boards -b esp_mosaico; rcb=$?; echo "RESOLVER_EXIT bmgr=$rcb"
 [ "$rcb" -eq 0 ] || exit "$rcb"
-echo "== idf.py -B build-ci '"$PROFILE_ARG"' reconfigure"
-idf.py -B build-ci '"$PROFILE_ARG"' reconfigure; rc=$?
+'"$PROBE_STEP"'
+echo "== idf.py -B build-ci reconfigure"
+idf.py -B build-ci reconfigure; rc=$?
 echo "RESOLVER_EXIT reconfigure=$rc"'
 else
     RUN_STEPS='cd /work/spikes/01-resolver

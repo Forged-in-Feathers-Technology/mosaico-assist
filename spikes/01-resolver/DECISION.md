@@ -3,7 +3,7 @@ spike: 01-resolver
 requirement: FND-04
 status: GO
 decided: 2026-11-24
-reason: esp-sr 2.6.1 with human_face_detect 0.5.2 resolves on the pinned IDF for esp32s31 (esp-dl 3.3.15, dl_fft 0.8.0), reconfigure exit 0 twice
+reason: esp-sr 2.6.1 + human_face_detect 0.5.2 resolve on IDF 2b10d12 for esp32s31; the product lock gains four entries, none changes
 fallback: none
 blocking: none
 affects_phases: [2, 4]
@@ -13,11 +13,18 @@ numbers:
   successful_reconfigure_runs: 2
   resolved_dependencies_count: 7
   first_run_wall_s: 69
+  successful_product_reconfigure_runs: 2
+  product_lock_components_count: 156
+  product_lock_added_count: 4
+  product_lock_removed_count: 0
+  product_lock_changed_count: 0
 reference_only: {}
 evidence:
   - fixtures/solver-1.log
   - fixtures/solver-1.dependencies.lock
-what_would_change_this: a registry change that removes or re-pins esp-sr 2.6.1, esp-dl 3.3.15 or human_face_detect 0.5.2, or a reconfigure of the product tree that conflicts with its locked set (not measured here)
+  - fixtures/product-control-3.excerpt.log
+  - fixtures/product-3.excerpt.log
+what_would_change_this: a registry change that removes or re-pins esp-sr 2.6.1, esp-dl 3.3.15 or human_face_detect 0.5.2, a bump of the product's own pins that conflicts with esp-dl ~3.3.14, or a from-scratch product solve (not run here) that picks other versions
 ---
 
 ## What was measured
@@ -60,24 +67,46 @@ esp-dl 3.3.15 asks for dl_fft `>=0.8.0`; the solver chose 3.3.15 and 0.8.0. `esp
 skipped as an optional dependency of esp-sr that does not apply to this target. The lock
 lists `esp32s31` among esp-dl's targets.
 
+Product tree (fixtures/product-control-3.excerpt.log and product-3.excerpt.log, tree a3e54df):
+the locked Python set of `requirements.lock` was installed in the container with
+`--require-hashes --only-binary :all:` as `build_inside.sh` does (`pip check` clean), then
+`idf.py -B build-ci bmgr -c ./boards -b esp_mosaico` and `idf.py -B build-ci reconfigure`,
+starting from the committed `dependencies.lock`. The control run (no probe) exited 0 and left
+the lock identical: 156 components, 0 added, 0 removed, 0 changed (two earlier control runs with a slightly different recipe agreed).
+With the probe component (`components/ma_resolver_probe`, only a manifest naming the pair,
+added in the clone after bmgr, no product file edited) reconfigure exited 0 and
+`lockdiff.py` against the committed lock printed (condensed here, verbatim in the fixture):
+
+```
+components: old 156, new 160, unchanged 156
+ADDED (4):  dl_fft 0.8.0, esp-dl 3.3.15, esp-sr 2.6.1, human_face_detect 0.5.2
+REMOVED (0):  CHANGED VERSION (0):  OTHER TOP-LEVEL KEYS THAT DIFFER: manifest_hash
+```
+
+So yes, the product lock would change, additively: four new entries, no existing component
+moved. The product's esp_new_jpeg 1.0.2 and cjson 1.7.19~2 already matched what esp-dl and
+esp-sr need. The real tree's `dependencies.lock` was not touched.
+
+Two attempts before that were runner problems, not results: passing the probe as a build
+profile (`-DESP_MOSAICO_BUILD_PROFILE=...`) made the board manager extension unavailable
+(`bmgr`: "esp_board_manager is missing or failed to load"; `reconfigure`: target fell back to
+esp32 and stopped at "mosaico_module_camera does not support target esp32", before any
+resolution of the pair). Logs are in `.local/resolver/discarded/`.
+
 What this does not show:
 
-- The product tree was not reconfigured with the pair added. That run needs the
-  hash-locked Python set of `requirements.lock` in the container (the board-manager step
-  imports it) and this run installed no packages. A first attempt without it stopped at
-  `idf.py bmgr` ("No such option -c"), before any resolution. From the committed product
-  lock alone: it holds none of esp-sr, esp-dl, dl_fft or human_face_detect, and holds
-  esp_new_jpeg 1.0.2 and cjson 1.7.19~2, the same versions the spike resolved, so growth by
-  those four entries is expected, but expected is not measured.
+- Only a solve that starts from the committed lock. A from-scratch product solve (lock
+  deleted) was not run, so a registry move since the lock was written is not tested.
 - Nothing was compiled, linked or run: a resolved set says nothing about code size,
-  wake-word models or S31 behaviour (spikes 06 and the later phases).
+  wake-word models or S31 behaviour (spike 06 and the later phases). The `ui_apps`
+  partition is 99.87% full (STATE.md); esp-sr models are not part of this result.
 - esp-sr 2.6.2 and human_face_detect 0.5.1 were not tried, because the first pair passed.
   The predicted clash of 2.6.2 with 0.5.2 is still a prediction.
 
 ## Decision
 
-GO: use esp-sr 2.6.1 with human_face_detect 0.5.2; keep the pin (do not take 2.6.2) in
+GO: use esp-sr 2.6.1 with human_face_detect 0.5.2; keep the esp-sr pin (do not take 2.6.2) in
 UPSTREAM.md until the 2.6.2 half has been tried. Untested research fallback if a later bump
-breaks the pair: esp-sr 2.6.2 with human_face_detect 0.5.1. Before Phase 2 adds the
-components to the product manifest, run the product-tree reconfigure that this spike could
-not do and compare the lock.
+breaks the pair: esp-sr 2.6.2 with human_face_detect 0.5.1. Phase 2 adds the components to the
+product manifest; its lock change should be the four entries above and nothing else, and
+`spikes/01-resolver/lockdiff.py OLD NEW` is the check.
