@@ -1,0 +1,7 @@
+## Only the two registry components ESP-Iris needs for its USB transport, pinned to the
+## versions the product resolved (dependencies.lock at the repository root), so a spike and
+## the product talk USB through the same code. Everything else is a local component.
+dependencies:
+  idf: ">=6.2"
+  espressif/esp_tinyusb: "==2.4.0"
+  espressif/tinyusb: "==0.21.0~6"
