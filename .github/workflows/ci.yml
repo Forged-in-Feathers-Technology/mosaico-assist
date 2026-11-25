@@ -46,13 +46,16 @@ jobs:
     steps:
       # Full history: gitleaks scans every commit, and check_fork.py needs the upstream
       # pin (the esp-mosaico-claw commit this fork started from) in the history.
-      # Submodules are not needed by any gate and are not scanned (gitleaks `git` never
-      # reads submodule contents either).
-      - name: Check out the repository
+      # Submodules are checked out because one tools/ci test compares our hash-locked Iris
+      # packages with the vendor's lock inside esp-mosaico-utils, and skips silently when it
+      # is absent. No gate scans the submodule files: gitleaks `git` never reads them and
+      # run_gitleaks.sh scans an export of HEAD, which has none (vendor files that trip
+      # gitleaks on their own are therefore out of scope here by design).
+      - name: Check out the repository with submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          submodules: false
+          submodules: recursive
           persist-credentials: false
 
       - name: Unit tests for the CI and build tooling (tools/ci)
