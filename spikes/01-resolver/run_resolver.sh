@@ -82,7 +82,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # --- the pair under test: rewrite exactly the two version lines, then check them -------------
-MANIFEST="$SRC/spikes/01-resolver/main/idf_component.yml"
+SPIKE="$SRC/spikes/01-resolver"
+MANIFEST="$SPIKE/main/idf_component.yml"
 sed -i \
     -e "s|^  espressif/esp-sr: \".*\"\$|  espressif/esp-sr: \"$ESP_SR\"|" \
     -e "s|^  espressif/human_face_detect: \".*\"\$|  espressif/human_face_detect: \"$HFD\"|" "$MANIFEST"
@@ -131,7 +132,7 @@ give_back
 echo "== finished $(date -u +%Y-%m-%dT%H:%M:%SZ), container status $rc" | tee -a "$LOG"
 echo "$rc" > "$OUT/solver-$N.exit"
 
-lock="$SRC/spikes/01-resolver/dependencies.lock"
+lock="$SPIKE/dependencies.lock"
 if [[ -f "$lock" ]]; then
     cp "$lock" "$OUT/solver-$N.dependencies.lock"
     echo "lock written by the run: solver-$N.dependencies.lock" | tee -a "$LOG"
