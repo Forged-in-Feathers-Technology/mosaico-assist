@@ -1,0 +1,16 @@
+# ninja -k 0 all in the same tree: every compile failure
+FAILED: [code=1] esp-idf/main/CMakeFiles/__idf_main.dir/platform/mosaic_settings_platform.c.obj 
+FAILED: [code=1] esp-idf/main/CMakeFiles/__idf_main.dir/platform/mosaic_battery_platform.c.obj 
+FAILED: [code=1] esp-idf/main/CMakeFiles/__idf_main.dir/platform/mosaic_imu_platform.c.obj 
+FAILED: [code=1] esp-idf/main/CMakeFiles/__idf_main.dir/platform/mosaic_button_platform.c.obj 
+FAILED: [code=1] esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj 
+main/platform/mosaic_settings_platform.h:10:10: fatal error: network_provisioning_service.h: No such file or directory
+main/platform/mosaic_battery_platform.h:8:10: fatal error: mosaic_settings.h: No such file or directory
+main/platform/mosaic_imu_platform.c:17:10: fatal error: mosaic_imu.h: No such file or directory
+main/platform/mosaic_button_platform.c:14:10: fatal error: mosaic_ui.h: No such file or directory
+main/platform/mosaic_settings_platform.h:10:10: fatal error: network_provisioning_service.h: No such file or directory
+FAILED_COUNT=5
+# final lines of the docker_build log
+To fix this, add mosaic_ui to REQUIRES list of idf_component_register call in /work/main/CMakeLists.txt.
+ERROR: ninja failed with exit code 1, output of the command is in the /work/build-ci/log/idf_py_stderr_output_2182 and /work/build-ci/log/idf_py_stdout_output_2182
+::error::docker_build: the container build failed with status 2 (20 = wrong IDF commit, 22 = build directory not empty)

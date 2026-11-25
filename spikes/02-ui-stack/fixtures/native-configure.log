@@ -1,0 +1,79 @@
+176:-- [edge_agent] Applied ESP-IDF patch 'spi2_sct_fix'
+180:-- [ui-stack spike] SDKCONFIG_DEFAULTS = /work/sdkconfig.defaults;/work/components/gen_bmgr_codes/board_manager.defaults;/work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+181:-- [edge_agent] Partition table selected: partitions_16MB.csv
+182:-- IDF_TARGET is not set, guessed 'esp32s31' from sdkconfig '/work/components/gen_bmgr_codes/board_manager.defaults'
+459:Loading defaults file /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off...
+460:NOTE: unknown kconfig symbol 'LUA_MODULE_DISPLAY_RGB565_SWAP_ON' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+461:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_MAX_ACT' assigned to '2' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+462:NOTE: unknown kconfig symbol 'BT_CTRL_ADV_DUP_FILT_MAX' assigned to '1' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+463:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_SCAN_DUPL' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+464:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+465:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+466:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_GRAY_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+467:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+468:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+469:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+470:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+471:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+472:NOTE: unknown kconfig symbol 'PIX_CVT_GRAY_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+473:NOTE: unknown kconfig symbol 'PIX_CVT_HSV_TO_HSV_MASK_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+474:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB888_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+475:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+476:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+477:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_HSV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+478:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_YUV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+479:NOTE: unknown kconfig symbol 'ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+480:NOTE: unknown kconfig symbol 'LUA_MODULE_MAGNETOMETER_CHIP_BMM150' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+481:NOTE: unknown kconfig symbol 'LUA_MODULE_CAMERA_BUFFER_COUNT' assigned to '1' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+482:NOTE: unknown kconfig symbol 'ESP_VIDEO_ENABLE_JPEG_VIDEO_DEVICE' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+483:NOTE: unknown kconfig symbol 'LUA_MODULE_CAMERA_ENABLE_VFLIP' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+484:NOTE: unknown kconfig symbol 'LUA_MODULE_CAMERA_ENABLE_HMIRROR' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+485:NOTE: unknown kconfig symbol 'LUA_MODULE_BOARD_MANAGER_DISPLAY_SHAPE_ROUNDED_RECT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+486:NOTE: unknown kconfig symbol 'LUA_MODULE_BOARD_MANAGER_DISPLAY_CORNER_RADIUS' assigned to '60' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+487:NOTE: unknown kconfig symbol 'LUA_MODULE_IMU_CHIP_BMI270' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+999:Loading defaults file /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off...
+1000:NOTE: unknown kconfig symbol 'LUA_MODULE_DISPLAY_RGB565_SWAP_ON' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1001:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_MAX_ACT' assigned to '2' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1002:NOTE: unknown kconfig symbol 'BT_CTRL_ADV_DUP_FILT_MAX' assigned to '1' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1003:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_SCAN_DUPL' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1004:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1005:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1006:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_GRAY_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1007:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1008:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1009:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1010:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1011:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1012:NOTE: unknown kconfig symbol 'PIX_CVT_GRAY_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1013:NOTE: unknown kconfig symbol 'PIX_CVT_HSV_TO_HSV_MASK_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1014:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB888_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1015:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1016:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1017:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_HSV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1018:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_YUV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1019:NOTE: unknown kconfig symbol 'ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1020:NOTE: unknown kconfig symbol 'ESP_VIDEO_ENABLE_JPEG_VIDEO_DEVICE' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1537:Loading defaults file /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off...
+1538:NOTE: unknown kconfig symbol 'LUA_MODULE_DISPLAY_RGB565_SWAP_ON' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1539:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_MAX_ACT' assigned to '2' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1540:NOTE: unknown kconfig symbol 'BT_CTRL_ADV_DUP_FILT_MAX' assigned to '1' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1541:NOTE: unknown kconfig symbol 'BT_CTRL_BLE_SCAN_DUPL' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1542:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1543:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1544:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_GRAY_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1545:NOTE: unknown kconfig symbol 'PIX_CVT_RGB565_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1546:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB888_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1547:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1548:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1549:NOTE: unknown kconfig symbol 'PIX_CVT_RGB888_TO_HSV_SUPPORT' assigned to 'y' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1550:NOTE: unknown kconfig symbol 'PIX_CVT_GRAY_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1551:NOTE: unknown kconfig symbol 'PIX_CVT_HSV_TO_HSV_MASK_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1552:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB888_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1553:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_RGB565_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1554:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_GRAY_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1555:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_HSV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1556:NOTE: unknown kconfig symbol 'PIX_CVT_YUV_TO_YUV_SUPPORT' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1557:NOTE: unknown kconfig symbol 'ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+1558:NOTE: unknown kconfig symbol 'ESP_VIDEO_ENABLE_JPEG_VIDEO_DEVICE' assigned to 'n' in /work/spikes/02-ui-stack/sdkconfig.gsp-off-system-ui-off
+7504:Executing "cmake -G Ninja -B /work/build-ci -DPYTHON_DEPS_CHECKED=1 -DPYTHON=/opt/esp/python_env/idf6.2_py3.14_env/bin/python -DESP_PLATFORM=1 -DESP_MOSAICO_BUILD_PROFILE=spikes/02-ui-stack/profile-native.cmake -DCCACHE_ENABLE=True -DCONFIGDEP_ENABLE=True /work"...
+# free memory before this build: 6,167 MB available (free -m)

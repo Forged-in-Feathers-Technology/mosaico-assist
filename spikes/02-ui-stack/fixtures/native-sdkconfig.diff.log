@@ -1,0 +1,8 @@
+# sdkconfig of the product build (baseline-probe-a, 86e395a) against variant native (ui-native-off): lines only in the product (<) / only in the variant (>), comment lines and order ignored
+< CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=y
+< CONFIG_MOSAIC_UI_BLUETOOTH_AUDIO=y
+# assigned lines: product 2054, variant 2052
+# 'is not set' lines that differ:
+> # CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE is not set
+< # CONFIG_MOSAIC_UI_AI_CREATE_DEVICE_MOCK is not set
+CONFIG_IDF_TARGET="esp32s31"
