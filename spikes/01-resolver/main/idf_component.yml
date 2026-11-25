@@ -1,0 +1,5 @@
+## First pair under test (spike 01-resolver). run_resolver.sh rewrites exactly these two
+## version lines in its own clone for the fallback pairs; this file stays at the first pair.
+dependencies:
+  espressif/esp-sr: "2.6.1"
+  espressif/human_face_detect: "0.5.2"

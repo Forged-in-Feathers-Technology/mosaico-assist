@@ -1,0 +1,5 @@
+## Same pair as ../main/idf_component.yml; run_resolver.sh --product rewrites the two
+## version lines in its own clone when a fallback pair is tested.
+dependencies:
+  espressif/esp-sr: "2.6.1"
+  espressif/human_face_detect: "0.5.2"
