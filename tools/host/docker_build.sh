@@ -215,7 +215,7 @@ run_build() {
     fi
 
     echo "==> Collect results into $LABEL_DIR"
-    for f in build.log build-manifest.json flasher_args.json; do
+    for f in build.log build-manifest.json flasher_args.json iris-isolation.json; do
         [[ -f "$SRC/$BUILD_DIR/$f" ]] && cp "$SRC/$BUILD_DIR/$f" "$LABEL_DIR/"
     done
     if [[ -d "$SRC/$BUILD_DIR/artifacts" ]]; then

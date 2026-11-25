@@ -625,5 +625,241 @@ class DockerBuildCases(unittest.TestCase):
         self.assertIn("no-new-privileges", text)
 
 
+IRIS_LOCK = HERE / "requirements-iris.lock"
+VENDOR_LOCK = REPO / "third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/requirements.lock"
+
+
+def lock_pins(path):
+    pins = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;\\]+)", line)
+        if m:
+            pins[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+    return pins
+
+
+class IrisLockCases(unittest.TestCase):
+    """requirements-iris.lock is the vendor's own set, nothing more, with hashes."""
+
+    def test_every_requirement_has_hashes_and_no_unhashed_line_exists(self):
+        blocks = re.split(r"\n(?=[A-Za-z0-9][A-Za-z0-9._-]*==)", IRIS_LOCK.read_text(encoding="utf-8"))
+        pins = [b for b in blocks if re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*==", b)]
+        self.assertEqual(len(pins), 16)
+        for block in pins:
+            self.assertRegex(block, r"--hash=sha256:[0-9a-f]{64}", block.splitlines()[0])
+        self.assertNotRegex(IRIS_LOCK.read_text(encoding="utf-8"), r"(?m)^(-e|git\+|https?://)")
+
+    @unittest.skipUnless(VENDOR_LOCK.is_file(), "the esp-mosaico-utils submodule is not checked out")
+    def test_versions_are_exactly_the_vendor_lock_for_python_3_11_and_up(self):
+        vendor = {}
+        for line in VENDOR_LOCK.read_text(encoding="utf-8").splitlines():
+            m = re.match(r'([A-Za-z0-9_.-]+)==(\S+)(?: ; (.*))?$', line.strip())
+            if not m:
+                continue
+            name, version, marker = m.groups()
+            if marker and ('python_version < "3.10"' in marker or 'python_version < "3.11"' in marker):
+                continue
+            vendor[re.sub(r"[-_.]+", "-", name).lower()] = version
+        self.assertEqual(lock_pins(IRIS_LOCK), vendor)
+
+    def test_the_input_file_names_the_same_packages(self):
+        pins = {}
+        for line in (HERE / "requirements-iris.in").read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.startswith("#"):
+                name, version = line.strip().split("==")
+                pins[re.sub(r"[-_.]+", "-", name).lower()] = version
+        self.assertEqual(pins, lock_pins(IRIS_LOCK))
+
+
+class IsolationCases(unittest.TestCase):
+    """iris_isolation.py with a throwaway isolated directory that holds one fake package."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.deps = self.tmp / "deps"
+        (self.deps / "idna-3.19.dist-info").mkdir(parents=True)
+        (self.deps / "idna-3.19.dist-info/METADATA").write_text(
+            "Metadata-Version: 2.1\nName: idna\nVersion: 3.19\n", encoding="utf-8")
+        (self.deps / "idna").mkdir()
+        (self.deps / "idna/__init__.py").write_text("", encoding="utf-8")
+        self.lock = self.tmp / "l.lock"
+        self.lock.write_text("idna==3.19 \\\n    --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8")
+
+    def run_iso(self, *args, pythonpath=None):
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        if pythonpath:
+            env["PYTHONPATH"] = str(pythonpath)
+        return subprocess.run([sys.executable, str(HERE / "iris_isolation.py"), *args],
+                              capture_output=True, text=True, env=env)
+
+    def test_main_view_passes_when_the_directory_is_not_on_the_path(self):
+        r = self.run_iso("snapshot", str(self.lock), str(self.deps), "--view", "main")
+        self.assertEqual(r.returncode, 0, combined(r))
+
+    def test_main_view_fails_when_the_isolated_copy_shadows(self):
+        r = self.run_iso("snapshot", str(self.lock), str(self.deps), "--view", "main", pythonpath=self.deps)
+        self.assertEqual(r.returncode, 1, combined(r))
+        self.assertIn("resolves into the isolated directory", combined(r))
+        self.assertIn("idna", combined(r))
+
+    def test_vendor_view_needs_the_pinned_version_from_the_directory(self):
+        ok = self.run_iso("snapshot", str(self.lock), str(self.deps), "--view", "vendor", pythonpath=self.deps)
+        self.assertEqual(ok.returncode, 0, combined(ok))
+        self.assertEqual(json.loads(ok.stdout)["idna"]["version"], "3.19")
+        missing = self.run_iso("snapshot", str(self.lock), str(self.deps), "--view", "vendor")
+        self.assertEqual(missing.returncode, 1, combined(missing))
+        self.lock.write_text("idna==3.20 \\\n    --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8")
+        wrong = self.run_iso("snapshot", str(self.lock), str(self.deps), "--view", "vendor", pythonpath=self.deps)
+        self.assertEqual(wrong.returncode, 1, combined(wrong))
+        self.assertIn("lock has 3.20", combined(wrong))
+
+    def test_same_detects_a_changed_environment(self):
+        a = self.tmp / "a.json"
+        b = self.tmp / "b.json"
+        a.write_text(json.dumps({"idna": {"version": "3.20"}}), encoding="utf-8")
+        b.write_text(json.dumps({"idna": {"version": "3.20"}}), encoding="utf-8")
+        self.assertEqual(self.run_iso("same", str(a), str(b)).returncode, 0)
+        b.write_text(json.dumps({"idna": {"version": "3.19"}}), encoding="utf-8")
+        r = self.run_iso("same", str(a), str(b))
+        self.assertEqual(r.returncode, 1, combined(r))
+        self.assertIn("idna changed", combined(r))
+
+    def test_bad_input_exits_2(self):
+        self.assertEqual(self.run_iso().returncode, 2)
+        self.assertEqual(self.run_iso("snapshot", str(self.tmp / "none.lock"), str(self.deps)).returncode, 2)
+        empty = self.tmp / "empty.lock"
+        empty.write_text("# nothing\n", encoding="utf-8")
+        self.assertEqual(self.run_iso("snapshot", str(empty), str(self.deps)).returncode, 2)
+
+
+class PackageIrisCases(TreeCase):
+    """package_iris.sh with a stub `python`: no pip, no network, no vendor tool."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("package_iris.sh", "iris_isolation.py", "requirements-iris.lock"):
+            shutil.copy(HERE / name, self.tree / "tools/ci" / name)
+        (self.tree / "tools/package_irisfw.py").write_text("# stub target, never run\n", encoding="utf-8")
+        self.script = self.tree / "tools/ci/package_iris.sh"
+        self.deps = self.tmp / "iris-deps"
+        self.build = self.tmp / "build"
+        self.build.mkdir()
+        self.calls = self.tmp / "calls"
+        fakebin = self.tmp / "fakebin"
+        fakebin.mkdir()
+        stub = fakebin / "python"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'echo "PYTHONPATH=${PYTHONPATH-unset} :: $*" >> "%(calls)s"\n'
+            'case "$*" in\n'
+            '  *"-m pip install"*)\n'
+            '    [ "$STUB_PIP_FAIL" = 1 ] && exit 6\n'
+            '    [ "$STUB_ALTER" = install ] && touch "$STUB_MARK"\n'
+            '    mkdir -p "$STUB_DEPS"; exit 0;;\n'
+            '  *"--view vendor"*) echo "{}"; exit 0;;\n'
+            '  *"--view main"*) if [ -e "$STUB_MARK" ]; then echo \'{"idna":{"version":"2"}}\'; else echo \'{"idna":{"version":"1"}}\'; fi; exit 0;;\n'
+            '  *package_irisfw.py*) [ "$STUB_ALTER" = package ] && touch "$STUB_MARK"; exit "${STUB_PACKAGE_STATUS:-0}";;\n'
+            'esac\n'
+            'exec "%(real)s" "$@"\n' % {"calls": self.calls, "real": sys.executable}, encoding="utf-8")
+        stub.chmod(0o755)
+        self.fakebin = fakebin
+
+    def run_package(self, build=None, **env):
+        extra = {"PATH": "%s:%s" % (self.fakebin, os.environ["PATH"]), "MA_IRIS_DEPS_DIR": str(self.deps),
+                 "STUB_DEPS": str(self.deps), "STUB_PIP_FAIL": "0", "STUB_ALTER": "no",
+                 "STUB_MARK": str(self.tmp / "altered")}
+        extra.update({k: str(v) for k, v in env.items()})
+        return run_script(self.script, str(build or self.build), env_extra=extra)
+
+    def call_lines(self):
+        return self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
+
+    def test_success_installs_with_hashes_and_uses_the_directory_only_for_the_packaging_step(self):
+        r = self.run_package()
+        self.assertEqual(r.returncode, 0, combined(r))
+        lines = self.call_lines()
+        install = [l for l in lines if "-m pip install" in l]
+        self.assertEqual(len(install), 1)
+        for flag in ("--require-hashes", "--only-binary :all:", "--no-deps", "--target %s" % self.deps,
+                     "-r %s" % (self.tree / "tools/ci/requirements-iris.lock")):
+            self.assertIn(flag, install[0])
+        self.assertTrue(install[0].startswith("PYTHONPATH=unset"), "the install must not see the directory: " + install[0])
+        with_path = [l for l in lines if l.startswith("PYTHONPATH=%s" % self.deps)]
+        self.assertEqual(len(with_path), 2, lines)
+        self.assertTrue(any("--view vendor" in l for l in with_path))
+        self.assertTrue(any("package_irisfw.py --build-dir %s" % self.build in l for l in with_path))
+        for line in lines:
+            if "--view main" in line or "same" in line.split("::")[1].split():
+                self.assertTrue(line.startswith("PYTHONPATH=unset"), "main view with the directory on the path: " + line)
+        report = json.loads((self.build / "iris-isolation.json").read_text(encoding="utf-8"))
+        self.assertTrue(report["build_environment_unchanged"])
+
+    def test_a_packaging_failure_fails_the_script_and_leaves_no_report(self):
+        r = self.run_package(STUB_PACKAGE_STATUS=5)
+        self.assertEqual(r.returncode, 5, combined(r))
+        self.assertNotIn("package_iris: OK", combined(r))
+        self.assertFalse((self.build / "iris-isolation.json").exists())
+
+    def test_a_changed_build_environment_fails_after_the_install_and_after_packaging(self):
+        after_install = self.run_package(STUB_ALTER="install")
+        self.assertEqual(after_install.returncode, 1, combined(after_install))
+        self.assertIn("changed in the build environment", combined(after_install))
+        self.assertFalse([l for l in self.call_lines() if "package_irisfw.py" in l], "packaging must not start")
+        shutil.rmtree(self.deps)
+        self.calls.unlink()
+        (self.tmp / "altered").unlink()
+        after_package = self.run_package(STUB_ALTER="package")
+        self.assertEqual(after_package.returncode, 1, combined(after_package))
+        self.assertIn("changed in the build environment", combined(after_package))
+        self.assertFalse((self.build / "iris-isolation.json").exists())
+
+    def test_an_install_failure_fails_and_packaging_never_starts(self):
+        r = self.run_package(STUB_PIP_FAIL=1)
+        self.assertEqual(r.returncode, 6, combined(r))
+        self.assertFalse([l for l in self.call_lines() if "package_irisfw.py" in l])
+
+    def test_a_used_directory_exits_22_before_any_install(self):
+        self.deps.mkdir()
+        (self.deps / "x").write_text("x", encoding="utf-8")
+        r = self.run_package()
+        self.assertEqual(r.returncode, 22, combined(r))
+        self.assertEqual(self.call_lines(), [])
+
+    def test_usage_and_unsafe_directories_exit_2(self):
+        self.assertEqual(run_script(self.script, "relative").returncode, 2)
+        self.assertEqual(run_script(self.script).returncode, 2)
+        inside = self.run_package(MA_IRIS_DEPS_DIR=self.tree / "deps")
+        self.assertEqual(inside.returncode, 2, combined(inside))
+        self.assertEqual(self.run_package(MA_IRIS_DEPS_DIR="relative").returncode, 2)
+        self.assertEqual(self.call_lines(), [])
+
+
+class BuildInsideIrisCases(unittest.TestCase):
+    """build_inside.sh hands packaging to package_iris.sh and cannot swallow its failure."""
+
+    text = (HERE / "build_inside.sh").read_text(encoding="utf-8")
+
+    def test_packaging_goes_through_package_iris_and_not_directly_to_the_vendor_tool(self):
+        code = [l for l in self.text.splitlines() if not l.strip().startswith("#")]
+        self.assertFalse([l for l in code if "package_irisfw.py" in l and "package_iris.sh" not in l and "echo" not in l],
+                         "package_irisfw.py must only run inside package_iris.sh")
+        calls = [l for l in code if "package_iris.sh" in l]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0].strip(), '"$ROOT/tools/ci/package_iris.sh" "$build_abs"')
+
+    def test_set_e_is_on_and_nothing_wraps_the_call(self):
+        self.assertIn("set -euo pipefail", self.text)
+        lines = self.text.splitlines()
+        index = next(i for i, l in enumerate(lines) if l.strip() == '"$ROOT/tools/ci/package_iris.sh" "$build_abs"')
+        before = [l.strip() for l in lines[:index] if l.strip() and not l.strip().startswith("#")]
+        self.assertEqual(before[-1], 'if [[ -z "$PROJECT_DIR" ]]; then', "only the product-build condition may enclose the call")
+        after_set_e = "\n".join(lines[next(i for i, l in enumerate(lines) if l.startswith("set +eu")) + 3:index])
+        self.assertNotIn("set +e", after_set_e, "errexit must be on again at the packaging step")
+        self.assertNotIn("|| true", lines[index])
+        self.assertNotIn("| tee", lines[index])
+
+
 if __name__ == "__main__":
     unittest.main()

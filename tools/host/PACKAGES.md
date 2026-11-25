@@ -88,6 +88,43 @@ which suggests the package downloads and runs further code during the build. The
 build keeps GSP on (Pitfall 5), so it runs. Inspect where it downloads from and whether it
 verifies what it runs, then decide.
 
+### 1b. Container: vendor Iris packaging set (added in plan 01-04, user decision 2026-11-24)
+
+`tools/package_irisfw.py` runs the vendor's `esp_iris.py bundle build`, which imports the
+whole Iris gateway and needs the vendor tool's runtime packages. They are the exact versions
+of `third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris/tools/requirements.lock` for
+Python >= 3.11 (the vendor file has no hashes; `async-timeout` is only for Python < 3.11 and is
+not included). They are locked with hashes in `tools/ci/requirements-iris.lock` (compiled from
+`tools/ci/requirements-iris.in` with `--exclude-newer 2026-11-10T00:00:00Z`: all 16 releases are
+older than that, newest idna 3.19 of 2026-08-18 and zeroconf 0.151.3 of 2026-08-30; the lock hash
+set of every package equals the PyPI digest set of that release; no other package name appeared)
+and installed by `tools/ci/package_iris.sh` with
+`pip install --require-hashes --only-binary :all: --no-deps --target /tmp/ma-iris-deps -r ...`.
+Only the packaging step has that directory on `PYTHONPATH`; before and after it, the build
+environment is snapshotted and must be identical, and none of the 16 packages may resolve into
+the directory in the build's own view (`tools/ci/iris_isolation.py`). Within the packaging step the
+vendor pins win by design (cryptography 46.0.7, idna 3.19, pycparser 3.0 shadow the build set's
+50.0.2, 3.20, 3.12). All wheels, no sdist.
+
+| name | version | upload date | wheel or sdist | differs from the build set |
+| --- | --- | --- | --- | --- |
+| aiohappyeyeballs | 2.7.1 | 2026-07-01 | wheel | new name |
+| aiohttp | 3.14.3 | 2026-07-23 | wheel | new name |
+| aiosignal | 1.4.0 | 2025-07-03 | wheel | new name |
+| attrs | 26.1.0 | 2026-03-19 | wheel | new name |
+| cffi | 2.1.1 | 2026-08-03 | wheel | same version |
+| cryptography | 46.0.7 | 2026-04-08 | wheel | build set has 50.0.2 |
+| frozenlist | 1.8.0 | 2025-10-06 | wheel | new name |
+| idna | 3.19 | 2026-08-18 | wheel | build set has 3.20 |
+| ifaddr | 0.2.0 | 2022-06-15 | wheel | new name |
+| multidict | 6.7.1 | 2026-01-26 | wheel | new name |
+| propcache | 0.5.2 | 2026-05-08 | wheel | new name |
+| pycparser | 3.0 | 2026-01-21 | wheel | build set has 3.12 |
+| pyserial | 3.5 | 2020-11-23 | wheel | same version |
+| typing-extensions | 4.16.0 | 2026-07-02 | wheel | same version |
+| yarl | 1.24.5 | 2026-07-20 | wheel | new name |
+| zeroconf | 0.151.3 | 2026-08-30 | wheel | new name |
+
 IDF registry components (`esp-sr`, `mcp-c-sdk`, `esp_websocket_client`, ...) are not pip
 packages and are not installed by this plan; they arrive with `dependencies.lock` from the
 first build.
@@ -285,6 +322,7 @@ plan 01-04 (relayed by the orchestrator). Nothing was refused.
 | Task 1: vendor Iris lock (section 5, unhashed) | the vendor CLI may install its own unhashed lock on first use | `third-party/.../esp_iris/tools/requirements.lock`, versions only | approved; the executor creates `.local/vendor-approved` |
 | Task 1: reproducibility meaning (FND-02) | same inputs give the same `dependencies.lock`, partition table, flash parts, offsets and configuration; byte-identical binaries are measured and reported, not promised | n/a | "reproducible ok" |
 | Task 1: gitleaks 8.30.1 binary | download and run locally with the checksum verified | n/a | "gitleaks local yes" |
+| Follow-up: `.irisfw` packaging set (section 1b) | the vendor Iris runtime versions, hash-locked, installed into an isolated `--target` directory in the container, on `PYTHONPATH` for the packaging step only | `tools/ci/requirements-iris.lock`, 16 packages | approved (user, 2026-11-24, after the first build failed at `import aiohttp`) |
 | Task 2: npm set | esp-web-tools 10.5.2 and esptool-js 0.7.1 with the listed dependencies (section 4), integrity-checked, install scripts disabled | `dist.integrity` values of section 4 | approved |
 
 The approval covers the packages and hash sets listed here only. A later plan that adds a

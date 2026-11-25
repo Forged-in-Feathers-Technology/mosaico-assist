@@ -13,6 +13,9 @@
 #     -> check_patch_applied.sh
 #   - finish while dependencies.lock differs from the committed one
 #     -> check_lock_unchanged.sh
+#   - package the .irisfw with packages the build set does not pin: the vendor Iris tool's
+#     runtime set is a second hash-locked file (tools/ci/requirements-iris.lock) installed
+#     into an isolated directory for that one step -> package_iris.sh
 #
 #   tools/ci/build_inside.sh BUILD_DIR [PROJECT_DIR] [-- IDF_PY_GLOBAL_ARGS...]
 #
@@ -29,7 +32,7 @@
 # so the flag would do nothing. If an upstream bump adds it, add it here and pin a value.
 #
 # Output: BUILD_DIR/build.log, BUILD_DIR/build-manifest.json and, for the product,
-# BUILD_DIR/Mosaico-Claw-system-update.irisfw.
+# BUILD_DIR/Mosaico-Claw-system-update.irisfw and BUILD_DIR/iris-isolation.json.
 set -euo pipefail
 
 IDF_COMMIT_EXPECTED="2b10d1278a547f5dc92efbe516144b4ae85f80cb"
@@ -152,8 +155,10 @@ fi
 
 irisfw_args=()
 if [[ -z "$PROJECT_DIR" ]]; then
-    echo "==> Iris firmware bundle"
-    python tools/package_irisfw.py --build-dir "$build_abs"
+    # The vendor Iris tool needs its own hash-locked packages, installed into an isolated
+    # directory and used by this step only (tools/ci/package_iris.sh). No `|| true`: a
+    # packaging failure is a failed build (tools/ci/test_build_checks.py checks this).
+    "$ROOT/tools/ci/package_iris.sh" "$build_abs"
     irisfw_args=(--irisfw "$build_abs/Mosaico-Claw-system-update.irisfw")
     [[ -f "${irisfw_args[1]}" ]] || { echo "::error::build_inside: package_irisfw.py did not write ${irisfw_args[1]}" >&2; exit 1; }
 else
