@@ -58,6 +58,7 @@ end-of-speech to first-audio time exceeds 2.5 s and A's TTS cancel path is prove
 .local/venv-ha/bin/python spikes/03-ha-payloads/scripts/capture.py verify-audio
 .local/venv-ha/bin/python spikes/03-ha-payloads/scripts/capture.py tracer
 .local/venv-ha/bin/python spikes/03-ha-payloads/scripts/capture.py batch
+.local/venv-ha/bin/python spikes/03-ha-payloads/scripts/capture.py lazy-tts
 .local/venv-ha/bin/python spikes/03-ha-payloads/scripts/capture.py restore
 python3 spikes/03-ha-payloads/scripts/timing.py spikes/03-ha-payloads/fixtures
 ```
@@ -73,7 +74,34 @@ spikes/03-ha-payloads/scripts -p 'test_*.py'`.
 | --- | --- |
 | `design-a-<row>.jsonl`, `design-b-<row>.jsonl` | one `run` per repetition: every pipeline event with its time from end of speech, the conversation result (B), the marks in milliseconds and `eos_to_first_audio_ms` |
 | `text-<row>.jsonl` | the text form of a row: `conversation/process` and an intent-only pipeline run, which carries `processed_locally` |
+| `tts-lazy.jsonl` | six speech-only runs for sentences never spoken before: fetch at once, or after 5 s; shows that Home Assistant makes the speech when it announces it, not when it is fetched |
 
 Free text is redacted by the scrubber (a string that is not on its keep list becomes
 `[[redacted:N]]`, N being its length), so the transcript and the spoken answer are present as
 lengths only. Identifiers, speech URLs and tokens are markers.
+
+## Rows
+
+| row | sentence class | answer seen |
+| --- | --- | --- |
+| helper-on, helper-off | a command naming the test helper | error, no_valid_targets (the helper is not exposed to Assist in this home) |
+| unknown | a plain statement | error, no_valid_targets |
+| fuzzy | the plan's example, kept for the text form only | action_done with a date answer: a loose sentence match |
+| nonexistent | a target that does not exist (an uncommon word, chosen so that no device name can be close to it) | error, no_valid_targets |
+| timer | `set a timer for one minute`, no device | error, failed_to_handle, no timer made |
+| open | an open question, built-in agent only | error, no_intent_match |
+
+The sentences are in `UTTERANCES` in `capture.py`. They were changed from the first draft
+while the spike ran: two failed the three-fold speech-to-text check (a spelling variant and a
+made-up word that the recogniser would not spell back), and the plan's example sentence turned
+out to be matched loosely by Home Assistant, so it moved to a text-only row.
+
+## What was not measured
+
+- A command that really switches the helper: it is not exposed to Assist here, so Home
+  Assistant refuses it by name (the helper's state never changed). Expose it and run `batch`
+  again to capture `action_done` with targets.
+- HTTPS (no HTTPS address, the user's choice), a timer with a satellite device id (the fake
+  satellite is stopped), an LLM agent (none configured), and the speech cancel by
+  `unsubscribe_events` (the guard does not allow that message).
+- Times from the device itself. These are from this PC.
