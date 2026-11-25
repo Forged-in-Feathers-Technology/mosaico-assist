@@ -3,7 +3,7 @@ spike: 03-ha-payloads
 requirement: FND-04
 status: GO
 decided: 2026-11-25
-reason: Design B is the router: its worst of 60 runs was 420 ms against 2.5 s and A speech cancel is unproven; the helper is not exposed, so no action payload yet
+reason: Design B is the router: worst of 60 runs 420 ms against 2.5 s, A speech cancel unproven; the helper action payload is captured, with 2 whole runs per cell
 fallback: none
 blocking: none
 affects_phases: [3]
@@ -43,6 +43,11 @@ numbers:
   design_b_timer_worst_ms: 127.3
   design_b_open_median_ms: 117.9
   design_b_open_worst_ms: 344.5
+  action_runs_count: 8
+  action_design_a_median_ms: 129.8
+  action_design_a_worst_ms: 141.9
+  action_design_b_median_ms: 138.1
+  action_design_b_worst_ms: 186.4
   speech_fetch_after_0s_wait_median_ms: 336.8
   speech_fetch_after_5s_wait_median_ms: 3.6
   state_guard_trips_count: 0
@@ -69,7 +74,11 @@ evidence:
   - spikes/03-ha-payloads/fixtures/text-timer.jsonl
   - spikes/03-ha-payloads/fixtures/text-open.jsonl
   - spikes/03-ha-payloads/fixtures/tts-lazy.jsonl
-what_would_change_this: a B median over 2.5 s on the device with A's speech cancel proven (unsubscribe_events, not tried), a different agent on the pipeline (an LLM agent answers slower and can act), or a captured action payload that behaves differently from the error answers measured here
+  - spikes/03-ha-payloads/fixtures/action-design-a-helper-on.jsonl
+  - spikes/03-ha-payloads/fixtures/action-design-a-helper-off.jsonl
+  - spikes/03-ha-payloads/fixtures/action-design-b-helper-on.jsonl
+  - spikes/03-ha-payloads/fixtures/action-design-b-helper-off.jsonl
+what_would_change_this: a B median over 2.5 s on the device with A's speech cancel proven (unsubscribe_events, not tried), a different agent on the pipeline (an LLM agent answers slower and can act), or more action runs than the 2 per cell captured (the user chose to keep 2)
 ---
 
 ## What was measured
@@ -131,10 +140,20 @@ no-match run started a speech run (60 of 60 runs did): Home Assistant speaks its
   `processed_locally` true on every run.
 - Home Assistant matches loosely: "what is the name of my cat" got `action_done` with a date
   answer (fixture text-fuzzy). A hand-off on error codes alone misses such matches.
-- The test helper is not exposed to Assist in this home: Home Assistant answers that it is
-  not exposed (`no_valid_targets`). So no helper action, no `action_done` with targets and no
-  state change was captured; the helper rows measure the error path. The helper's state did
-  not change and equals its initial state.
+- The helper rows in the 10-run files (`design-*-helper-*`) were taken while the helper was not
+  exposed: Home Assistant answered "not exposed" (`no_valid_targets`), so they time the error
+  path. After the user exposed it, the text form and 8 timed runs (`action-design-*`, 2 per
+  design and sentence) captured the action: `action_done`, `data.success` holding exactly the
+  helper (name, type entity, id), `failed` empty, `processed_locally` true, and the helper's
+  state changed as asked in every run. Action runs: A median 130 ms (worst 142), B median 138
+  ms (worst 186): the same size as the error answers. The batch planned 10 runs per cell and
+  stopped after 8 runs in all: `state_guard` saw one `switch` entity change during a run of
+  design A helper-on (16:16:04). The user says it was one switch, turned off by the user, and
+  Home Assistant's logbook says it was triggered by the device, so the cause is outside the
+  spike. It also shows that the guard sees a real change in this home. Nothing was undone and the
+  run was not repeated; the user chose to keep 2 whole runs per cell and to run no more. The
+  helper was put back to off and checked. What that run heard was lost with the aborted run;
+  `capture.py` now keeps the run in progress in the private trip file under the local directory.
 - Not run: a timer with a satellite `device_id` (the fake satellite is stopped and its entry
   deleted), HTTPS, a failing handler beyond the timer, an LLM agent (every pipeline uses the
   built-in agent).

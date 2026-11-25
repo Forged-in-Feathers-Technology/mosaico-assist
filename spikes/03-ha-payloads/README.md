@@ -84,7 +84,7 @@ lengths only. Identifiers, speech URLs and tokens are markers.
 
 | row | sentence class | answer seen |
 | --- | --- | --- |
-| helper-on, helper-off | a command naming the test helper | error, no_valid_targets (the helper is not exposed to Assist in this home) |
+| helper-on, helper-off | a command naming the test helper | 10-run files: error, no_valid_targets (taken while the helper was not exposed). `text-helper-*` and `action-design-*`: action_done on exactly the helper (after it was exposed) |
 | unknown | a plain statement | error, no_valid_targets |
 | fuzzy | the plan's example, kept for the text form only | action_done with a date answer: a loose sentence match |
 | nonexistent | a target that does not exist (an uncommon word, chosen so that no device name can be close to it) | error, no_valid_targets |
@@ -96,11 +96,23 @@ while the spike ran: two failed the three-fold speech-to-text check (a spelling 
 made-up word that the recogniser would not spell back), and the plan's example sentence turned
 out to be matched loosely by Home Assistant, so it moved to a text-only row.
 
+## Rerun after the helper was exposed
+
+`action-design-{a,b}-helper-{on,off}.jsonl` hold 2 whole runs each (the batch planned 10): the
+batch stopped because `state_guard` saw one switch change during design A helper-on run 3. The
+user turned that switch off themselves (the logbook says it was triggered by the device), so the
+cause is external, and the user chose to keep 2 whole runs per cell and to run no more. The stop
+also shows the guard sees a real change. `meta.runs_planned_count` says 10; the number of `run`
+lines is what was captured. The aborted run's record, which includes what it heard, is lost for
+that run; `capture.py` now saves the run in progress in the private trip file. These
+files are not read by `timing.py` (it reads `design-*`), so the decision numbers still come from
+the 10-run files. The `text-*` files were re-captured with the helper exposed: only the helper
+rows act, on exactly the helper, and the other rows act on nothing. Every audio file passed
+the three-fold speech-to-text check again before Design A heard it.
+
 ## What was not measured
 
-- A command that really switches the helper: it is not exposed to Assist here, so Home
-  Assistant refuses it by name (the helper's state never changed). Expose it and run `batch`
-  again to capture `action_done` with targets.
+- Ten action runs per helper cell (2 captured; the user chose to keep 2).
 - HTTPS (no HTTPS address, the user's choice), a timer with a satellite device id (the fake
   satellite is stopped), an LLM agent (none configured), and the speech cancel by
   `unsubscribe_events` (the guard does not allow that message).
