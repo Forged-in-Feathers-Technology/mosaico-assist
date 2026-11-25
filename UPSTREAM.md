@@ -51,6 +51,8 @@ did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not be
 | .gitignore | C6: removed the `dependencies.lock` line so the lock can be committed; added `/.local/` and `components/gen_bmgr_codes/`; un-ignored `tools/ci/build_inside.sh` and `tools/ci/build_manifest.py`, which the upstream `build_*` rule would hide, and `docs/evidence/build/`, which the upstream `build` rule would hide | 01-02, 01-19, 01-04 |
 | .github/workflows/build.yml | deleted: upstream job `Upload firmware` posts build output to a vendor firmware API with `FIRMWARE_API_URL` and `FIRMWARE_API_KEY` (Pitfall 9, T-01-07). Our own CI is `.github/workflows/ci.yml` | 01-02 |
 | tools/upload_firmware.py | deleted: the script that job ran | 01-02 |
+| main/main.c | FND-05 memory probe, single inserted lines only (nothing upstream is changed or removed): `#include "ma_memprobe.h"`; `ma_mem_mark("boot")` first in `app_main`; `.pre`/`.post` marks around `esp_board_manager_init` (board), `app_fs_init` (fs), the UI start `#if` block (ui), `wifi_manager_init` (wifi.pre, wifi.init.post), `wifi_manager_start` (wifi.start.pre, wifi.post), the two audio device inits (audio), `app_claw_start` (claw); `ma_mem_mark("healthy")` after each of the two `app_recovery_mark_healthy` calls; `ma_mem_replay()` once on each of the two paths that reach the end of the healthy check | 01-21 |
+| main/CMakeLists.txt | `ma_memprobe` added to PRIV_REQUIRES of `main` | 01-21 |
 
 `.gitlab-ci.yml` and `.gitlab/` are left in place on purpose: GitHub ignores them and
 keeping them reduces merge conflicts. They contain no upload job.

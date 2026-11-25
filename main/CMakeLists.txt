@@ -16,6 +16,7 @@ idf_component_register(
         esp_lcd_touch_mux
         esp_wifi
         gen_bmgr_codes
+        ma_memprobe
         mosaico_camera_service
         mosaico_bsp_bmgr_bridge
         mosaico_boot_splash

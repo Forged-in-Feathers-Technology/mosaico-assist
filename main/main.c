@@ -11,6 +11,7 @@
 #include "app_fs.h"
 #include "app_factory_reset.h"
 #include "app_recovery.h"
+#include "ma_memprobe.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -882,6 +883,7 @@ static esp_err_t main_install_touch_mux(void)
 
 void app_main(void)
 {
+    ma_mem_mark("boot");
     /* Count early startup crashes toward ESP-Iris crash-loop recovery. */
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_iris_boot_probe());
 #if defined(ESP_MOSAICO_REMOTE_DEBUG) && APP_ENABLE_CLAW_TASKS
@@ -924,12 +926,16 @@ void app_main(void)
     ESP_ERROR_CHECK(trial_provider_init(&(trial_provider_config_t) {
         .region_service = s_region_service,
     }));
+    ma_mem_mark("board.pre");
     ESP_ERROR_CHECK(esp_board_manager_init());
+    ma_mem_mark("board.post");
     ESP_ERROR_CHECK(main_install_touch_mux());
 #if !CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     ESP_ERROR_CHECK(mosaico_camera_service_init());
 #endif
+    ma_mem_mark("fs.pre");
     ESP_ERROR_CHECK(app_fs_init());
+    ma_mem_mark("fs.post");
 
     if (factory_reset_pending) {
         ESP_LOGW(TAG, "Completing pending factory data reset");
@@ -1009,6 +1015,7 @@ void app_main(void)
 #endif
 #endif
 
+    ma_mem_mark("ui.pre");
 #if !CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     ESP_ERROR_CHECK(app_claw_ui_start());
     main_restore_display_rotation();
@@ -1021,6 +1028,7 @@ void app_main(void)
     main_restore_display_brightness();
     ESP_ERROR_CHECK(mosaic_ui_start());
 #endif
+    ma_mem_mark("ui.post");
 
     if (!APP_ENABLE_CLAW_TASKS) {
         ESP_LOGW(TAG,
@@ -1045,12 +1053,16 @@ void app_main(void)
             ESP_LOGW(TAG, "DATA recovery incomplete: %s", esp_err_to_name(recovery_err));
         } else {
             ESP_ERROR_CHECK_WITHOUT_ABORT(app_recovery_mark_healthy());
+            ma_mem_mark("healthy");
         }
+        ma_mem_replay();
         app_free_runtime_state();
         return;
     }
 
+    ma_mem_mark("wifi.pre");
     ESP_ERROR_CHECK(wifi_manager_init());
+    ma_mem_mark("wifi.init.post");
 
     ESP_ERROR_CHECK(http_server_init(&(http_server_config_t) {
         .storage_base_path = app_fs_storage_base_path(),
@@ -1084,6 +1096,7 @@ void app_main(void)
         wifi_enabled = true;
     }
 
+    ma_mem_mark("wifi.start.pre");
     esp_err_t wifi_err = wifi_manager_start(&(wifi_manager_config_t) {
         .sta_ssid = s_config->wifi_ssid,
         .sta_password = s_config->wifi_password,
@@ -1092,6 +1105,7 @@ void app_main(void)
         .ap_behavior = s_config->ap_behavior,
         .start_disabled = !wifi_enabled,
     });
+    ma_mem_mark("wifi.post");
     if (wifi_err != ESP_OK) {
         ESP_LOGE(TAG, "Wi-Fi start failed: %s", esp_err_to_name(wifi_err));
     } else {
@@ -1173,11 +1187,15 @@ void app_main(void)
     if (recovery_err != ESP_OK) {
         ESP_LOGW(TAG, "DATA recovery incomplete before Claw start: %s", esp_err_to_name(recovery_err));
     }
+    ma_mem_mark("audio.pre");
 #if CONFIG_ESP_BOARD_ESP_MOSAICO && CONFIG_ESP_BOARD_DEV_AUDIO_CODEC_SUPPORT
     ESP_ERROR_CHECK(esp_board_manager_init_device_by_name(ESP_BOARD_DEVICE_NAME_AUDIO_DAC));
     ESP_ERROR_CHECK(esp_board_manager_init_device_by_name(ESP_BOARD_DEVICE_NAME_AUDIO_ADC));
 #endif
+    ma_mem_mark("audio.post");
+    ma_mem_mark("claw.pre");
     ESP_ERROR_CHECK(app_claw_start(s_claw_config, s_hw_registry));
+    ma_mem_mark("claw.post");
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
 #if CONFIG_APP_CLAW_ENABLE_CLI
     ESP_ERROR_CHECK_WITHOUT_ABORT(mosaic_ui_diagnostics_register());
@@ -1203,7 +1221,9 @@ void app_main(void)
      * device is healthy; incomplete filesystem recovery is not. */
     if (recovery_err == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(app_recovery_mark_healthy());
+        ma_mem_mark("healthy");
     }
+    ma_mem_replay();
 
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK && s_config->wifi_ssid[0] != '\0') {
