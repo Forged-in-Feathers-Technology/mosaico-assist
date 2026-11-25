@@ -491,10 +491,18 @@ def build_bundle(bench, components, table_sha=None, layout_sha=None, extra=None)
                 "target_layout_sha256": layout_sha or policy.table_sha256(table), "components": entries}
     manifest.update(extra or {})
     path = bench.root / "bundle.irisfw"
+    # A fixed timestamp: writestr(name, data) stamps the current time (2 s resolution), so two
+    # bundles built a second apart differed and a test that hashes one and stages another was
+    # flaky (it failed once on the CI runner).
+    def member(name):
+        info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+        info.external_attr = 0o600 << 16
+        return info
+
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr(member("manifest.json"), json.dumps(manifest))
         for name, payload in files.items():
-            archive.writestr(name, payload)
+            archive.writestr(member(name), payload)
     return str(path)
 
 
