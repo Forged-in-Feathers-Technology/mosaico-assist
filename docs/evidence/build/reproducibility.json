@@ -1,0 +1,217 @@
+{
+  "lock_equal": true,
+  "sdkconfig_equal": true,
+  "partition_table_equal": true,
+  "offsets_equal": true,
+  "protected_ranges_clear": true,
+  "protected_hits": [],
+  "parts": [
+    {
+      "offset": "0x2000",
+      "file": "bootloader/bootloader.bin",
+      "file_b": "bootloader/bootloader.bin",
+      "sha256_a": "5942f44822b19032f20f9d00f4c25838a0703dcceff1803d2132f6a06a6f51e7",
+      "sha256_b": "f04739719f19c686037174b6a1959b1eaddeb89cf13de007e57b40fd1b219e1f",
+      "size_a": 19648,
+      "size_b": 19648,
+      "equal": false,
+      "sections_a": [
+        {
+          "load_addr": "0x2f0740c0",
+          "size": 4532
+        },
+        {
+          "load_addr": "0x2f06a2b0",
+          "size": 2888
+        },
+        {
+          "load_addr": "0x2f06cfb0",
+          "size": 12144
+        }
+      ],
+      "sections_b": [
+        {
+          "load_addr": "0x2f0740c0",
+          "size": 4532
+        },
+        {
+          "load_addr": "0x2f06a2b0",
+          "size": 2888
+        },
+        {
+          "load_addr": "0x2f06cfb0",
+          "size": 12144
+        }
+      ]
+    },
+    {
+      "offset": "0x8000",
+      "file": "partition_table/partition-table.bin",
+      "file_b": "partition_table/partition-table.bin",
+      "sha256_a": "07ec24c7b1767d23836e95d91f8fc0dd83687c5671c69b5bdd4de7864b4a357f",
+      "sha256_b": "07ec24c7b1767d23836e95d91f8fc0dd83687c5671c69b5bdd4de7864b4a357f",
+      "size_a": 3072,
+      "size_b": 3072,
+      "equal": true
+    },
+    {
+      "offset": "0x9000",
+      "file": "ota_data_initial.bin",
+      "file_b": "ota_data_initial.bin",
+      "sha256_a": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
+      "sha256_b": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
+      "size_a": 8192,
+      "size_b": 8192,
+      "equal": true
+    },
+    {
+      "offset": "0x210000",
+      "file": "Mosaico-Claw.bin",
+      "file_b": "Mosaico-Claw.bin",
+      "sha256_a": "3b95145fc73ccf86a4ea6f23fa835ab530854c9bd7dab4b69c6a820e74d9369d",
+      "sha256_b": "d834bd6947d64dbdbc44610a781edd3a5bb385a71482a926b503eb54d7f782ff",
+      "size_a": 6911888,
+      "size_b": 6911888,
+      "equal": false,
+      "sections_a": [
+        {
+          "load_addr": "0x504e0020",
+          "size": 1633368
+        },
+        {
+          "load_addr": "0x2e000000",
+          "size": 172
+        },
+        {
+          "load_addr": "0x2f000000",
+          "size": 4836
+        },
+        {
+          "load_addr": "0x50000020",
+          "size": 5085024
+        },
+        {
+          "load_addr": "0x2f0012e4",
+          "size": 152920
+        },
+        {
+          "load_addr": "0x2f026880",
+          "size": 35456
+        }
+      ],
+      "sections_b": [
+        {
+          "load_addr": "0x504e0020",
+          "size": 1633368
+        },
+        {
+          "load_addr": "0x2e000000",
+          "size": 172
+        },
+        {
+          "load_addr": "0x2f000000",
+          "size": 4836
+        },
+        {
+          "load_addr": "0x50000020",
+          "size": 5085024
+        },
+        {
+          "load_addr": "0x2f0012e4",
+          "size": 152920
+        },
+        {
+          "load_addr": "0x2f026880",
+          "size": 35456
+        }
+      ]
+    },
+    {
+      "offset": "0x9e0000",
+      "file": "mmap_build/ui_apps/ui_apps/ui_apps.bin",
+      "file_b": "mmap_build/ui_apps/ui_apps/ui_apps.bin",
+      "sha256_a": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35",
+      "sha256_b": "12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35",
+      "size_a": 3272464,
+      "size_b": 3272464,
+      "equal": true
+    },
+    {
+      "offset": "0xd00000",
+      "file": "system.bin",
+      "file_b": "system.bin",
+      "sha256_a": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d",
+      "sha256_b": "42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d",
+      "size_a": 3072000,
+      "size_b": 3072000,
+      "equal": true
+    }
+  ],
+  "differing_parts": [
+    "0x2000",
+    "0x210000"
+  ],
+  "notes": [],
+  "builds": {
+    "a": {
+      "label": "baseline-a",
+      "commit": "2af252b531a3628fb1db91d4d1fccadbd876ee5b",
+      "note": "no dependencies.lock committed; the build resolved components and wrote the lock"
+    },
+    "b": {
+      "label": "baseline-b",
+      "commit": "19227d02dc7880a14c7c0ae1eb285a02cce7e14a",
+      "note": "fresh clone at the commit that holds dependencies.lock; check_lock_unchanged.sh: OK (dependencies.lock equals HEAD), git diff --exit-code HEAD -- dependencies.lock: exit 0"
+    },
+    "commit_difference": "B adds dependencies.lock, docs/evidence/build/*, a .gitignore line and one UPSTREAM.md row; only dependencies.lock is a build input"
+  },
+  "analysis": {
+    "required_bar": "lock_equal, offsets_equal, partition_table_equal, sdkconfig_equal (all true)",
+    "byte_identical_parts": [
+      "0x8000 partition table",
+      "0x9000 ota_data_initial",
+      "0x9e0000 ui_apps",
+      "0xd00000 system"
+    ],
+    "differing_parts": {
+      "0x210000 Mosaico-Claw.bin": {
+        "size_equal": true,
+        "bytes": 6911888,
+        "differing_bytes": 68,
+        "differing_ranges": [
+          [
+            "0x73",
+            "0x76"
+          ],
+          [
+            "0xb0",
+            "0xcf"
+          ],
+          [
+            "0x69776f",
+            "0x69778f"
+          ]
+        ],
+        "explained_by": "esp_app_desc_t time field (A 01:23:39, B 01:30:49, same date) at 0x70..0x7f, the app_elf_sha256 field at 0xb0..0xcf and the image checksum byte and trailing SHA-256 at 0x69776f..0x69778f; all derive from the build time string. No other byte differs, no path differs. Segment sizes are equal (see parts)."
+      },
+      "0x2000 bootloader/bootloader.bin": {
+        "size_equal": true,
+        "bytes": 19648,
+        "differing_bytes": 36,
+        "differing_ranges": [
+          [
+            "0x57",
+            "0x5b"
+          ],
+          [
+            "0x4ca0",
+            "0x4cbf"
+          ]
+        ],
+        "explained_by": "the build date-and-time string at 0x54..0x5b (A 01:23:33, B 01:30:46) and the trailing 32-byte SHA-256 at 0x4ca0..0x4cbf. No other byte differs."
+      }
+    },
+    "app_reproducible_build_option": "CONFIG_APP_REPRODUCIBLE_BUILD is not set (as the plan requires); with it set the time fields would be fixed",
+    "idf_version_string": "v6.1-dev-9362-g2b10d1278a5-dirt(y) in both builds: the IDF tree is dirty because the SPI2 patch is applied into it at configure time"
+  }
+}

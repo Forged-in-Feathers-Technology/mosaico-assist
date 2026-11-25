@@ -63,6 +63,35 @@ inside `vibe_mode` (0x20000 to 0x1E0000), `sysmeta`, `phy_init` or `coredump`:
 The built `partition-table.bin` decodes to the nine partitions of `partitions_16MB.csv`
 (`policy.table_matches`: True).
 
+## Second fresh-clone build (`reproducibility.json`)
+
+`baseline-b` was built from a fresh clone at commit `19227d02dc7880a14c7c0ae1eb285a02cce7e14a`,
+the commit that holds `dependencies.lock`. The container's `check_lock_unchanged.sh` printed
+`OK (dependencies.lock equals HEAD)` and `git diff --exit-code HEAD -- dependencies.lock` in
+the clone exits 0. `tools/ci/compare_builds.py` on the two build directories (bar set by the
+plan: lock, partition table, offsets and sdkconfig):
+
+| check | result |
+| --- | --- |
+| lock_equal | true |
+| partition_table_equal | true |
+| offsets_equal | true |
+| sdkconfig_equal | true |
+| protected_ranges_clear | true |
+
+Per flash part: partition table, `ota_data_initial.bin`, `ui_apps.bin` and `system.bin` are
+**byte-identical**. `Mosaico-Claw.bin` (68 of 6,911,888 bytes differ) and `bootloader.bin` (36 of
+19,648 bytes differ) are **not**; both keep their size. Every differing byte is a build time
+stamp or a digest of it: the time-of-day in `esp_app_desc_t` (01:23:39 against 01:30:49), the
+`app_elf_sha256` field, the image checksum byte and the trailing SHA-256 in the app, and the
+build time string and trailing SHA-256 in the bootloader. No path and no other byte differs.
+`CONFIG_APP_REPRODUCIBLE_BUILD` stays off, as the plan requires. The user's definition of
+reproducible for FND-02 (same lock, partition table, offsets and configuration; binaries only
+measured) is met; byte identity of the app and bootloader is not, for this reason only.
+
+Note: the build's IDF version string reads `v6.1-dev-9362-g2b10d1278a5-dirty` in both builds,
+because the SPI2 patch is applied into the IDF tree at configure time.
+
 ## Not produced: the `.irisfw` bundle
 
 The recipe's last step, `tools/package_irisfw.py`, failed in the same container run (after
