@@ -90,6 +90,16 @@ def problems(text, docker_build_text="", upstream_text=""):
         out.append("the build job does not run build_inside.sh")
     if "submodules: recursive" not in build:
         out.append("the build job does not check out submodules")
+    # The lock's manifest_hash contains the absolute path of the tree, so the build runs at
+    # /work like every local build (run 45657492298 failed the lock check at the runner path).
+    if not re.search(r'cp -a "\$GITHUB_WORKSPACE/\." /work/', build):
+        out.append("the build job does not copy the whole checkout (with .git) to /work")
+    if not re.search(r"name: Build \(tools/ci/build_inside\.sh\)\n\s+working-directory: /work\n", build):
+        out.append("the build step does not run in working-directory /work")
+    if "MA_BUILD_ROOT_FOR_TESTS" in code:
+        out.append("the workflow sets the test-only build root override")
+    if "/work/build-ci/" not in build or "if: always()" not in build:
+        out.append("the records and the log are not collected from /work/build-ci")
     for name, body in (("gates", gates), ("build", build)):
         for step in re.split(r"\n      - name:", body)[1:]:
             if "run:" in step and "::error" not in step:
@@ -177,6 +187,19 @@ class EachRuleCanFail(unittest.TestCase):
 
     def test_pull_request_target(self):
         self.expect(self.mutated("  pull_request:\n", "  pull_request_target:\n  pull_request:\n"), "pull_request_target")
+
+    def test_build_not_copied_to_work(self):
+        self.expect(self.mutated('cp -a "$GITHUB_WORKSPACE/." /work/', 'true'), "to /work")
+
+    def test_build_runs_at_the_runner_path(self):
+        self.expect(self.mutated("        working-directory: /work\n", ""), "working-directory /work")
+
+    def test_override_set_in_the_workflow(self):
+        self.expect(self.mutated("MA_IMAGE_DIGEST:", "MA_BUILD_ROOT_FOR_TESTS: /__w\n      MA_IMAGE_DIGEST:"),
+                    "test-only build root override")
+
+    def test_records_not_collected_from_work(self):
+        self.expect(self.mutated("/work/build-ci/", "/tmp/build-ci/", 99), "collected from /work/build-ci")
 
     def test_push_to_every_branch(self):
         self.expect(self.mutated("branches: [main]", "branches: ['**']"), "limited to main")

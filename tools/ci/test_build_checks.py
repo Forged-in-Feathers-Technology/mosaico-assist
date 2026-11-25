@@ -389,33 +389,63 @@ class BuildInsideCases(TreeCase):
         git(self.idf, "add", "x")
         git(self.idf, "commit", "-q", "-m", "not the pinned commit")
 
+    def env(self, **extra):
+        """The tree is a temporary one, so the tests name it as the required root; the
+        real default is /work (see the cases below)."""
+        out = {"MA_BUILD_ROOT_FOR_TESTS": str(self.tree)}
+        out.update(extra)
+        return out
+
     def test_wrong_idf_commit_exits_20(self):
-        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        r = run_script(self.script, "build-ci", env_extra=self.env(IDF_PATH=str(self.idf)))
         self.assertEqual(r.returncode, 20, combined(r))
         self.assertIn("expected 2b10d1278a547f5dc92efbe516144b4ae85f80cb", combined(r))
         self.assertFalse((self.tree / "build-ci").exists(), "nothing may be created before the IDF check")
 
     def test_idf_path_unset_exits_2(self):
-        r = run_script(self.script, "build-ci")
+        r = run_script(self.script, "build-ci", env_extra=self.env())
         self.assertEqual(r.returncode, 2, combined(r))
         self.assertIn("IDF_PATH", combined(r))
 
     def test_non_empty_build_dir_exits_22(self):
         (self.tree / "build-ci").mkdir()
         (self.tree / "build-ci" / "old.txt").write_text("x", encoding="utf-8")
-        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        r = run_script(self.script, "build-ci", env_extra=self.env(IDF_PATH=str(self.idf)))
         self.assertEqual(r.returncode, 22, combined(r))
         self.assertIn("not empty", combined(r))
 
     def test_empty_existing_build_dir_is_allowed_to_reach_the_idf_check(self):
         (self.tree / "build-ci").mkdir()
-        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        r = run_script(self.script, "build-ci", env_extra=self.env(IDF_PATH=str(self.idf)))
         self.assertEqual(r.returncode, 20, combined(r))
 
     def test_usage_errors_exit_2(self):
         for args in ([], ["/abs"], ["../up"], ["build-ci", "/abs"], ["build-ci", "../p"], ["build-ci", "proj", "extra"]):
-            r = run_script(self.script, *args, env_extra={"IDF_PATH": str(self.idf)})
+            r = run_script(self.script, *args, env_extra=self.env(IDF_PATH=str(self.idf)))
             self.assertEqual(r.returncode, 2, "%r: %s" % (args, combined(r)))
+
+    def test_tree_not_at_work_exits_25_before_anything_else(self):
+        # No test override: the temporary tree is not /work, so the script must refuse
+        # before it looks at IDF_PATH, the build directory or the network.
+        (self.tree / "build-ci").mkdir()
+        (self.tree / "build-ci" / "old.txt").write_text("x", encoding="utf-8")
+        r = run_script(self.script, "build-ci", env_extra={"IDF_PATH": str(self.idf)})
+        self.assertEqual(r.returncode, 25, combined(r))
+        out = combined(r)
+        for part in (str(self.tree), "not at /work", "manifest_hash", "absolute path", "docker_build.sh"):
+            self.assertIn(part, out)
+        self.assertNotIn("not empty", out, "the root check must come before the build directory check")
+        self.assertNotIn("ESP-IDF commit", out)
+
+    def test_override_is_not_set_by_the_real_callers(self):
+        for path in ("tools/host/docker_build.sh", ".github/workflows/ci.yml"):
+            text = (HERE.parent.parent / path).read_text(encoding="utf-8")
+            self.assertNotIn("MA_BUILD_ROOT_FOR_TESTS", text, path)
+
+    def test_docker_build_runs_the_script_at_work(self):
+        text = (HERE.parent / "host/docker_build.sh").read_text(encoding="utf-8")
+        self.assertIn('--volume "$SRC:/work" --workdir /work', text)
+
 
 
 class DockerBuildCases(unittest.TestCase):

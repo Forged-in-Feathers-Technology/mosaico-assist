@@ -40,14 +40,18 @@ addresses.
    HA_URL_HTTPS     the same over TLS: https, host, port
    HA_TOKEN         the long-lived access token
    HA_CA_PEM        optional: absolute path of a CA file, for a private CA or a self-signed endpoint
-   HA_HELPER_ENTITY input_boolean.mosaico_test
+   HA_HELPER_ENTITY the helper's entity id exactly as Home Assistant shows it (see below)
    HA_HELPER_NAME   mosaico test lamp
    HA_PIPELINE_ID   optional: the id of the pipeline to use
    ```
 
    Each line is `KEY=value` (no spaces around the equals sign). Create a helper of type
-   *toggle* named `mosaico test lamp` (its entity id is `input_boolean.mosaico_test`) and
-   expose it to Assist, with that exact name and no alias.
+   *toggle* named `mosaico test lamp` and expose it to Assist, with that exact name and no
+   alias. Home Assistant derives the entity id from the name (`input_boolean.` followed by
+   the name in lower case with spaces turned into underscores, so the id ends in `_lamp`);
+   copy the id from the helper's settings page into `HA_HELPER_ENTITY`. Plan 01-10 found that
+   the first version of this document gave an id without the `_lamp` ending, which does not
+   exist in Home Assistant (see the verified facts).
 3. **Check what Assist exposes.** In Settings > Voice assistants > Expose, look at which other
    entities are exposed. Tell the executor only the **count per domain** and whether locks,
    covers, alarms or garage doors are among them. Do not list names.
@@ -102,26 +106,34 @@ add `--no-advertise`. To pick the address it announces, add `--advertise-ip <add
 
 | step | question | answer |
 | --- | --- | --- |
-| 3 | exposed entities per domain (counts) | |
-| 3 | locks, covers, alarms or garage doors exposed | |
-| 4 | `/api/mcp` available | |
-| 4 | `/api/mcp/assist` available | |
-| 5 | Home Assistant Core version | |
-| 5 | pipelines and engine kinds (speech-to-text, text-to-speech, conversation) | |
-| 5 | prefer handling commands locally | |
-| 5 | TLS trust type of the HTTPS endpoint | |
-| 6 | device on the same LAN | |
-| 7 | recorded or use TTS | |
-| 8 | satellite discovered | |
-| 8 | satellite adopted | |
-| 8 | entity kind created | |
-| 8 | error text, if any | |
+| 3 | exposed entities per domain (counts) | not given: the user stated a total of 145 and no per-domain split (recorded as the total, nothing invented) |
+| 3 | locks, covers, alarms or garage doors exposed | not itemised; the user states that none of the 145 is sensitive (user statement, not verified by the executor; see the verified facts for what the test user can see) |
+| 4 | `/api/mcp` available | yes (user: MCP Server enabled, endpoint available) |
+| 4 | `/api/mcp/assist` available | unknown to the user; the executor found the route present (see the verified facts) |
+| 5 | Home Assistant Core version | 2026.11.3 (user; matched by the version Home Assistant reported on authentication) |
+| 5 | pipelines and engine kinds (speech-to-text, text-to-speech, conversation) | the user named none; read by the executor: 3 pipelines, all with Home Assistant Cloud for speech-to-text and text-to-speech and the built-in Home Assistant conversation agent, no wake word engine |
+| 5 | prefer handling commands locally | off for the voice assistant (user); the executor read the flag on all 3 pipelines: off on 2 (including the preferred one), on for 1 |
+| 5 | TLS trust type of the HTTPS endpoint | none: the user chose plain HTTP on the local address; no HTTPS endpoint is configured. Home Assistant Cloud exists and could provide a public-CA HTTPS address, but the user prefers local HTTP, so it is not used |
+| 6 | device on the same LAN | same LAN but a different subnet from Home Assistant, joined by routing (user); the host PC is on Home Assistant's subnet |
+| 7 | recorded or use TTS | use TTS (no audio recorded) |
+| 8 | satellite discovered | yes (user), confirmed by Home Assistant's first probe reaching the fake satellite |
+| 8 | satellite adopted | yes (user), confirmed by the run-satellite message |
+| 8 | entity kind created | not stated by the user; read by the executor: 1 assist_satellite (state idle), 3 select, 2 number, 1 switch |
+| 8 | error text, if any | none stated; none seen on the satellite side |
 
 ## Verified facts (added by the executor in plan 01-10)
 
 | fact | value |
 | --- | --- |
-| administrator flag of the spike user | |
-| TLS result over HTTPS | |
-| HTTP reachable | |
-| HTTPS reachable | |
+| administrator flag of the spike user | is_admin is false (and is_owner is false), from auth/current_user, the first request after authentication; an administrator token would have been refused by the client |
+| certificate and TLS result over HTTPS | OPEN, not attempted: no HTTPS address is configured (user choice). No certificate type, TLS version or cipher was recorded and none is claimed. The HTTPS leg of D-07 stays open until the user supplies an HTTPS address or accepts the plain-HTTP result as final |
+| HTTP reachable | yes: WebSocket authentication, the Home Assistant version read, pipeline reads and one states read succeeded over plain HTTP from the host PC |
+| HTTPS reachable | not attempted (see above) |
+| `/api/mcp` and `/api/mcp/assist` | both routes exist: GET answers 405 with an Allow header of OPTIONS and POST, with the token and without it. POST (initialize, tools/list) was not tried in this plan, so whether the Assist route accepts the non-admin token is still unmeasured, and the 405 does not show whether `/api/mcp` is closed to non-administrators |
+| Home Assistant Core version | 2026.11.3 |
+| pipelines | 3; all use Home Assistant Cloud for speech-to-text and text-to-speech and the built-in conversation agent; none has a wake word entity; prefer handling commands locally is on for 1 of the 3 (not the preferred one) |
+| exposure record | written under the local-only directory after the administrator check, from the user's answers: 145 exposed in total, no per-domain split given, none sensitive per the user. Not verified by the executor |
+| what the test user can see | 995 entities in 34 domains. Watched domains: 32 light, 96 switch, 2 climate, 1 lock, 1 input_boolean (the helper), no cover and no alarm panel. Visibility is not exposure, so this neither confirms nor contradicts the exposure answer; one lock is visible to the test user |
+| helper entity id (problem) | the id in the local settings file does not exist in Home Assistant. Home Assistant derived the id from the name, ending in `_lamp`; that id exists, is the only input_boolean visible, and its friendly name equals the documented helper name. The guard therefore refuses at its first states read ("the helper is not in the states answer"), which is the correct fail-closed behaviour. The user must correct HA_HELPER_ENTITY in the settings file; the executor does not touch that file |
+| state-diff guard on a no-op run | NOT confirmed against the real home: blocked by the helper id problem above. Run to completion once the settings file is corrected (re-run of the local script written in plan 01-10) |
+| fake Wyoming satellite | discovered, adopted, 7 entities created; details in spikes/05-wyoming/README.md |

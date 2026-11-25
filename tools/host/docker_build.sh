@@ -35,7 +35,8 @@
 #
 # Exit: 0 built; 2 usage; 21 another build holds the lock; 23 LABEL exists; 24 clone,
 # ref or submodule problem; otherwise the container's status (20 wrong IDF commit,
-# 22 build directory not empty, anything else is a failed build step).
+# 22 build directory not empty, 25 tree not at /work (cannot happen here: the clone is
+# mounted at /work), anything else is a failed build step).
 set -euo pipefail
 
 IMAGE_REPO="espressif/idf"

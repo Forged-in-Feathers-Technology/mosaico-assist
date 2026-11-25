@@ -31,6 +31,21 @@ that date (no `v6.2` tag exists); both esp-mosaico-bsp SHAs were fetched by full
 7-character prefixes `bf64ec0` and `841f624`); the esp-claw and utils SHAs are the gitlinks
 of the pinned upstream commit.
 
+### Build path: /work
+
+The pinned build must run at `/work`. The component manager writes the absolute path of the
+tree into `dependencies.lock` (`manifest_hash`), because the generated
+`components/gen_bmgr_codes/idf_component.yml` holds absolute `path:` entries. The same
+commit 3882ce2 gave `manifest_hash` 3c94cfe6... at `/work` (every local build, and the
+committed lock) and 4d6a1348... at `/__w/mosaico-assist/mosaico-assist`, the path of the
+GitHub runner checkout; the lock check failed CI run 45657492298 on exactly that line. So
+`tools/ci/build_inside.sh` exits 25 when the tree is not at `/work`, `tools/host/docker_build.sh`
+mounts its clone at `/work`, and the CI `build` job copies its checkout (with `.git` and the
+submodules) to `/work` before running the script. Nothing was re-locked, and the lock check
+and every other gate are unchanged. `MA_BUILD_ROOT_FOR_TESTS` exists only for the unit tests
+of the script; `tools/ci/test_build_checks.py` and `tools/ci/test_ci_workflow.py` check that
+the workflow and `docker_build.sh` never set it.
+
 ## Do not bump
 
 | component | stays at | reason |

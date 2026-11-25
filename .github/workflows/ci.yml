@@ -154,13 +154,39 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # The build must run at /work, the path every local build uses (docker_build.sh mounts
+      # its clone there). The component manager writes the absolute path of the tree into
+      # dependencies.lock's manifest_hash (components/gen_bmgr_codes/idf_component.yml holds
+      # absolute `path:` entries), so building the same commit at the runner's checkout path
+      # (/__w/mosaico-assist/mosaico-assist) gave 4d6a1348... where /work gives 3c94cfe6...
+      # and failed the lock check on run 45657492298. The whole checkout, .git and the
+      # submodules included, is copied to /work; build_inside.sh refuses to run anywhere else
+      # (exit 25). The lock check and every other gate stay as they were.
+      - name: Copy the checkout to /work
+        run: |
+          mkdir /work && cp -a "$GITHUB_WORKSPACE/." /work/ \
+            || { echo "::error title=Copy to /work::the checkout could not be copied to /work; the build path must be /work (see the comment above)"; exit 1; }
+
       # The same script a local build runs. It installs Python packages only with
       # --require-hashes, builds, checks the SPI2 patch was applied and dependencies.lock
       # did not change, packages the .irisfw, and writes build-manifest.json.
       - name: Build (tools/ci/build_inside.sh)
+        working-directory: /work
         run: |
           bash tools/ci/build_inside.sh build-ci \
-            || { echo "::error title=Pinned build failed::build_inside.sh exited non-zero (20 wrong IDF commit, 22 stale build directory); the log above has the cause"; exit 1; }
+            || { echo "::error title=Pinned build failed::build_inside.sh exited non-zero (20 wrong IDF commit, 22 stale build directory, 25 tree not at /work); the log above has the cause"; exit 1; }
+
+      # The records and the log live in /work; upload-artifact reads the workspace.
+      - name: Collect the records from /work
+        if: always()
+        run: |
+          [ -d /work/build-ci ] || { echo "::error title=No build directory::/work/build-ci does not exist, so the build never started"; exit 1; }
+          mkdir -p "$GITHUB_WORKSPACE/build-ci"
+          for f in flasher_args.json build-manifest.json iris-isolation.json build.log; do
+            [ -f "/work/build-ci/$f" ] && cp "/work/build-ci/$f" "$GITHUB_WORKSPACE/build-ci/$f"
+          done
+          [ -f /work/dependencies.lock ] && cp /work/dependencies.lock "$GITHUB_WORKSPACE/dependencies.lock"
+          exit 0
 
       # Records only. No firmware image, .irisfw or ELF leaves the runner.
       - name: Keep the build records

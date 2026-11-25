@@ -9,6 +9,13 @@
 #   - install a Python package that is not pinned by hash in requirements.lock
 #   - build over a non-empty build directory: CMake would not configure again, the log
 #     would not contain the patch lines and the patch check would prove nothing (exit 22)
+#   - build anywhere but /work (exit 25; docker_build.sh already uses 23 for itself). The component manager writes the absolute path of
+#     this tree into dependencies.lock's manifest_hash (components/gen_bmgr_codes/
+#     idf_component.yml holds absolute `path:` entries), so the same commit built at
+#     another path gets another hash and fails the lock check. Measured on 3882ce2: /work
+#     gives 3c94cfe6..., /__w/mosaico-assist/mosaico-assist (the GitHub runner checkout)
+#     gives 4d6a1348.... docker_build.sh mounts the clone at /work; the CI build job copies
+#     its checkout to /work first.
 #   - carry on after the SPI2 SCT-DMA patch was skipped (CMake only warns)
 #     -> check_patch_applied.sh
 #   - finish while dependencies.lock differs from the committed one
@@ -19,7 +26,10 @@
 #
 #   tools/ci/build_inside.sh BUILD_DIR [PROJECT_DIR] [-- IDF_PY_GLOBAL_ARGS...]
 #
-# Run as root from anywhere; it changes into the tree root (the directory above tools/).
+# Run as root; it changes into the tree root (the directory above tools/), which must be
+# /work (exit 25 otherwise; the variable MA_BUILD_ROOT_FOR_TESTS exists only so the unit
+# tests can run the script in a temporary tree, and neither docker_build.sh nor the CI
+# workflow may set it: tools/ci/test_ci_workflow.py checks that).
 # BUILD_DIR is relative to the tree root. Without PROJECT_DIR it builds the product: the
 # board manager step, the build and the .irisfw bundle. With PROJECT_DIR (relative to
 # the tree root) it builds that standalone project only: no board manager step, no
@@ -37,6 +47,7 @@ set -euo pipefail
 
 IDF_COMMIT_EXPECTED="2b10d1278a547f5dc92efbe516144b4ae85f80cb"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REQUIRED_ROOT="${MA_BUILD_ROOT_FOR_TESTS:-/work}"
 
 usage() {
     echo "usage: $0 BUILD_DIR [PROJECT_DIR] [-- IDF_PY_GLOBAL_ARGS...]" >&2
@@ -63,6 +74,12 @@ esac
 case "$PROJECT_DIR" in
     /* | *..*) echo "::error::build_inside: PROJECT_DIR must be a relative path without '..': $PROJECT_DIR" >&2; exit 2 ;;
 esac
+
+# Before anything is created or run: a tree at another path resolves another manifest_hash.
+if [[ "$ROOT" != "$REQUIRED_ROOT" ]]; then
+    echo "::error::build_inside: this tree is at $ROOT, not at $REQUIRED_ROOT. The build must run at $REQUIRED_ROOT because the component manager writes the absolute path of the tree into dependencies.lock (manifest_hash, via the absolute path: entries of components/gen_bmgr_codes/idf_component.yml); the same commit built at another path gets another hash and fails the lock check. Use tools/host/docker_build.sh, or in CI copy the checkout to $REQUIRED_ROOT first (see the build job in .github/workflows/ci.yml)." >&2
+    exit 25
+fi
 
 cd "$ROOT"
 
