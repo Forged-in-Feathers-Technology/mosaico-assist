@@ -10,9 +10,12 @@ get_filename_component(MA_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(MOSAICO_UTILS_ROOT "${MA_ROOT}/third-party/esp-mosaico-utils")
 
 # The same ESP-IDF tree state as the product (the SPI2 patch and the small IDF fixes).
-# esp_idf_patch.cmake looks for the patch under CMAKE_SOURCE_DIR/tools, which here is this
-# directory, so tools/esp-idf-release-v6.2-spi2-sct-fix.patch is a link to the root file.
+# esp_idf_patch.cmake finds the patch under CMAKE_SOURCE_DIR/tools, which here is this
+# directory, so CMAKE_SOURCE_DIR names the repository root for the length of the include.
+set(MA_SAVED_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+set(CMAKE_SOURCE_DIR "${MA_ROOT}")
 include("${MA_ROOT}/tools/cmake/esp_idf_patch.cmake")
+set(CMAKE_SOURCE_DIR "${MA_SAVED_SOURCE_DIR}")
 
 # The sdkconfig lives in the build directory, not in the source tree.
 if(NOT SDKCONFIG)

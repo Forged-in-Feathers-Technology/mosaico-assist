@@ -104,6 +104,15 @@ jobs:
           python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_serve_and_check.py' \
             || { echo "::error title=Served-artifact check tests failed::the check that compares served bytes with the built parts changed behaviour (the staged-directory cases skip on CI); the unittest output above names the case"; exit 1; }
 
+      # The one-shot provisioning parser of the spike template (plan 01-20): the real C source
+      # compiled with the runner's gcc and fed hostile lines. Its tests fail if a refusal leaves
+      # a value behind, a field is cut instead of refused, the nonce compare gets an early exit,
+      # or the line reader writes past its buffer.
+      - name: Unit tests for the spike template provisioning parser (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/_template/host -p 'test_spike_prov_host.py' \
+            || { echo "::error title=Provisioning parser tests failed::the bounded line reader, the strict JSON parser or the nonce check of spike_base changed behaviour; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \
