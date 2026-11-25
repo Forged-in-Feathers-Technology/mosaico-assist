@@ -1,0 +1,163 @@
+# CI for the mosaico-assist fork. Two jobs, no secrets, read-only token.
+#
+#   gates  the checks that run in seconds on a plain runner: unit tests, fork discipline,
+#          decision records, licence inventory, evidence scrub, credential shapes, gitleaks
+#          on the history and the tracked tree, and the planted-secret proof that gitleaks
+#          still finds what it must.
+#   build  the pinned build, inside the espressif/idf image named by digest, running the
+#          same recipe as a local build (tools/ci/build_inside.sh). Runs only when the
+#          gates pass, because it costs most of an hour.
+#
+# Triggers do not name a phase branch: a pull request from any branch runs both jobs, a
+# push to main runs both, and workflow_dispatch runs them on any branch that has this file.
+# Pushing a branch without opening a pull request runs nothing.
+#
+# Third-party actions are pinned by full commit SHA. Each SHA below was read from the
+# upstream repository with `gh api` on 2026-11-24 (release tag, then the commit it points
+# to); the version it stands for is in the comment next to it. Bump deliberately: look the
+# new tag up, read the diff between the two commits, then change SHA and comment together.
+#   actions/checkout        v7.0.1  3d3c42e5aac5ba805825da76410c181273ba90b1  2026-07-17
+#   actions/upload-artifact v7.0.2  cf430e030ddbb5b0abf93d22962f4752f3646cd9  2026-10-07
+#
+# This workflow replaces the upstream build.yml, whose "Upload firmware" step posted build
+# output to a vendor firmware API with secrets (Pitfall 9, T-01-07). Nothing here uses a
+# secret, and no firmware image is uploaded anywhere: the build job keeps only the small
+# JSON records that describe the build.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history: gitleaks scans every commit, and check_fork.py needs the upstream
+      # pin (the esp-mosaico-claw commit this fork started from) in the history.
+      # Submodules are not needed by any gate and are not scanned (gitleaks `git` never
+      # reads submodule contents either).
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Unit tests for the CI and build tooling (tools/ci)
+        run: |
+          python3 -m unittest discover -s tools/ci -p 'test_*.py' \
+            || { echo "::error title=tools/ci tests failed::a gate script or its test is broken; the unittest output above names the case"; exit 1; }
+
+      - name: Unit tests for the board safety wrapper (tools/board, no hardware)
+        run: |
+          python3 -m unittest discover -s tools/board -p 'test_*.py' \
+            || { echo "::error title=tools/board tests failed::the flash policy or the guard changed behaviour; the unittest output above names the case"; exit 1; }
+
+      - name: Fork discipline and pins (UPSTREAM.md)
+        run: |
+          python3 tools/ci/check_fork.py \
+            || { echo "::error title=Fork discipline::a path outside the allowlist changed, a pin drifted, or an upstream-owned file was edited without a row in UPSTREAM.md; the VIOLATION lines above name each one"; exit 1; }
+
+      # Pending rows are accepted while the spikes run. The phase gate is the strict
+      # check (no flag); plan 01-07 or the phase close-out must switch this line.
+      - name: Spike decision records
+        run: |
+          python3 tools/ci/check_decisions.py --allow-pending \
+            || { echo "::error title=Decision records::a spike record or its index row is malformed or inconsistent; the lines above name it"; exit 1; }
+
+      - name: Licence inventory (LICENSES.md against dependencies.lock)
+        run: |
+          python3 tools/ci/check_licenses.py \
+            || { echo "::error title=Licence inventory::LICENSES.md and dependencies.lock disagree, or a licence is presented as known without a source; the VIOLATION lines above name each one"; exit 1; }
+
+      - name: Evidence scrub (captured data and the lock)
+        run: |
+          python3 tools/ci/check_scrub.py \
+            || { echo "::error title=Evidence scrub::a tracked evidence file still holds something scrub.py would redact (token, host, address, secret); the lines above give rule and line, never the value"; exit 1; }
+
+      - name: Credential shapes in tracked files
+        run: |
+          tools/ci/check_no_secrets.sh \
+            || { echo "::error title=Credential shape::a JWT, Bearer header, Wi-Fi key or private path is tracked; see above (values are not printed)"; exit 1; }
+
+      # gitleaks is the checksum-verified binary, not the gitleaks-action (that needs a
+      # licence key for organisations: Pitfall 10).
+      - name: Fetch gitleaks (sha256 checked twice)
+        run: |
+          tools/ci/fetch_gitleaks.sh "$RUNNER_TEMP/gitleaks-bin" \
+            || { echo "::error title=gitleaks download::the binary did not match its pinned sha256 or could not be downloaded; nothing was installed"; exit 1; }
+
+      - name: gitleaks over the history and the tracked tree
+        run: |
+          tools/ci/run_gitleaks.sh "$RUNNER_TEMP/gitleaks-bin/gitleaks" both \
+            || { echo "::error title=gitleaks::a secret is in the history or the tree; rule, file and line are above, values are redacted"; exit 1; }
+
+      # The scanner only reassures if it is known to find something: plant synthetic
+      # secrets in a throwaway repository and require exit 1.
+      - name: gitleaks planted-secret proof
+        run: |
+          python3 tools/ci/test_gitleaks_selftest.py "$RUNNER_TEMP/gitleaks-bin/gitleaks" \
+            || { echo "::error title=gitleaks self-test::gitleaks did not report a planted synthetic secret, or reported a clean repository; the gate cannot be trusted"; exit 1; }
+
+  build:
+    name: Pinned build
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      # By digest, never by tag: release-v6.2 moves. The IDF commit inside is asserted by
+      # build_inside.sh (exit 20 on a mismatch), which is what proves this digest.
+      image: espressif/idf@sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d
+    env:
+      MA_IMAGE_DIGEST: sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository with submodules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # The same script a local build runs. It installs Python packages only with
+      # --require-hashes, builds, checks the SPI2 patch was applied and dependencies.lock
+      # did not change, packages the .irisfw, and writes build-manifest.json.
+      - name: Build (tools/ci/build_inside.sh)
+        run: |
+          bash tools/ci/build_inside.sh build-ci \
+            || { echo "::error title=Pinned build failed::build_inside.sh exited non-zero (20 wrong IDF commit, 22 stale build directory); the log above has the cause"; exit 1; }
+
+      # Records only. No firmware image, .irisfw or ELF leaves the runner.
+      - name: Keep the build records
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-records
+          path: |
+            build-ci/flasher_args.json
+            build-ci/build-manifest.json
+            build-ci/iris-isolation.json
+            dependencies.lock
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: build-ci/build.log
+          if-no-files-found: ignore
+          retention-days: 7

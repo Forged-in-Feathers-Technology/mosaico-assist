@@ -1,0 +1,18 @@
+# Public build digests that tools/ci/check_scrub.py may skip in ONE file.
+#
+# docs/evidence/build/reproducibility.json records the sha256 of each flash part of two builds
+# of the same commit (keys sha256_a and sha256_b). scrub.py's hex-secret rule cannot tell a
+# 64-digit digest from a 64-digit secret, so check_scrub.py skips a finding only when it is a
+# whole line of that file of the form  "sha256_a": "<digest>"  (or sha256_b) AND the digest
+# is listed below. A digest that is not listed, on any other key or in any other file, is a
+# finding. Changing this file is how a reviewer sees that the evidence file changed.
+#
+# One entry per line: PATH DIGEST.
+docs/evidence/build/reproducibility.json 07ec24c7b1767d23836e95d91f8fc0dd83687c5671c69b5bdd4de7864b4a357f
+docs/evidence/build/reproducibility.json 12d9c953c668e678204c2efeab053b7034a823935d58438954231d28d7a8eb35
+docs/evidence/build/reproducibility.json 42e3b65124019f6c3b2132e6e4b8547bcad04923ded9d174ca8cd40abad5678d
+docs/evidence/build/reproducibility.json 69a59666ce7f4fee5109f279bb06dddfff753d2a9d3768f5f60150c035e31252
+docs/evidence/build/reproducibility.json 7632a6f928422f94474abc73663903c14fffd02e2cb6d2a62aad0a45f33929aa
+docs/evidence/build/reproducibility.json 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f
+docs/evidence/build/reproducibility.json a76e67400018189e2f02ae4137753009dc643c57fc926f96bf354513cf97575f
+docs/evidence/build/reproducibility.json f8806160256dac090cab252e32de8716712edefc727558b03a26a4e26a93d088
