@@ -1,5 +1,40 @@
 # Package legitimacy sheet
 
+> **Cooldown re-lock (plan 01-04, 2026-11-24).** At the user's instruction all three Python
+> lock files were recompiled with `uv pip compile ... --exclude-newer 2026-11-10T00:00:00Z`, so
+> every release is at least 14 days old. The direct requirements are now in
+> `tools/host/requirements-board.in` and `tools/host/requirements-ha.in` (the container set
+> compiles from `requirements.txt`). 17 pin entries (13 distinct packages) went down (table below), none went up, no package
+> name appeared or disappeared, and `esptool` is 5.6.0 (was 5.7.0). Every pin's release date
+> and the full hash set of every lock entry were compared with the PyPI JSON API for the
+> exact release (68 distinct releases, 0 mismatches, none newer than the cutoff). Rows below
+> are the post-re-lock values.
+>
+> | lock | package | before | after |
+> | --- | --- | --- | --- |
+> | container | certifi | 2026.11.20 | 2026.10.23 |
+> | container | charset-normalizer | 3.5.3 | 3.5.2 |
+> | container | filelock (py >= 3.11) | 4.3.1 | 4.2.10 |
+> | container | markdown-it-py | 4.3.0 | 4.2.0 |
+> | container | pydantic | 2.14.4 | 2.14.3 |
+> | container | pydantic-core | 2.50.5 | 2.50.4 |
+> | container | pydantic-settings (py >= 3.11) | 2.16.3 | 2.16.2 |
+> | container | pyyaml | 6.0.4 | 6.0.3 |
+> | board | esptool | 5.7.0 | 5.6.0 |
+> | board | markdown-it-py | 4.3.0 | 4.2.0 |
+> | board | pyyaml | 6.0.4 | 6.0.3 |
+> | HA | httpcore2 | 2.16.2 | 2.16.0 |
+> | HA | httpx2 | 2.16.2 | 2.16.0 |
+> | HA | pydantic | 2.14.4 | 2.14.3 |
+> | HA | pydantic-core | 2.50.5 | 2.50.4 |
+> | HA | python-multipart | 0.0.34 | 0.0.33 |
+> | HA | sse-starlette | 3.7.1 | 3.7.0 |
+>
+> esptool 5.6.0 source (PyPI sdist, sha256 checked, extracted into an empty directory,
+> not executed) contains `esptool/targets/esp32s31.py` (`CHIP_NAME = "ESP32-S31"`,
+> `IMAGE_CHIP_ID = 32`, bootloader offset 0x2000), the S31 stub `stub_flasher/*/esp32s31.json`,
+> and every API `tools/board/session.py` uses with compatible signatures.
+
 Everything this phase installs, in one place, for the two blocking human checkpoints in
 plan 01-04 (host environments, npm). Written by plan 01-19 on 2026-11-24. **Nothing listed
 here has been installed**: no virtual environment, no `node_modules`, no downloaded wheel
@@ -23,9 +58,10 @@ Lock files and the command that installs each (run these only after approval):
 | HA host environment | `tools/host/requirements-ha.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: -r tools/host/requirements-ha.lock` |
 
 `--only-binary :all:` keeps pip from running any package's build code. The one exception is
-`esptool` 5.7.0, which PyPI publishes only as a source archive (no wheel yet); the board
-lock therefore needs `--no-binary esptool`, and installing it runs esptool's build backend
-once. `uv pip compile` also had to read esptool's sdist metadata to resolve it.
+`esptool` 5.6.0, which PyPI publishes only as a source archive (no wheel; 5.7.0 is also
+sdist only); the board lock therefore needs `--no-binary esptool`, and installing it runs
+esptool's build backend (setuptools) once. `uv pip compile` also had to read esptool's sdist
+metadata to resolve it.
 pytest is not locked: every test in this repository is stdlib `unittest`.
 
 ## 1. Container: firmware build
@@ -61,31 +97,31 @@ Transitive packages of `requirements.lock` (36 more, all hash-locked, none audit
 | name | version | marker | upload date | wheel or sdist |
 | --- | --- | --- | --- | --- |
 | annotated-types | 0.8.0 |  | 2026-07-23 | wheel |
-| certifi | 2026.11.20 |  | 2026-11-20 | wheel |
+| certifi | 2026.10.23 |  | 2026-10-23 | wheel |
 | cffi | 2.1.1 | `platform_python_implementation != 'PyPy'` | 2026-08-03 | wheel |
-| charset-normalizer | 3.5.3 |  | 2026-11-23 | wheel |
+| charset-normalizer | 3.5.2 |  | 2026-09-30 | wheel |
 | click | 8.5.1 |  | 2026-11-06 | wheel |
 | colorama | 0.4.6 | `sys_platform == 'win32'` | 2022-10-25 | wheel |
 | cryptography | 50.0.2 |  | 2026-09-30 | wheel |
 | esp-pylib | 1.2.1 |  | 2026-11-02 | wheel |
 | filelock | 4.1.0 | `python_full_version < '3.11'` | 2026-10-09 | wheel |
-| filelock | 4.3.1 | `python_full_version >= '3.11'` | 2026-11-23 | wheel |
+| filelock | 4.2.10 | `python_full_version >= '3.11'` | 2026-11-09 | wheel |
 | idna | 3.20 |  | 2026-09-17 | wheel |
 | jsonref | 1.1.0 |  | 2023-01-16 | wheel |
-| markdown-it-py | 4.3.0 |  | 2026-11-10 | wheel |
+| markdown-it-py | 4.2.0 |  | 2026-05-07 | wheel |
 | mdurl | 0.1.2 |  | 2022-08-14 | wheel |
 | pathvalidate | 3.3.1 |  | 2025-06-15 | wheel |
 | psutil | 7.2.2 |  | 2026-01-28 | wheel |
 | pycparser | 3.11 | `python_full_version < '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-09 | wheel |
 | pycparser | 3.12 | `python_full_version >= '3.11' and implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
-| pydantic | 2.14.4 |  | 2026-11-19 | wheel |
-| pydantic-core | 2.50.5 |  | 2026-11-19 | wheel |
+| pydantic | 2.14.3 |  | 2026-11-05 | wheel |
+| pydantic-core | 2.50.4 |  | 2026-11-05 | wheel |
 | pydantic-settings | 2.15.0 | `python_full_version < '3.11'` | 2026-08-07 | wheel |
-| pydantic-settings | 2.16.3 | `python_full_version >= '3.11'` | 2026-11-13 | wheel |
+| pydantic-settings | 2.16.2 | `python_full_version >= '3.11'` | 2026-10-28 | wheel |
 | pygments | 2.21.0 |  | 2026-08-17 | wheel |
 | pyparsing | 3.3.3 |  | 2026-09-20 | wheel |
 | python-dotenv | 1.2.4 |  | 2026-10-01 | wheel |
-| pyyaml | 6.0.4 |  | 2026-11-20 | wheel |
+| pyyaml | 6.0.3 |  | 2025-09-25 | wheel |
 | requests | 2.34.2 |  | 2026-05-14 | wheel |
 | requests-file | 3.0.1 |  | 2025-10-20 | wheel |
 | requests-toolbelt | 1.0.0 |  | 2023-05-01 | wheel |
@@ -101,7 +137,7 @@ Transitive packages of `requirements.lock` (36 more, all hash-locked, none audit
 
 | name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| esptool | 5.7.0 | https://pypi.org/project/esptool/5.7.0/ | github.com/espressif/esptool | 2026-11-24 | SUS (too-new: 5.7.0 is 2026-11-24) | sdist only | uv index digests, 1 hashes, all in PyPI JSON |
+| esptool | 5.6.0 | https://pypi.org/project/esptool/5.6.0/ | github.com/espressif/esptool | 2026-10-15 | SUS (research rated 5.7.0 too-new; 5.6.0 is 40 days old on 2026-11-24) | sdist only | uv index digests, 1 hash, equal to the PyPI JSON sha256 of `esptool-5.6.0.tar.gz` (`86c7249e9cc3a824e032ede9ba20abad057a2c49e231418cc4f02b177bb36f42`) |
 | pyserial | 3.5 | https://pypi.org/project/pyserial/3.5/ | github.com/pyserial/pyserial | 2020-11-23 | SUS (unknown-downloads only) | wheel | uv index digests, 2 hashes, all in PyPI JSON |
 
 Transitive packages of `tools/host/requirements-board.lock`:
@@ -114,11 +150,11 @@ Transitive packages of `tools/host/requirements-board.lock`:
 | cryptography | 50.0.2 |  | 2026-09-30 | wheel |
 | esp-pylib | 1.2.1 |  | 2026-11-02 | wheel |
 | intelhex | 2.3.0 |  | 2020-10-20 | wheel |
-| markdown-it-py | 4.3.0 |  | 2026-11-10 | wheel |
+| markdown-it-py | 4.2.0 |  | 2026-05-07 | wheel |
 | mdurl | 0.1.2 |  | 2022-08-14 | wheel |
 | pycparser | 3.12 | `implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
 | pygments | 2.21.0 |  | 2026-08-17 | wheel |
-| pyyaml | 6.0.4 |  | 2026-11-20 | wheel |
+| pyyaml | 6.0.3 |  | 2025-09-25 | wheel |
 | reedsolo | 1.7.0 |  | 2023-01-17 | wheel |
 | rich | 15.0.0 |  | 2026-04-12 | wheel |
 | rich-click | 1.9.9 |  | 2026-09-05 | wheel |
@@ -147,8 +183,8 @@ Transitive packages of `tools/host/requirements-ha.lock`:
 | click | 8.5.1 | `sys_platform != 'emscripten'` | 2026-11-06 | wheel |
 | cryptography | 50.0.2 |  | 2026-09-30 | wheel |
 | h11 | 0.16.0 | `sys_platform != 'emscripten'` | 2025-04-24 | wheel |
-| httpcore2 | 2.16.2 | `sys_platform != 'emscripten'` | 2026-11-16 | wheel |
-| httpx2 | 2.16.2 |  | 2026-11-16 | wheel |
+| httpcore2 | 2.16.0 | `sys_platform != 'emscripten'` | 2026-10-21 | wheel |
+| httpx2 | 2.16.0 |  | 2026-10-21 | wheel |
 | httpx2-jsfetch | 1.0 | `python_full_version >= '3.12' and sys_platform == 'emscripten'` | 2026-08-07 | wheel |
 | idna | 3.20 |  | 2026-09-17 | wheel |
 | ifaddr | 0.2.0 |  | 2022-06-15 | wheel |
@@ -157,14 +193,14 @@ Transitive packages of `tools/host/requirements-ha.lock`:
 | mcp-types | 2.3.0 |  | 2026-10-02 | wheel |
 | opentelemetry-api | 1.45.2 |  | 2026-10-29 | wheel |
 | pycparser | 3.12 | `implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'` | 2026-10-22 | wheel |
-| pydantic | 2.14.4 |  | 2026-11-19 | wheel |
-| pydantic-core | 2.50.5 |  | 2026-11-19 | wheel |
+| pydantic | 2.14.3 |  | 2026-11-05 | wheel |
+| pydantic-core | 2.50.4 |  | 2026-11-05 | wheel |
 | pyjwt | 2.15.1 |  | 2026-09-28 | wheel |
-| python-multipart | 0.0.34 |  | 2026-11-16 | wheel |
+| python-multipart | 0.0.33 |  | 2026-10-31 | wheel |
 | pywin32 | 312 | `sys_platform == 'win32'` | 2026-06-04 | wheel |
 | referencing | 0.37.0 |  | 2025-10-13 | wheel |
 | rpds-py | 2026.9.1 |  | 2026-10-04 | wheel |
-| sse-starlette | 3.7.1 |  | 2026-11-22 | wheel |
+| sse-starlette | 3.7.0 |  | 2026-11-07 | wheel |
 | starlette | 1.10.0 |  | 2026-10-24 | wheel |
 | truststore | 0.10.5 | `sys_platform != 'emscripten'` | 2026-10-12 | wheel |
 | typing-extensions | 4.16.0 |  | 2026-07-02 | wheel |

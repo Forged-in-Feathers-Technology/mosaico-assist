@@ -1,0 +1,7 @@
+# Direct requirements of the Home Assistant host environment. tools/host/requirements-ha.lock is
+# compiled from this file (plan 01-04, cooldown re-lock). wyoming stays at 1.10.2, the pin of
+# Home Assistant itself; mcp 2.3.0 is the pin of its mcp_server integration.
+mcp==2.3.0
+websockets==17.4
+wyoming==1.10.2
+zeroconf==0.154.0

@@ -1,0 +1,5 @@
+# Direct requirements of the board host environment. tools/host/requirements-board.lock is
+# compiled from this file (plan 01-04, cooldown re-lock). esptool 5.6.0 is the newest release
+# that is at least 14 days old on 2026-11-24 (published 2026-10-15) and it has no wheel.
+esptool==5.6.0
+pyserial==3.5
