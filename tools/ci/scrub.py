@@ -44,7 +44,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_HELPER = "input_boolean.mosaico_test"
+DEFAULT_HELPER = "input_boolean.mosaico_test_lamp"
 
 REDACTIONS = {
     "token": "access tokens, Bearer values, JWTs, passwords, pre-shared keys, long hex/base64 secrets",

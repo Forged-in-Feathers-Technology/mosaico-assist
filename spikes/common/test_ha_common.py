@@ -45,7 +45,7 @@ try:
 except ImportError:
     HAVE_WEBSOCKETS = False
 
-HELPER_ENTITY = "input_boolean.mosaico_test"  # the project's own test helper
+HELPER_ENTITY = "input_boolean.mosaico_test_lamp"  # the project's own test helper
 HELPER_NAME = "mosaico test lamp"
 LOOP = "127.0.0.1"
 PRIVATE_HOST = "ha-private.invalid"
@@ -904,7 +904,7 @@ def states(**overrides):
 class DiffCases(unittest.TestCase):
     def test_no_change_and_helper_only_change(self):
         self.assertFalse(ha_guard.diff_states(states(), states(), HELPER_ENTITY))
-        self.assertTrue(ha_guard.diff_states(states(), states(**{"input_boolean__mosaico_test": "on"}), HELPER_ENTITY))
+        self.assertTrue(ha_guard.diff_states(states(), states(**{"input_boolean__mosaico_test_lamp": "on"}), HELPER_ENTITY))
 
     def test_a_changed_light_aborts(self):
         with self.assertRaises(ha_guard.StateDiffError) as caught:
@@ -930,8 +930,8 @@ class DiffCases(unittest.TestCase):
             ha_guard.diff_states(states(), states(lock__a=None), HELPER_ENTITY)
 
     def test_a_missing_helper_aborts(self):
-        for before, after in ((states(input_boolean__mosaico_test=None), states()),
-                              (states(), states(input_boolean__mosaico_test=None))):
+        for before, after in ((states(input_boolean__mosaico_test_lamp=None), states()),
+                              (states(), states(input_boolean__mosaico_test_lamp=None))):
             with self.assertRaises(ha_guard.StateDiffError):
                 ha_guard.diff_states(before, after, HELPER_ENTITY)
 
@@ -1038,7 +1038,7 @@ class SnapshotCases(TempDirCase):
             with self.assertRaises(ha_guard.HaError):
                 ha_guard.snapshot_states(self.env_)
         self.fake.raw = None
-        self.fake.set_states(states(input_boolean__mosaico_test=None))
+        self.fake.set_states(states(input_boolean__mosaico_test_lamp=None))
         with self.assertRaises(ha_guard.HaError) as caught:
             ha_guard.snapshot_states(self.env_)
         self.assertIn("helper", str(caught.exception))
@@ -1057,7 +1057,7 @@ class SnapshotCases(TempDirCase):
     def test_state_guard_aborts_on_a_changed_light_only(self):
         self.fake.set_states(states())
         with ha_guard.state_guard(self.env_):
-            self.fake.set_states(states(input_boolean__mosaico_test="on"))
+            self.fake.set_states(states(input_boolean__mosaico_test_lamp="on"))
         with self.assertRaises(ha_guard.StateDiffError) as caught:
             with ha_guard.state_guard(self.env_):
                 self.fake.set_states(states(light__a="off"))
@@ -1358,8 +1358,9 @@ class GuardedClientCases(ClientCase):
         import inspect
         public = sorted(n for n, member in inspect.getmembers(ha_ws.HaClient)
                         if not n.startswith("_") and callable(member))
-        self.assertEqual(public, ["config", "get_pipeline", "list_pipelines", "process",
-                                  "run_pipeline", "save_events"])
+        # now and rel only read the session clock; nothing public sends a raw message.
+        self.assertEqual(public, ["config", "get_pipeline", "list_pipelines", "now", "process",
+                                  "rel", "run_pipeline", "save_events"])
 
     def test_process_allows_a_table_sentence_and_times_it(self):
         def extra(message, reply):
@@ -1420,6 +1421,38 @@ class GuardedClientCases(ClientCase):
         sent = [m for m in self.conn.sent if m["type"] == "assist_pipeline/run"][0]
         self.assertEqual(sent["timeout"], 20)
         self.assertEqual(sent["start_stage"], "stt")
+
+    def test_realtime_audio_is_paced_at_the_speed_of_the_audio(self):
+        def extra(message, reply):
+            if message["type"] != "assist_pipeline/run":
+                return [dict(reply, result={})]
+            rid = message["id"]
+            return [dict(reply, result=None),
+                    {"id": rid, "type": "event", "event": {
+                        "type": "run-start", "data": {"runner_data": {"stt_binary_handler_id": 7}}}},
+                    {"id": rid, "type": "event", "event": {"type": "run-end", "data": {}}}]
+        chunks = [b"\x01\x02" * 320] * 6  # six chunks of 20 ms
+
+        async def go(realtime):
+            async with self.client(ha_script(self.cred, extra=extra)) as ha:
+                return await ha.run_pipeline("stt", "stt", {"sample_rate": 16000}, audio=chunks,
+                                             realtime=realtime)
+        fast = run(go(False))
+        self.assertLess(fast["marks"]["t_audio_end"] - fast["events"][0]["t"], 0.05)
+        slow = run(go(True))
+        # five chunks of 20 ms must have played before the sixth leaves
+        self.assertGreaterEqual(slow["marks"]["t_audio_end"] - slow["events"][0]["t"], 0.095)
+        self.assertEqual(self.conn.binary[-7:], [bytes([7]) + chunks[0]] * 6 + [bytes([7])])
+
+    def test_session_clock_helpers_agree_with_event_times(self):
+        async def go():
+            async with self.client(ha_script(self.cred)) as ha:
+                import time
+                a = ha.rel(time.monotonic())
+                b = ha.now()
+                return a, b
+        a, b = run(go())
+        self.assertLess(abs(a - b), 0.05)
 
     def test_audio_limits(self):
         def extra(message, reply):

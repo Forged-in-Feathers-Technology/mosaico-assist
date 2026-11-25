@@ -40,6 +40,7 @@ MAX_EVENTS = 20000
 RUN_SLACK_S = 5.0  # a run may take this much longer than its own timeout
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 MAX_FRAME_BYTES = 64 * 1024
+BYTES_PER_SECOND = 16000 * 2  # 16 kHz, mono, signed 16 bit
 _SAFE_CODE = re.compile(r"^[a-z0-9_]{1,40}$")
 _VERSION = re.compile(r"^[0-9A-Za-z.+-]{1,32}$")
 _CLOSED = object()
@@ -118,6 +119,15 @@ class HaClient:
 
     def _now(self):
         return self._clock() - self._t0
+
+    def now(self):
+        """Seconds since the session began, on the clock that stamps every event."""
+        return self._now()
+
+    def rel(self, clock_value):
+        """A reading of the session clock (time.monotonic by default) as seconds since the
+        session began, so an HTTP fetch timed outside the client lines up with the events."""
+        return clock_value - self._t0
 
     def _record(self, direction, message, t=None):
         if len(self.events) < MAX_EVENTS:
@@ -342,7 +352,7 @@ class HaClient:
         result, sent, received = await self._call_timed("conversation/process", fields, timeout)
         return {"result": result, "t_sent": sent, "t_result": received}
 
-    async def run_pipeline(self, start_stage, end_stage, input_, *, audio=None,
+    async def run_pipeline(self, start_stage, end_stage, input_, *, audio=None, realtime=False,
                            timeout=DEFAULT_PIPELINE_TIMEOUT_S, utterance_id=None, **optional):
         """assist_pipeline/run until run-end. `audio` is an iterable of 16 kHz mono s16le
         chunks, sent as binary frames after run-start (handler id byte first, then an empty
@@ -377,21 +387,28 @@ class HaClient:
                 handler = runner.get("stt_binary_handler_id")
                 if type(handler) is not int or not 0 <= handler <= 255:
                     raise ha_guard.HaError("run-start carried no usable audio handler id")
-                marks["t_audio_end"] = await self._send_audio(handler, audio)
+                marks["t_audio_end"] = await self._send_audio(handler, audio, realtime)
                 sent_audio = True
             if event.get("type") == "run-end":
                 marks["t_run_end"] = t
                 return {"events": events, "marks": marks}
 
-    async def _send_audio(self, handler, chunks):
+    async def _send_audio(self, handler, chunks, realtime=False):
         prefix, total, count = bytes([handler]), 0, 0
         last = self._now()
+        started, due = self._clock(), 0.0
         for chunk in chunks:
             if type(chunk) is not bytes or not 0 < len(chunk) <= MAX_FRAME_BYTES:
                 raise ha_guard.HaError("audio chunks must be non-empty bytes of at most 64 KiB")
             total += len(chunk)
             if total > MAX_AUDIO_BYTES:
                 raise ha_guard.HaError("audio is longer than the 2 MiB limit")
+            if realtime:
+                # A chunk leaves when the audio before it has played; a late one is not hurried.
+                wait = started + due - self._clock()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                due += len(chunk) / BYTES_PER_SECOND
             await self._ws.send(prefix + chunk)
             last, count = self._now(), count + 1
         await self._ws.send(prefix)  # the empty frame ends the stream
