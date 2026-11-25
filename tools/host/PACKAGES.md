@@ -274,6 +274,19 @@ The file also carries older versions for Python < 3.10 (aiohttp 3.10.11, zerocon
 
 ## Approvals
 
-(empty; filled in by plan 01-04. One entry per checkpoint: date, who approved, which lock
-file and hash set, and any package that was refused.)
+All answers were given by the user on 2026-11-24 at the two blocking-human checkpoints of
+plan 01-04 (relayed by the orchestrator). Nothing was refused.
+
+| checkpoint | what was approved | lock file and hash set | answer |
+| --- | --- | --- | --- |
+| Task 1: container build set | `requirements.lock` (sections 1) | the post-cooldown lock of commit `9997592`: 38 packages, every hash cross-checked with PyPI | approved with cooldown: re-lock so every package is at least 14 days old, keep hashes, report the diff, then install |
+| Task 1: host board set | `tools/host/requirements-board.lock` (section 2), esptool 5.6.0 built from the sdist | same commit, 17 packages | approved with cooldown (as above); stop if it cannot resolve, if the guard's esptool API use differs or if ESP32-S31 support is missing: none of the three happened |
+| Task 1: host HA set | `tools/host/requirements-ha.lock` (section 3) | same commit, 34 packages | approved with cooldown (as above) |
+| Task 1: vendor Iris lock (section 5, unhashed) | the vendor CLI may install its own unhashed lock on first use | `third-party/.../esp_iris/tools/requirements.lock`, versions only | approved; the executor creates `.local/vendor-approved` |
+| Task 1: reproducibility meaning (FND-02) | same inputs give the same `dependencies.lock`, partition table, flash parts, offsets and configuration; byte-identical binaries are measured and reported, not promised | n/a | "reproducible ok" |
+| Task 1: gitleaks 8.30.1 binary | download and run locally with the checksum verified | n/a | "gitleaks local yes" |
+| Task 2: npm set | esp-web-tools 10.5.2 and esptool-js 0.7.1 with the listed dependencies (section 4), integrity-checked, install scripts disabled | `dist.integrity` values of section 4 | approved |
+
+The approval covers the packages and hash sets listed here only. A later plan that adds a
+package or changes a hash must come back to this sheet.
 
