@@ -20,9 +20,9 @@ Nothing here names a network, address, device identifier or token.
 
 | check | result |
 | --- | --- |
-| a boot failure recorded in any spike | none. Every build that was installed booted or fell back to Vibe Mode with `crash_count` 0 (`spikes/baseline/DECISION.md`, `spikes/06-wakeword/DECISION.md`) |
+| a boot failure recorded in any spike | none in a product build. One spike build (the packed single-model wake bench, `afe_create_hang_boots_count: 3`) reset on every boot and fell back to Vibe Mode with `crash_count` 0; every product build booted (`spikes/baseline/DECISION.md`, `spikes/06-wakeword/DECISION.md`) |
 | Vibe Mode lost | no. Entered by software and by the AI button after the browser flash, version 0.4.1, partition table hash unchanged (`docs/evidence/vibe-mode/README.md`) |
-| any record with `blocking` other than `none` | none (`python3 tools/ci/check_decisions.py` strict: 8 records, 0 pending) |
+| any record with `blocking` other than `none` | none (`python3 tools/ci/check_decisions.py` strict: 8 records, 0 pending; CI runs the strict check from the gate-fixes change on) |
 | **phase-blocked** | **no** |
 
 ## Spike verdicts (from `spikes/DECISIONS.md`)
@@ -32,7 +32,7 @@ Nothing here names a network, address, device identifier or token.
 | 01-resolver | GO | none | esp-sr 2.6.1 and human_face_detect 0.5.2 resolve on the pinned IDF; the product lock gains four entries, none changes (`spikes/01-resolver/DECISION.md`) |
 | 02-ui-stack | GO-WITH-FALLBACK | native `ma_*` LVGL screens through the existing presenter, GSP stays enabled | GSP-off does not compile from the pinned tree in either variant; the fallback is not built or booted |
 | 03-ha-payloads | GO | none | Design B (speech to text, `conversation/process`, then speech) is the router; worst of 60 runs 420 ms against the 2.5 s limit; a miss arrives as `no_intent_match`, `no_valid_targets` or `failed_to_handle` |
-| 04-mcp | GO-WITH-FALLBACK | own JSON-RPC client over `esp_http_client` behind `ha_list_tools` and `ha_call_tool`; REST only if that client later fails | initialize, tools/list and both helper calls worked over plain HTTP; the mcp-c-sdk manager never sent a request (engine instance unset), so the SDK is untested; HTTPS not run |
+| 04-mcp | GO-WITH-FALLBACK | own JSON-RPC client over `esp_http_client` behind `ha_list_tools` and `ha_call_tool`; REST only if that client later fails | initialize, tools/list and both helper calls worked over plain HTTP; the mcp-c-sdk manager never sent a request (engine instance unset), so the SDK is untested; HTTPS not run; timings are from one raw-HTTP run (`raw_http_runs_count: 1`) |
 | 05-wyoming | GO | none | Home Assistant discovered the device across subnets, created the Assist satellite entity and kept the link; the wizard connectivity test failed, cause open |
 | 06-wakeword | NO-GO | push-to-talk on the AI button behind the wake-source interface (D-03) | no load route started WakeNet under the fixed layout; v1 has no wake word |
 | 07-web-flasher | GO-WITH-FALLBACK | esptool command plus Iris system-update instructions | flash works and Vibe Mode survives, but the page hung after the reset and the board needed one manual power cycle |
@@ -47,7 +47,7 @@ Nothing here names a network, address, device identifier or token.
 | FND-03 | met | `docs/evidence/baseline/README.md`, `docs/evidence/vibe-mode/README.md`, `spikes/baseline/DECISION.md` | the flashed build boots on the board, the partition table hash is unchanged, and Vibe Mode 0.4.1 is entered by software and by the AI button after the browser flash |
 | FND-04 | met | `spikes/DECISIONS.md` and the seven `DECISION.md` records | a go/no-go with measured numbers exists for every named item: WakeNet and its load path (NO-GO), MCP (GO-WITH-FALLBACK), payloads and Design A against B (GO, B), Wyoming (GO), web flasher (GO-WITH-FALLBACK), LVGL against GSP (GO-WITH-FALLBACK), resolver (GO). The requirement asks for the decisions, not for every route to be GO. Gaps are listed under "What was not measured" |
 | FND-05 | met | `docs/evidence/baseline/boot.mamem.txt`, `docs/evidence/baseline/boot.capture2.mamem.txt`, `spikes/baseline/DECISION.md` | the device prints the internal-RAM baseline (free and largest block, DMA and PSRAM) at boot and at each subsystem mark, read twice |
-| FND-06 | met, with an owner-accepted deviation | `.github/workflows/ci.yml`, `.gitleaks.toml`, `LICENSES.md`, `docs/evidence/ci/README.md` | gitleaks runs over history and tree in every CI run (0 findings) and its planted-secret self-test passes; `LICENSES.md` lists all 156 locked components and the wake models, `check_licenses.py` exits 0. The deviation is success criterion 5 below. 18 rows say UNKNOWN and the Espressif question is still not asked |
+| FND-06 | met, with an owner-accepted deviation | `.github/workflows/ci.yml`, `.gitleaks.toml`, `LICENSES.md`, `docs/evidence/ci/README.md` | gitleaks runs over history and tree in every CI run that reaches its step (0 findings; it was skipped in runs that failed earlier, see `docs/evidence/ci/README.md`) and its planted-secret self-test passes; `LICENSES.md` lists all 156 locked components and the wake models, `check_licenses.py` exits 0. The deviation is success criterion 5 below. 18 rows say UNKNOWN and the Espressif question is still not asked |
 
 ## Final CI runs
 
@@ -58,7 +58,7 @@ Nothing here names a network, address, device identifier or token.
 
 Earlier on the same branch, run 45829637618 on `fd2659c` failed only at `check_lock_unchanged`; that failure exposed the lock
 problem fixed in `f1b1f76`. Pull request #3 was merged by the orchestrator with a merge commit, on the user's instruction to merge once it
-was reviewed and CI was green. This closing change is its own pull request (branch `phase-01-close`) and is not merged by this plan.
+was reviewed and CI was green. This closing change was its own pull request (#4, branch `phase-01-close`, CI run 45840549678 success); the orchestrator merged it as merge commit `239db32` on the same instruction.
 
 ## Roadmap success criteria
 
@@ -117,7 +117,7 @@ was reviewed and CI was green. This closing change is its own pull request (bran
 | A10 | refuted | GSP-off does not compile, with or without the vendor system UI (spike 02) |
 | A11 | refuted | 86,016 bytes free against 1.3 MB of models (spike 06) |
 | A12 | confirmed | `describe` answered with `installed: true` was enough for discovery and the entity (spike 05) |
-| A13 | confirmed for a synthetic token | gitleaks found a planted JWT-shaped value in its self-test in every run; no real token was planted |
+| A13 | confirmed for a synthetic token | gitleaks found a planted JWT-shaped value in its self-test in every run that reached that step; no real token was planted |
 | A14 | untested | `ma_memprobe` uses explicit calls from `main.c`, not `ESP_SYSTEM_INIT_FN` |
 | A15 | confirmed so far | about 45 of 2000 free-plan minutes used by run 5 (`docs/evidence/ci/README.md`) |
 | A16 | confirmed | the whole dump took about 10.5 minutes (`docs/evidence/board/README.md`) |
