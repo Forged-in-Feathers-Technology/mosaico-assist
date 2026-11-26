@@ -5,9 +5,11 @@ image, with no `model` partition (the retained layout has none), and what do two
 in space (A4, A11), CPU and memory? The scorer and prompt script are in `scripts/` (plan 01-24);
 the human bench is plan 01-16. DECISION.md is written after the board runs, not here.
 
-Status: **board run done 2026-11-26 (wake-c on the Mosaico): path loading works, but WakeNet did not start.**
-Run 2 (wake-d, packed `/srmodels.bin`, both models) loaded the models but then hung: see "Run 2 and run 3". Run 1: both models are found by path, then the AFE reports `can not find model wn10_mosaico in sr_models` (and the same
-for `wn10_hiesp`) and runs with VAD only, so no `WAKE` line is possible. Details under "Board results".
+Status: **concluded 2026-11-26: NO-GO for wake word under the fixed layout; push-to-talk fallback (decision 06).**
+Three load routes on the board, none started WakeNet: run 1 (wake-c, loose files by path) found both models and then WakeNet10
+reported `can not find model ... in sr_models` (AFE with VAD only); run 2 (wake-d, packed `srmodels.bin`, two models) loaded and then went silent after
+`AFE_CONFIG`; run 3 (wake-e, packed, one model) stops inside `afe create_from_config` on every boot. The human bench (plan 01-16) was not run.
+Details under "Board results" and "Run 3 result and conclusion".
 
 ## What is here
 
@@ -122,3 +124,27 @@ reports the names missing from `sr_models`. The next step in the plan's own word
 (for instance `srmodel_host_init` on a packed `srmodels.bin`, which keeps the file in RAM), which needs a rebuild and a
 flash write. Not measured here: single-model variants and steady-audio windows (a flash write is blocked for agents,
 and no speaker run was made).
+
+## Run 3 result and conclusion (2026-11-26)
+
+Fixtures (scrubbed with `scrub.py --mode serial`, only `WAKE*`, `AFE_CONFIG`, `MODEL_LOADER` and `wake.*` MAMEM lines, read in full):
+`fixtures/wake-run2-packed-two-models.log` (two boots), `fixtures/wake-run3-packed-one-model.log` (three boots).
+
+| | Run 2 (wake-d, two models, packed 1,326,709 bytes) | Run 3 (wake-e, `wn10_hiesp` only, packed 523,266 bytes) |
+| --- | --- | --- |
+| SYSTEM image free on the board | 65,536 | 872,448 |
+| `srmodel_host_init` | ok, 292 to 294 ms | ok, 134 ms |
+| `wake.models` int_free / largest | 370,191 to 376,455 / 303,104 | 366,999 to 373,263 / 294,912 to 303,104 |
+| Last line before silence | `AFE_CONFIG: Set Second WakeNet Model: wn10_mosaico` | `WAKE_STAGE afe_create_from_config.before up_ms=2813..2855` |
+| What follows | nothing for about 65 s, then Vibe Mode on the next boot (crash_count 0) | nothing; the 2 s heartbeat task stops too, so the whole chip resets; no panic text reaches the Iris log (the USB console dies with the chip); after repeated resets the board went to Vibe Mode (recovery, crash_count 0, reset_reason 3) |
+
+In run 3 the task watchdog was set to panic after 10 s with the main task subscribed, and the heartbeat task (priority 1) stopped as
+well: this is a chip reset inside `esp_afe_*_create_from_config`, not a blocked task. The three boots in the fixture show the same last line.
+
+Conclusion: no route started WakeNet on this board with this layout. Run 1 (path loader) fills only names, never model data (reading
+of esp-sr 2.6.1 `model_path.c`); runs 2 and 3 (RAM-resident packed file from the filesystem) load the file and then the chip resets in the AFE.
+Hypothesis, **untested**: WakeNet needs model data with the alignment a flash-mmapped `model` partition gives; Espressif's own board
+example uses such a partition, which the fixed retained layout cannot have. Separately, the product SYSTEM image has 86,016 bytes free, and
+either model alone does not fit without cutting the 1.18 MB font. User decision 2026-11-26 (verbatim "push-to-talk"): wake word NO-GO
+for v1, push-to-talk on the AI button behind the same wake-source interface (D-03); the plan 01-16 human bench was not run. No detection
+number exists for either model.

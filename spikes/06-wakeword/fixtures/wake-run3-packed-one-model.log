@@ -1,0 +1,48 @@
+I (1066) ma_memprobe: MAMEM seq=0 t_us=76189 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32412916
+I (3344) ma_memprobe: MAMEM seq=1 t_us=2353238 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32384524
+I (3355) wake: WAKE_STAGE mount up_ms=2365
+I (3355) wake: WAKE_HB up_ms=2365 stage=mount
+I (3662) wake: WAKE_LOAD system mounted total=3072000 used=2199552 free=872448
+I (3663) wake: WAKE_LOAD srmodel file=/system/srmodels.bin bytes=523266
+I (3664) wake: WAKE_STAGE models up_ms=2673
+I (3802) MODEL_LOADER: Successfully load srmodels
+I (3802) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=1 init_ms=134
+I (3803) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3812) ma_memprobe: MAMEM seq=2 t_us=2821667 label=wake.models int_free=366999 int_largest=294912 dma_free=335031 dma_largest=294912 psram_free=31849140
+I (3825) wake: WAKE_STAGE afe up_ms=2835
+I (3829) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (3834) wake: WAKE_STAGE afe_handle_from_config.before up_ms=2843
+I (3839) wake: WAKE_STAGE afe_handle_from_config.after up_ms=2849
+I (3845) wake: WAKE_STAGE afe_create_from_config.before up_ms=2855
+I (1029) ma_memprobe: MAMEM seq=0 t_us=75755 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32412916
+I (3270) ma_memprobe: MAMEM seq=1 t_us=2315994 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32384524
+I (3282) wake: WAKE_HB up_ms=2327 stage=boot
+I (3285) wake: WAKE_STAGE mount up_ms=2331
+I (3588) wake: WAKE_LOAD system mounted total=3072000 used=2199552 free=872448
+I (3590) wake: WAKE_LOAD srmodel file=/system/srmodels.bin bytes=523266
+I (3590) wake: WAKE_STAGE models up_ms=2636
+I (3728) MODEL_LOADER: Successfully load srmodels
+I (3728) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=1 init_ms=134
+I (3729) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3738) ma_memprobe: MAMEM seq=2 t_us=2784238 label=wake.models int_free=373263 int_largest=303104 dma_free=341295 dma_largest=303104 psram_free=31851324
+I (3751) wake: WAKE_STAGE afe up_ms=2797
+I (3755) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (3760) wake: WAKE_STAGE afe_handle_from_config.before up_ms=2805
+I (3765) wake: WAKE_STAGE afe_handle_from_config.after up_ms=2811
+I (3771) wake: WAKE_STAGE afe_create_from_config.before up_ms=2817
+I (1029) ma_memprobe: MAMEM seq=0 t_us=75753 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32412916
+I (3270) ma_memprobe: MAMEM seq=1 t_us=2315919 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32384524
+I (3281) wake: WAKE_STAGE mount up_ms=2327
+I (3282) wake: WAKE_HB up_ms=2327 stage=mount
+I (3584) wake: WAKE_LOAD system mounted total=3072000 used=2199552 free=872448
+I (3585) wake: WAKE_LOAD srmodel file=/system/srmodels.bin bytes=523266
+I (3586) wake: WAKE_STAGE models up_ms=2632
+I (3724) MODEL_LOADER: Successfully load srmodels
+I (3724) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=1 init_ms=134
+I (3725) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3734) ma_memprobe: MAMEM seq=2 t_us=2779972 label=wake.models int_free=373263 int_largest=303104 dma_free=341295 dma_largest=303104 psram_free=31851324
+I (3747) wake: WAKE_STAGE afe up_ms=2793
+I (3751) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (3755) wake: WAKE_STAGE afe_handle_from_config.before up_ms=2801
+I (3761) wake: WAKE_STAGE afe_handle_from_config.after up_ms=2807
+I (3767) wake: WAKE_STAGE afe_create_from_config.before up_ms=2813
