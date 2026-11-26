@@ -6,7 +6,7 @@ in space (A4, A11), CPU and memory? The scorer and prompt script are in `scripts
 the human bench is plan 01-16. DECISION.md is written after the board runs, not here.
 
 Status: **board run done 2026-11-26 (wake-c on the Mosaico): path loading works, but WakeNet did not start.**
-Both models are found by path, then the AFE reports `can not find model wn10_mosaico in sr_models` (and the same
+Run 2 (wake-d, packed `/srmodels.bin`, both models) loaded the models but then hung: see "Run 2 and run 3". Run 1: both models are found by path, then the AFE reports `can not find model wn10_mosaico in sr_models` (and the same
 for `wn10_hiesp`) and runs with VAD only, so no `WAKE` line is possible. Details under "Board results".
 
 ## What is here
@@ -72,6 +72,24 @@ python3 tools/board/guard.py iris-update --bundle .local/build/LABEL/spike-wake.
 
 The bundle has three components: the partition table (byte-identical to the board's, the vendor skips that
 write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Run 1 was label `wake-c` (loose files); run 2 is label `wake-d` (one packed `/srmodels.bin` made by esp-sr's `pack_model.py`, loaded by `srmodel_host_init` into PSRAM): spike tree + both leaves 65,536 bytes (16 blocks) free, bundle 2,268,234 bytes, `check-manifest` accepts it. Run 1 bundle: 2,268,641 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
+
+## Run 2 and run 3
+
+Run 2 (wake-d, `srmodel_host_init` on the packed `/system/srmodels.bin`, both models): `MODEL_LOADER: Successfully load srmodels`,
+`init_ok models=2` in 292 ms, `wake.models` int_free 376,455. The AFE then logged `Set WakeNet Model: wn10_hiesp` and
+`Set Second WakeNet Model: wn10_mosaico`, and nothing more for about 65 s (the log ring dropped 13,823 bytes). The next boot was
+Vibe Mode with crash_count 0, so a hang (maybe a watchdog reset), not a counted panic. No `WAKE` line, no CPU figure.
+
+Run 3 (user decision 2026-11-26: try one model) is label `wake-e`: `-DWAKE_VARIANT=hiesp` (wn10_hiesp only,
+`wakenet_model_name_2` NULL) and `make_system_image.py --models wn10_hiesp` (packed file with that one model; spike tree 213 blocks free).
+To locate a hang: `WAKE_STAGE <stage> up_ms=` lines before and after `esp_afe_handle_from_config` and `create_from_config`,
+and a `WAKE_HB up_ms= stage=` line every 2 s for the first 90 s from a priority-1 task. Task watchdog: it was on (5 s, idle tasks of both
+cores, no panic); now `CONFIG_ESP_TASK_WDT_PANIC=y`, 10 s, and the main task subscribes itself during startup (a blocked main task
+does not starve the idle tasks, so only its own subscription catches it). Bundle 1,465,185 bytes, `check-manifest` accepts it.
+
+```
+python3 tools/board/guard.py iris-update --bundle .local/build/wake-e/spike-wake.irisfw
+```
 
 ## Restore the product
 
