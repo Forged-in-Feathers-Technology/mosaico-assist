@@ -1,10 +1,17 @@
 # Phase 1 gate: foundation and de-risking spikes
 
-**Status: DRAFT (plan 01-18, Task 1).** Not final until the user has answered the Task 2 checkpoint
-(the token, Espressif and merge answers are recorded below; the merge is done by the orchestrator after review) and the final CI run is recorded. Phase 2
-planning reads this file after it is final.
+**Status: FINAL (plan 01-18, Task 3), 2026-11-26.** The user's answers are recorded below: the Home Assistant token is kept
+(deliberate deviation), the Espressif question is not yet asked, and the phase pull request was merged. Phase 2 planning
+reads this file.
 
-**Draft verdict: PROCEED-WITH-FALLBACKS.** `phase-blocked: no` (see "Blocking check").
+**Verdict: PROCEED-WITH-FALLBACKS.** `phase-blocked: no` (see "Blocking check").
+
+Fallbacks Phase 2 and later inherit (each is detailed in "Spike verdicts"):
+
+1. UI: native `ma_*` LVGL screens through the existing presenter with GSP enabled (spike 02).
+2. Wake word: push-to-talk on the AI button behind the wake-source interface; v1 has no wake word (spike 06, D-03).
+3. HA tools: an own JSON-RPC client over `esp_http_client` behind `ha_list_tools` and `ha_call_tool`; REST only if that client later fails (spike 04).
+4. Flashing: an esptool command plus Iris system-update instructions, because the browser flasher needs a manual power cycle (spike 07).
 
 Measured numbers are from this board and this Home Assistant only. Evidence paths are tracked in git.
 Nothing here names a network, address, device identifier or token.
@@ -36,14 +43,22 @@ Nothing here names a network, address, device identifier or token.
 | id | status | evidence | reason |
 | --- | --- | --- | --- |
 | FND-01 | met | `UPSTREAM.md`, `tools/ci/check_fork.py`, `components/ma_memprobe/` | the fork is a merge of the pinned upstream commit; 10 pins recorded and `check_fork.py` exits 0; project code lives in `ma_*` (one component, `ma_memprobe`) plus single inserted lines in `main/main.c` and `main/CMakeLists.txt`, listed in `UPSTREAM.md` |
-| FND-02 | met | `docs/evidence/build/README.md`, `docs/evidence/build/reproducibility.json`, `docs/evidence/ci/README.md`, `dependencies.lock` | two fresh-clone builds in the pinned container give an equal lock, sdkconfig, partition table and offsets; CI built the pinned IDF commit green on pull request #2 (run 45662448886 and later 45665399331). Open: the CI `system` image differs from the local one and was not compared; the app and bootloader differ by time stamps |
+| FND-02 | met, with a stronger lock guarantee than first claimed | `docs/evidence/build/README.md` ("The lock was never honoured"), `docs/evidence/build/reproducibility.json`, `docs/evidence/ci/README.md`, `dependencies.lock`, `tools/ci/check_lock_honoured.sh`, `tools/ci/cm_seed.py` | two fresh-clone builds in the pinned container give an equal lock, sdkconfig, partition table and offsets; CI built the pinned IDF commit green on pull request #2 and on pull request #3 (final run below). Plan 01-18 found that the build had never honoured `dependencies.lock` (the component manager's first pass has no sdkconfig, so gated dependencies counted as absent and the manager re-solved; one transitive release had floated). The seeded first pass fixes it and `check_lock_honoured.sh` now fails any build that prints "solving dependencies", so the committed lock is a real constraint. Open: the CI `system` image differs from the local one and was not compared; the app and bootloader differ by time stamps |
 | FND-03 | met | `docs/evidence/baseline/README.md`, `docs/evidence/vibe-mode/README.md`, `spikes/baseline/DECISION.md` | the flashed build boots on the board, the partition table hash is unchanged, and Vibe Mode 0.4.1 is entered by software and by the AI button after the browser flash |
 | FND-04 | met | `spikes/DECISIONS.md` and the seven `DECISION.md` records | a go/no-go with measured numbers exists for every named item: WakeNet and its load path (NO-GO), MCP (GO-WITH-FALLBACK), payloads and Design A against B (GO, B), Wyoming (GO), web flasher (GO-WITH-FALLBACK), LVGL against GSP (GO-WITH-FALLBACK), resolver (GO). The requirement asks for the decisions, not for every route to be GO. Gaps are listed under "What was not measured" |
 | FND-05 | met | `docs/evidence/baseline/boot.mamem.txt`, `docs/evidence/baseline/boot.capture2.mamem.txt`, `spikes/baseline/DECISION.md` | the device prints the internal-RAM baseline (free and largest block, DMA and PSRAM) at boot and at each subsystem mark, read twice |
 | FND-06 | met, with an owner-accepted deviation | `.github/workflows/ci.yml`, `.gitleaks.toml`, `LICENSES.md`, `docs/evidence/ci/README.md` | gitleaks runs over history and tree in every CI run (0 findings) and its planted-secret self-test passes; `LICENSES.md` lists all 156 locked components and the wake models, `check_licenses.py` exits 0. The deviation is success criterion 5 below. 18 rows say UNKNOWN and the Espressif question is still not asked |
 
-Main CI is green after pull request #2. CI on the commits added since then (plans 01-09 to 01-17 and this
-plan) is pending the push of this plan; the run URL is recorded in the final document.
+## Final CI runs
+
+| ref | run | result |
+| --- | --- | --- |
+| pull request #3, head `f1b1f76` (the whole phase branch, including the lock fix) | https://github.com/Forged-in-Feathers-Technology/mosaico-assist/actions/runs/45835492995 | success (Gates and Pinned build) |
+| `main` after the merge commit `65e6493` | https://github.com/Forged-in-Feathers-Technology/mosaico-assist/actions/runs/45837841212 | success (Gates and Pinned build) |
+
+Earlier on the same branch, run 45829637618 on `fd2659c` failed only at `check_lock_unchanged`; that failure exposed the lock
+problem fixed in `f1b1f76`. Pull request #3 was merged by the orchestrator with a merge commit, on the user's instruction to merge once it
+was reviewed and CI was green. This closing change is its own pull request (branch `phase-01-close`) and is not merged by this plan.
 
 ## Roadmap success criteria
 
@@ -116,6 +131,7 @@ plan) is pending the push of this plan; the run URL is recorded in the final doc
 | a single `esptool read-mac` that opens and closes the port can make an S31 leave ROM mode | `tools/board/session.py` opens the port once per session; the dump ended in ROM mode and the board left it on its own (`docs/evidence/board/README.md`) |
 | the update bundle carries a partition table | the guard accepts the bundle only when its table hash equals the dump's and the live one (`docs/evidence/baseline/README.md`) |
 | GSP off is not a config flip (C5), pin and bump corrections C2, C3, C6 | `UPSTREAM.md` "Do not bump" and "Local edits"; spike 02 |
+| the committed `dependencies.lock` was assumed to constrain the build, but every build re-solved (first component-manager pass has no sdkconfig; the string `FALSE` is truthy for `use_sdk_json`) | `docs/evidence/build/README.md` "The lock was never honoured"; `tools/ci/cm_seed.py`, `tools/ci/cm_seed_sdkconfig.json`, `tools/ci/check_lock_honoured.sh`, wired into `tools/ci/build_inside.sh` |
 
 ## Home Assistant bench and token (D-08): deliberate deviation from the plan
 
@@ -134,9 +150,12 @@ the revocation by a failed authentication, and removing the test objects and the
   met for Phase 1. The token stays valid until the user rotates it, so the plaintext exposure above is an
   accepted, open risk, not a closed one. It must be rotated before any public release, and Phase 2 planning should treat the bench credentials as live.
 
-## Pending until the Task 2 answers
+## Items closed and items still open at the end of the phase
 
-- Home Assistant credentials: decided above (kept, the user rotates on a timed basis); nothing to revoke or delete in this plan.
-- The Espressif redistribution answer and its date: not asked yet (user, 2026-11-26); recorded in `LICENSES.md`.
-- The final CI run URL on the phase branch and the verdict line.
-- The merge of the phase pull request with a merge commit: the user said on 2026-11-26 to merge once the pull request is reviewed and CI is green. The orchestrator reviews and merges; this plan does not merge.
+- Home Assistant credentials: kept by the user's decision (see the deviation above); nothing was revoked or deleted. No revocation line
+  exists because no revocation was made. The plan's verification that the local environment file is absent does not apply.
+- Espressif redistribution answer: not asked yet (user, 2026-11-26); `LICENSES.md` already says "not asked as of 2026-11-26" and was not changed.
+  Open, owner: the user, before any public binary (Phase 5).
+- Final CI: recorded above.
+- Merge of the phase pull request: done with a merge commit (`65e6493`), after review and green CI, per the user's instruction.
+- Repository visibility: PRIVATE, unchanged.
