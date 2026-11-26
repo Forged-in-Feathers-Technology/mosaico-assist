@@ -43,8 +43,8 @@ repository root (`../..`).
 - `spike_mark(label)`: a `MAMEM` line labelled `<name>.<label>`, read by `tools/ci/parse_mem.py`.
 - `spike_log_step(step, fmt, ...)`: a log line `SPIKE <name> <step> ...`. Never pass a secret.
 - `spike_wifi_start()`: station mode from NVS namespace `app` (the keys the product's settings use).
-  The values go straight into the driver config and are wiped; only the RSSI, the fact of the
-  connection and the address are logged. The driver's own `wifi` log tag is lowered to warnings because
+  The values go straight into the driver config and are wiped; only the RSSI and the fact of the
+  connection are logged (the address is not). The driver's own `wifi` log tag is lowered to warnings because
   it prints the network name at info level. The driver is told to keep its settings in RAM, and the
   Wi-Fi and PHY NVS storage options are off in `sdkconfig.defaults`, so the spike writes nothing to `nvs`.
 - `spike_wait_config(&cfg)`: the one-shot provisioning exchange (D-08), below.
@@ -67,6 +67,7 @@ Nothing about the test home reaches the device through the image. After Wi-Fi is
 5. The line buffer is zeroed on every path. The values live only in the caller's `spike_config_t` (RAM). The log
    says which fields arrived, never what they hold.
 
+The device does not log its address; the host takes it from the router's client list or its own neighbour table.
 The host side keeps the values out of process arguments and logs (plan 01-13 owns that client). To see the exchange
 with made-up values only, send one line with `nc` while reading the nonce from the log; never type a real token this way.
 

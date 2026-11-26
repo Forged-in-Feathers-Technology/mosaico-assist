@@ -305,5 +305,15 @@ class CompareCases(Base):
         self.assertNotRegex(body, r"strcmp\(\s*nonce|memcmp\(\s*nonce")
 
 
+class LogContentCases(unittest.TestCase):
+    def test_wifi_log_carries_no_network_address(self):
+        # spike_base.c needs ESP-IDF headers and is not built on the host; this guards the source
+        # text: the connect line is only RSSI and the fact of connection, never the address.
+        text = (HERE.parent / "components" / "spike_base" / "spike_base.c").read_text()
+        for needle in ("IPSTR", "IP2STR", "ip=%s"):
+            self.assertNotIn(needle, text)
+        self.assertIn('"connected rssi=%d"', text)
+
+
 if __name__ == "__main__":
     unittest.main()

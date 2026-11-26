@@ -138,7 +138,6 @@ esp_err_t spike_base_start(const char *name)
 static EventGroupHandle_t s_wifi_events;
 static bool s_wifi_inited;
 static int s_wifi_retries;
-static char s_ip[16];
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -156,8 +155,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
             xEventGroupSetBits(s_wifi_events, BIT_FAILED);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-        const ip_event_got_ip_t *ev = data;
-        snprintf(s_ip, sizeof s_ip, IPSTR, IP2STR(&ev->ip_info.ip));
+        /* the address is deliberately not read or logged: the log shows only that the link is up */
         s_wifi_retries = 0;
         xEventGroupSetBits(s_wifi_events, BIT_GOT_IP);
     }
@@ -244,7 +242,7 @@ esp_err_t spike_wifi_start(void)
         }
         spike_zero(&ap, sizeof ap); /* it holds the SSID; only the RSSI was wanted */
         spike_mark("wifi.post");
-        spike_log_step("wifi", "connected rssi=%d ip=%s", rssi, s_ip);
+        spike_log_step("wifi", "connected rssi=%d", rssi);
         return ESP_OK;
     }
     spike_log_step("wifi", "not_connected %s", (bits & BIT_FAILED) ? "gave_up" : "timeout");
