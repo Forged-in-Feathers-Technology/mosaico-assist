@@ -1,10 +1,9 @@
 # Added on top of spikes/_template/sdkconfig.defaults (read first, see CMakeLists.txt).
 
-# ESP-SR: models are read from a directory (esp_srmodel_init with a path), not from a `model`
-# partition, which the retained layout does not have. This is the Kconfig switch that makes
-# esp_srmodel_init() take a path. The two model symbols only select what the esp-sr tooling would
-# pack; here they document the pair (make_system_image.py stages the same two files into the
-# SYSTEM image by hand).
+# ESP-SR: the packed srmodels.bin on the system partition is read by srmodel_host_init (plan 01-15 run 2),
+# not by esp_srmodel_init from a `model` partition, which the retained layout does not have. MODEL_IN_SDCARD
+# is kept only so that no model partition is expected; the loader choice is made in main.c. The two
+# model symbols document the pair (make_system_image.py packs the same two models with esp-sr's pack_model.py).
 CONFIG_MODEL_IN_SDCARD=y
 CONFIG_SR_WN_WN10_MOSAICO=y
 CONFIG_SR_WN_WN10_HIESP=y

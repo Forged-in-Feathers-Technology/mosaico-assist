@@ -4,9 +4,11 @@
   make_system_image.py [--base-tree DIR] [--esp-sr DIR] [--drop REL ...] [--out FILE] [--report FILE]
 
 The board's `system` partition is 3000K (0x2ee000 = 3072000 bytes of 4096-byte blocks). The product fills it:
-the tree it ships uses 729 of the 750 blocks. ESP-SR 2.6.1 finds models by directory, so the models go
-under /srmodel/<name>/ in the layout esp-sr's own tool (model/movemodel.py) produces for target esp32s31:
-`wn10_data_p2` renamed to `wn10_data` and `_MODEL_INFO_p2` renamed to `_MODEL_INFO_`.
+the tree it ships uses 729 of the 750 blocks. The models go into the tree as ONE packed file, `/srmodels.bin`,
+made by esp-sr's own packer (model/pack_model.py, `pack_models`) from the layout esp-sr's model/movemodel.py
+produces for target esp32s31 (`wn10_data_p2` renamed to `wn10_data`, `_MODEL_INFO_p2` to `_MODEL_INFO_`).
+The app loads it with `srmodel_host_init("/system/srmodels.bin")` (plan 01-15 board run 2: the loose files
+under /srmodel/ were listed by `esp_srmodel_init` but WakeNet could not find their data).
 
 What it does, in this order, and prints (the same numbers go to --report as JSON):
   1. rebuilds the product's own tree as an image the way the product build does (littlefs-python create:
@@ -25,6 +27,7 @@ build leaves at .local/build/*/src/build-ci/littlefs_py_venv.
 import argparse
 import glob
 import hashlib
+import importlib.util
 import json
 import shutil
 import sys
@@ -40,6 +43,7 @@ BLOCK_SIZE = 4096
 NAME_MAX = 255                 # --name-max of the product's littlefs-python call
 MODELS = ("wn10_mosaico", "wn10_hiesp")
 MODEL_TARGET = "esp32s31"
+PACKED_NAME = "srmodels.bin"   # the packed file at the root of the SYSTEM image
 ESP_SR_VERSION = "2.6.1"
 MODEL_PIE = {"esp32s3": "p1", "esp32p4": "p2", "esp32s31": "p2"}   # as in esp-sr model/movemodel.py
 MIN_FREE_BLOCKS = 4            # spare blocks the spike image must keep
@@ -96,6 +100,18 @@ def esp_sr_version(path):
     return None
 
 
+def load_packer(esp_sr):
+    """esp-sr's model/pack_model.py, loaded from the component (no copy of its format here, no .pyc written)."""
+    path = Path(esp_sr) / "model/pack_model.py"
+    if not path.is_file():
+        raise Refused("%s is missing: no esp-sr packer" % path)
+    spec = importlib.util.spec_from_file_location("esp_sr_pack_model", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(module)
+    return module
+
+
 def tree_bytes(path):
     return sum(p.stat().st_size for p in Path(path).rglob("*") if p.is_file())
 
@@ -103,8 +119,9 @@ def tree_bytes(path):
 def stage(base_tree, esp_sr, dest, models, drops=()):
     """Copy `base_tree` to `dest`, remove the `drops` (relative paths), add the `models` under srmodel/.
 
-    Returns {"dropped": [{"path", "bytes"}], "models": {name: {"data_bytes", "info_bytes"}}}.
-    The model layout is the one esp-sr's model/movemodel.py makes for esp32s31 (copy_wn10_model).
+    Returns {"dropped": [{"path", "bytes"}], "models": {name: {"data_bytes", "info_bytes"}}, "packed_bytes"}.
+    The per-model layout is the one esp-sr's model/movemodel.py makes for esp32s31 (copy_wn10_model); the
+    models are then packed into `dest/srmodels.bin` by esp-sr's own pack_model.pack_models.
     """
     dest = Path(dest)
     shutil.copytree(base_tree, dest, symlinks=True)
@@ -118,17 +135,23 @@ def stage(base_tree, esp_sr, dest, models, drops=()):
         dropped.append({"path": rel, "bytes": size})
     staged = {}
     pie = MODEL_PIE[MODEL_TARGET]
-    for name in models:
-        source = Path(esp_sr) / "model/wakenet_model" / name
-        data, info = source / ("wn10_data_%s" % pie), source / ("_MODEL_INFO_%s" % pie)
-        if not (data.is_file() and info.is_file()):
-            raise Refused("model %s has no %s build for %s in %s" % (name, pie, MODEL_TARGET, source))
-        out = dest / "srmodel" / name
-        out.mkdir(parents=True)
-        shutil.copyfile(data, out / "wn10_data")
-        shutil.copyfile(info, out / "_MODEL_INFO_")
-        staged[name] = {"data_bytes": data.stat().st_size, "info_bytes": info.stat().st_size}
-    return {"dropped": dropped, "models": staged}
+    with tempfile.TemporaryDirectory(prefix="wake-pack-") as pack_dir:
+        for name in models:
+            source = Path(esp_sr) / "model/wakenet_model" / name
+            data, info = source / ("wn10_data_%s" % pie), source / ("_MODEL_INFO_%s" % pie)
+            if not (data.is_file() and info.is_file()):
+                raise Refused("model %s has no %s build for %s in %s" % (name, pie, MODEL_TARGET, source))
+            out = Path(pack_dir) / name
+            out.mkdir(parents=True)
+            shutil.copyfile(data, out / "wn10_data")
+            shutil.copyfile(info, out / "_MODEL_INFO_")
+            staged[name] = {"data_bytes": data.stat().st_size, "info_bytes": info.stat().st_size}
+        packer = load_packer(esp_sr)
+        packer.pack_models(model_path=pack_dir, out_file=PACKED_NAME)
+        packed = Path(pack_dir) / PACKED_NAME
+        shutil.copyfile(packed, dest / PACKED_NAME)
+        packed_bytes = packed.stat().st_size
+    return {"dropped": dropped, "models": staged, "packed_bytes": packed_bytes}
 
 
 def _build(littlefs, tree, block_count):

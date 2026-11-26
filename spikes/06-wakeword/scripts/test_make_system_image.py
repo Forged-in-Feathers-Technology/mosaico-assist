@@ -35,6 +35,15 @@ def fake_inputs(root, base_bytes, model_bytes):
         model.mkdir(parents=True)
         (model / "wn10_data_p2").write_bytes(b"\x02" * model_bytes)
         (model / "_MODEL_INFO_p2").write_text("info\n", encoding="utf-8")
+    # stands in for esp-sr's model/pack_model.py (the real one is used on the build host)
+    (esp_sr / "model/pack_model.py").write_text(
+        "import os\n"
+        "def pack_models(model_path, out_file='srmodels.bin'):\n"
+        "    out = b''\n"
+        "    for name in sorted(os.listdir(model_path)):\n"
+        "        for f in sorted(os.listdir(os.path.join(model_path, name))):\n"
+        "            out += open(os.path.join(model_path, name, f), 'rb').read()\n"
+        "    open(os.path.join(model_path, out_file), 'wb').write(out)\n", encoding="utf-8")
     return base, esp_sr
 
 
@@ -52,9 +61,8 @@ class MakeSystemImage(unittest.TestCase):
             base, esp_sr = fake_inputs(tmp, 100000, 100000)
             dest = tmp / "staged"
             msi.stage(base, esp_sr, dest, msi.MODELS)
-            for name in msi.MODELS:
-                self.assertEqual((dest / "srmodel" / name / "wn10_data").stat().st_size, 100000)
-                self.assertTrue((dest / "srmodel" / name / "_MODEL_INFO_").is_file())
+            self.assertEqual((dest / "srmodels.bin").stat().st_size, 2 * (100000 + 5))
+            self.assertFalse((dest / "srmodel").exists())
             self.assertTrue(msi.measure(dest)["fits"])
 
     def test_an_image_that_does_not_fit_is_refused_and_nothing_is_written(self):

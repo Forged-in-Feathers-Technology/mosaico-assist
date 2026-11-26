@@ -2,9 +2,9 @@
 /*
  * Spike S6 (plan 01-15, FND-04, D-01, D-02): the wake-word bench app.
  *
- * Two ESP-SR WakeNet models (wn10_mosaico, wn10_hiesp) are loaded BY PATH from the `system`
- * LittleFS partition (/system/srmodel), not from a `model` partition (the retained layout has
- * none), and run side by side in one AFE (M channel, AEC off, VAD on, NS off, LOW_COST,
+ * Two ESP-SR WakeNet models (wn10_mosaico, wn10_hiesp) are loaded from ONE packed file,
+ * /system/srmodels.bin on the `system` LittleFS partition (srmodel_host_init reads it into PSRAM),
+ * not from a `model` partition (the retained layout has none), and run side by side in one AFE (M channel, AEC off, VAD on, NS off, LOW_COST,
  * WakeNet mode 95). A build flag (-DWAKE_VARIANT=mosaico|hiesp) runs one model only.
  *
  * What it prints (the formats the scorer in scripts/score.py reads; nothing about audio):
@@ -19,7 +19,6 @@
  * Privacy (T-01-49): samples exist only in the buffer that is handed to the AFE. They are never
  * logged, stored, sent or written to flash. The system partition is mounted read-only.
  */
-#include <dirent.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,7 +40,7 @@
 #include "sdkconfig.h"
 #include "spike_base.h"
 
-#define WAKE_MODEL_DIR "/system/srmodel"
+#define WAKE_MODEL_FILE "/system/srmodels.bin"
 #define WAKE_SYSTEM_BASE "/system"
 #define WAKE_SYSTEM_LABEL "system"
 #define WAKE_SAMPLE_RATE 16000
@@ -101,51 +100,28 @@ static esp_err_t wake_mount_system(void)
     return ESP_OK;
 }
 
-/* One line per model file on the filesystem, before the loader runs: what is really there. */
+/* The packed file on the filesystem, before the loader runs: what is really there. */
 static void wake_list_model_dir(void)
 {
-    DIR *dir = opendir(WAKE_MODEL_DIR);
-    if (!dir) {
-        ESP_LOGW(TAG, "WAKE_LOAD srmodel dir_missing path=%s", WAKE_MODEL_DIR);
+    struct stat st;
+    if (stat(WAKE_MODEL_FILE, &st) != 0) {
+        ESP_LOGW(TAG, "WAKE_LOAD srmodel file_missing path=%s", WAKE_MODEL_FILE);
         return;
     }
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        if (entry->d_type != DT_DIR) {
-            continue;
-        }
-        char sub[sizeof WAKE_MODEL_DIR + 1 + 256];
-        snprintf(sub, sizeof sub, "%s/%s", WAKE_MODEL_DIR, entry->d_name);
-        DIR *inner = opendir(sub);
-        if (!inner) {
-            continue;
-        }
-        struct dirent *file;
-        while ((file = readdir(inner)) != NULL) {
-            char path[sizeof WAKE_MODEL_DIR + 1 + 256 + 1 + 256];
-            snprintf(path, sizeof path, "%s/%s", sub, file->d_name);
-            struct stat st;
-            if (file->d_type != DT_DIR && stat(path, &st) == 0) {
-                ESP_LOGI(TAG, "WAKE_LOAD srmodel dir=%s file=%s bytes=%ld", entry->d_name, file->d_name,
-                         (long)st.st_size);
-            }
-        }
-        closedir(inner);
-    }
-    closedir(dir);
+    ESP_LOGI(TAG, "WAKE_LOAD srmodel file=%s bytes=%ld", WAKE_MODEL_FILE, (long)st.st_size);
 }
 
 static srmodel_list_t *wake_load_models(void)
 {
     const int64_t t0 = esp_timer_get_time();
-    srmodel_list_t *models = esp_srmodel_init(WAKE_MODEL_DIR);
+    srmodel_list_t *models = srmodel_host_init(WAKE_MODEL_FILE);
     const int64_t ms = (esp_timer_get_time() - t0) / 1000;
     if (!models || models->num <= 0) {
-        ESP_LOGE(TAG, "WAKE_LOAD srmodel init_failed path=%s models=%d init_ms=%" PRId64, WAKE_MODEL_DIR,
+        ESP_LOGE(TAG, "WAKE_LOAD srmodel init_failed path=%s models=%d init_ms=%" PRId64, WAKE_MODEL_FILE,
                  models ? models->num : -1, ms);
         return NULL;
     }
-    ESP_LOGI(TAG, "WAKE_LOAD srmodel init_ok path=%s models=%d init_ms=%" PRId64, WAKE_MODEL_DIR, models->num, ms);
+    ESP_LOGI(TAG, "WAKE_LOAD srmodel init_ok path=%s models=%d init_ms=%" PRId64, WAKE_MODEL_FILE, models->num, ms);
     for (int i = 0; i < models->num; ++i) {
         ESP_LOGI(TAG, "WAKE_LOAD srmodel model=%s info=%s", models->model_name[i],
                  models->model_info && models->model_info[i] ? models->model_info[i] : "-");
