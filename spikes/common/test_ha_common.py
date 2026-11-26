@@ -47,6 +47,8 @@ except ImportError:
 
 HELPER_ENTITY = "input_boolean.mosaico_test_lamp"  # the project's own test helper
 HELPER_NAME = "mosaico test lamp"
+TURN_ON = "intent__" + "HassTurnOn"    # the names Home Assistant 2026.11 lists for MCP
+TURN_OFF = "intent__" + "HassTurnOff"
 LOOP = "127.0.0.1"
 PRIVATE_HOST = "ha-private.invalid"
 KEY_CRED = "HA_" + "TOKEN"  # built, so no line of this file looks like an assignment of a credential
@@ -316,7 +318,7 @@ class EnvCases(TempDirCase):
             with contextlib.suppress(ha_env.HaEnvError):
                 ha_env.load(write_env(self.dir, cred, mode=mode))
         with contextlib.suppress(ha_guard.Refused):
-            ha_guard.check_call("tools/call", {"name": "HassTurnOn", "arguments": {
+            ha_guard.check_call("tools/call", {"name": TURN_ON, "arguments": {
                 "name": cred, "domain": ["light"]}}, env, gate=OkGate())
         self.assertNotIn(cred, stream.getvalue())
 
@@ -339,7 +341,7 @@ class GuardCase(TempDirCase):
         self.assertEqual(caught.exception.code, code, (name, args))
         return caught.exception
 
-    def turn(self, tool="HassTurnOn", name=..., domain=..., **extra):
+    def turn(self, tool=TURN_ON, name=..., domain=..., **extra):
         arguments = {"name": HELPER_NAME if name is ... else name,
                      "domain": ["input_boolean"] if domain is ... else domain}
         arguments.update(extra)
@@ -353,8 +355,8 @@ class McpCases(GuardCase):
         self.assertEqual(self.call("initialize", {"protocolVersion": "2025-11-25",
                                                   "capabilities": {}, "clientInfo": {}}), "read")
         self.assertEqual(self.call("notifications/initialized", {}), "read")
-        self.assertEqual(self.call("tools/call", self.turn("HassTurnOn")), "helper")
-        self.assertEqual(self.call("tools/call", self.turn("HassTurnOff")), "helper")
+        self.assertEqual(self.call("tools/call", self.turn(TURN_ON)), "helper")
+        self.assertEqual(self.call("tools/call", self.turn(TURN_OFF)), "helper")
         self.assertEqual(self.ok.calls, 2)  # only the two actuating calls used the gate
 
     def test_tools_call_needs_the_exposure_gate_and_checks_it_last(self):
@@ -363,15 +365,15 @@ class McpCases(GuardCase):
         self.assertEqual(gate.calls, 1)
         # A malformed call is refused for its own reason, without asking the gate.
         gate = NoGate()
-        self.refused("name-mismatch", "tools/call", self.turn("HassTurnOff", name=ent("light", "kitchen")), gate)
+        self.refused("name-mismatch", "tools/call", self.turn(TURN_OFF, name=ent("light", "kitchen")), gate)
         self.assertEqual(gate.calls, 0)
 
     def test_the_ten_listed_refusals_and_more(self):
         cases = [
             # HassTurnOff with a light entity (name and domain of a light)
-            ("name-mismatch", self.turn("HassTurnOff", name=ent("light", "kitchen"), domain=["light"])),
-            ("name-mismatch", self.turn("HassTurnOff", name="Kitchen light", domain=["light"])),
-            ("domain-mismatch", self.turn("HassTurnOff", domain=["light"])),
+            ("name-mismatch", self.turn(TURN_OFF, name=ent("light", "kitchen"), domain=["light"])),
+            ("name-mismatch", self.turn(TURN_OFF, name="Kitchen light", domain=["light"])),
+            ("domain-mismatch", self.turn(TURN_OFF, domain=["light"])),
             # other tools
             ("tool-not-allowed", self.turn("HassLightSet")),
             ("tool-not-allowed", self.turn("HassSetPosition")),
@@ -380,14 +382,31 @@ class McpCases(GuardCase):
             ("tool-not-allowed", self.turn("GetLiveContext")),
             ("tool-not-allowed", self.turn("hassturnon")),
             ("tool-not-allowed", self.turn("HASSTURNON")),
-            ("tool-not-allowed", self.turn("HassTurnOn ")),
-            ("tool-not-allowed", self.turn(" HassTurnOn")),
-            ("tool-not-allowed", self.turn("HassTurnOn​")),
-            ("tool-not-allowed", self.turn("HassTurnОn")),  # Cyrillic O
+            ("tool-not-allowed", self.turn(TURN_ON + " ")),
+            ("tool-not-allowed", self.turn(" " + TURN_ON)),
+            ("tool-not-allowed", self.turn(TURN_ON + "\u200b")),
+            ("tool-not-allowed", self.turn(TURN_ON.replace("O", "\u041e", 1))),  # Cyrillic O
+            ("tool-not-allowed", self.turn(TURN_ON.upper())),
+            ("tool-not-allowed", self.turn(TURN_ON.lower())),
+            ("tool-not-allowed", self.turn(TURN_ON + "X")),
+            ("tool-not-allowed", self.turn(TURN_OFF + "X")),
+            ("tool-not-allowed", self.turn("X" + TURN_ON)),
+            ("tool-not-allowed", self.turn(TURN_ON[1:])),
+            ("tool-not-allowed", self.turn(TURN_ON.replace("__", "_"))),
+            ("tool-not-allowed", self.turn(TURN_ON.replace("__", "___"))),
+            ("tool-not-allowed", self.turn(TURN_ON.replace("__", "."))),
+            ("tool-not-allowed", self.turn(TURN_ON.replace("__", "/"))),
+            # another owner domain in front of the same intent
+            ("tool-not-allowed", self.turn("homeassistant__HassTurn" + "On")),
+            ("tool-not-allowed", self.turn("light__HassTurn" + "On")),
+            ("tool-not-allowed", self.turn("input_boolean__HassTurn" + "Off")),
+            # the bare names Home Assistant 2026.11 does not list are no longer accepted
+            ("tool-not-allowed", self.turn("HassTurn" + "On")),
+            ("tool-not-allowed", self.turn("HassTurn" + "Off")),
             ("tool-not-allowed", self.turn("Hass*")),
             ("tool-not-allowed", self.turn("*")),
             ("tool-not-allowed", self.turn("")),
-            ("tool-not-allowed", {"name": ["HassTurnOn"], "arguments": self.turn()["arguments"]}),
+            ("tool-not-allowed", {"name": [TURN_ON], "arguments": self.turn()["arguments"]}),
             ("tool-not-allowed", {"name": None, "arguments": self.turn()["arguments"]}),
             # name
             ("name-mismatch", self.turn(name=HELPER_NAME.upper())),
@@ -420,9 +439,9 @@ class McpCases(GuardCase):
             ("domain-mismatch", self.turn(domain=["switch"])),
             ("domain-mismatch", self.turn(domain=["lock"])),
             # missing and extra arguments
-            ("missing-domain", {"name": "HassTurnOn", "arguments": {"name": HELPER_NAME}}),
-            ("missing-name", {"name": "HassTurnOn", "arguments": {"domain": ["input_boolean"]}}),
-            ("missing-name", {"name": "HassTurnOn", "arguments": {}}),
+            ("missing-domain", {"name": TURN_ON, "arguments": {"name": HELPER_NAME}}),
+            ("missing-name", {"name": TURN_ON, "arguments": {"domain": ["input_boolean"]}}),
+            ("missing-name", {"name": TURN_ON, "arguments": {}}),
             ("extra-args", self.turn(area="*")),
             ("extra-args", self.turn(area="Kitchen")),
             ("extra-args", self.turn(floor="Ground")),
@@ -430,12 +449,12 @@ class McpCases(GuardCase):
             ("extra-args", self.turn(Name="other")),
             ("extra-args", self.turn(extra={"name": ent("light", "kitchen"), "domain": ["light"]})),
             ("extra-args", self.turn(brightness=100)),
-            ("extra-args", {"name": "HassTurnOn", "arguments": self.turn()["arguments"], "_meta": {}}),
-            ("missing-arguments", {"name": "HassTurnOn"}),
+            ("extra-args", {"name": TURN_ON, "arguments": self.turn()["arguments"], "_meta": {}}),
+            ("missing-arguments", {"name": TURN_ON}),
             ("missing-name", {"arguments": self.turn()["arguments"]}),
-            ("bad-args-type", {"name": "HassTurnOn", "arguments": [HELPER_NAME]}),
-            ("bad-args-type", {"name": "HassTurnOn", "arguments": HELPER_NAME}),
-            ("bad-args-type", {"name": "HassTurnOn", "arguments": None}),
+            ("bad-args-type", {"name": TURN_ON, "arguments": [HELPER_NAME]}),
+            ("bad-args-type", {"name": TURN_ON, "arguments": HELPER_NAME}),
+            ("bad-args-type", {"name": TURN_ON, "arguments": None}),
         ]
         self.assertGreaterEqual(len(cases), 10)
         for code, params in cases:
@@ -459,15 +478,15 @@ class McpCases(GuardCase):
             def __eq__(self, other):
                 return True
 
-        self.refused("bad-json-type", "tools/call", self.turn(Liar("HassTurnOn")))
+        self.refused("bad-json-type", "tools/call", self.turn(Liar(TURN_ON)))
         self.refused("bad-json-type", "tools/call", self.turn(name=Liar("x")))
         self.refused("bad-json-type", "tools/call", self.turn(name=Liar(HELPER_NAME)))
         self.refused("bad-json-type", "tools/call", self.turn(domain=[Liar("x")]))
         self.refused("bad-json-type", "tools/call", self.turn(domain=LiarList(["x"])))
-        self.refused("bad-json-type", "tools/call", {"name": "HassTurnOn", "arguments": LiarDict(
+        self.refused("bad-json-type", "tools/call", {"name": TURN_ON, "arguments": LiarDict(
             name=HELPER_NAME, domain=["input_boolean"])})
-        self.refused("bad-json-type", "tools/call", {Liar("name"): "HassTurnOn"})
-        self.refused("bad-json-type", "tools/call", {"name": b"HassTurnOn", "arguments": {}})
+        self.refused("bad-json-type", "tools/call", {Liar("name"): TURN_ON})
+        self.refused("bad-json-type", "tools/call", {"name": TURN_ON.encode(), "arguments": {}})
         self.refused("bad-name-type", Liar("tools/call"), {})
 
     def test_other_methods_and_names_are_refused(self):
@@ -532,15 +551,15 @@ class JsonRpcCases(GuardCase):
 
     def test_bypass_shapes(self):
         name = json.dumps(HELPER_NAME)
-        good = '{"name":"HassTurnOn","arguments":{"name":%s,"domain":["input_boolean"]}}' % name
+        good = '{"name":"intent__HassTurnOn","arguments":{"name":%s,"domain":["input_boolean"]}}' % name
         self.assertEqual(ha_guard.check_jsonrpc(
             '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":%s}' % good, self.env_,
             gate=self.ok), "helper")
         refusals = {
             "duplicate-key": [
                 '{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"tools/call","params":%s}' % good,
-                '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"HassTurnOn","name":"HassLightSet","arguments":{}}}',
-                '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"HassTurnOn","arguments":{"name":%s,"domain":["light"],"domain":["input_boolean"]}}}' % name,
+                '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"intent__HassTurnOn","name":"HassLightSet","arguments":{}}}',
+                '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"intent__HassTurnOn","arguments":{"name":%s,"domain":["light"],"domain":["input_boolean"]}}}' % name,
                 '{"jsonrpc":"2.0","id":1,"id":2,"method":"tools/list"}',
             ],
             "bad-json": ["{", "", "[1,", "{'a':1}"],
@@ -557,7 +576,7 @@ class JsonRpcCases(GuardCase):
                                    self.rpc(method="Tools/List"), self.rpc(method="conversation/process"),
                                    self.rpc(method="call_service"), self.rpc(method="notifications/evil", id=..., params=...)],
             "bad-args-type": [self.rpc(params=None), self.rpc(params=[]), self.rpc(params="x")],
-            "name-mismatch": [self.rpc(params=self.turn(name=ent("light", "kitchen"))), '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"HassTurnOn","arguments":{"name":"x","domain":["input_boolean"]}}}'],
+            "name-mismatch": [self.rpc(params=self.turn(name=ent("light", "kitchen"))), '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"intent__HassTurnOn","arguments":{"name":"x","domain":["input_boolean"]}}}'],
         }
         for code, messages in refusals.items():
             for message in messages:

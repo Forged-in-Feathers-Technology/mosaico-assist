@@ -11,12 +11,14 @@ Two independent paths reach `{HA_URL}/api/mcp/assist`:
            HTTP client passes every outbound request through ha_guard before it is sent.
   raw      stdlib JSON-RPC POSTs (Accept names application/json), so a client bug is
            distinguishable from a server refusal: initialize, notifications/initialized
-           (expect 202), tools/list, then exactly one HassTurnOn and one HassTurnOff for the
-           test helper, each inside ha_guard.state_guard.
+           (expect 202), tools/list. The helper pair (`listed-calls`: exactly one
+           intent__HassTurnOn and one intent__HassTurnOff for the test helper, each inside
+           ha_guard.state_guard) is a separate command.
 
 Safety (D-05 to D-08, T-01-60, T-01-61)
   * every outbound JSON-RPC message, on both paths, goes through ha_guard.check_jsonrpc first:
-    the only tools/call it lets through is HassTurnOn / HassTurnOff with arguments exactly
+    the only tools/call it lets through is intent__HassTurnOn / intent__HassTurnOff (the names
+    Home Assistant lists) with arguments exactly
     {"name": <helper name>, "domain": ["input_boolean"]}, after the exposure record check.
     GetLiveContext and every other tool name are refused and never reach the network;
   * tools/call is raw path only (see README): the client path stops after tools/list;
@@ -53,6 +55,10 @@ sys.path.insert(0, str(HERE.parents[1] / "common"))
 import ha_env  # noqa: E402
 import ha_guard  # noqa: E402
 
+TOOL_ON = "intent__HassTurnOn"     # as `tools/list` names them (owner domain, two underscores)
+TOOL_OFF = "intent__HassTurnOff"
+BARE_ON = "HassTurnOn"             # what the plan assumed; the server answers "not found"
+BARE_OFF = "HassTurnOff"
 ASSIST_PATH = "/api/mcp/assist"
 ADMIN_PATH = "/api/mcp"
 RUN_DIR_NAME = "run-0126"
@@ -480,31 +486,11 @@ def run_scheme(env, scheme, ev, *, gate=None):
     ev.facts[scheme + "_session_header"] = bool(session)
     if scheme == "http":
         listed_on, listed_off = listed_helper_tools(names)
-        ev.facts["listed_on_prefixed"] = bool(listed_on) and listed_on != "HassTurnOn"
-        ev.facts["listed_off_prefixed"] = bool(listed_off) and listed_off != "HassTurnOff"
-        if not (listed_on and listed_off):
-            raise ControlError("tools/list does not offer the helper actuators; no tools/call")
-        # What the guard says about the names the server really lists (no network).
-        for label, listed in (("on", listed_on), ("off", listed_off)):
-            try:
-                ha_guard.check_jsonrpc(helper_call_message(env, listed, 9), env, gate=gate)
-                ev.facts["guard_listed_" + label] = "allowed"
-            except ha_guard.Refused as refusal:
-                ev.facts["guard_listed_" + label] = "refused:" + refusal.code
-        if helper_state_of(env, scheme) != "off":
-            raise ControlError("the helper is not off at the start; no tools/call")
-        # The calls use the names the guard allows (the plain intent names). If the server
-        # lists only prefixed names this probes whether it also accepts the plain ones.
-        on = guarded_helper_call(env, scheme, "HassTurnOn", 5, ev=ev, name=prefix + "-tools_call-on.json")
-        off = guarded_helper_call(env, scheme, "HassTurnOff", 6, ev=ev, name=prefix + "-tools_call-off.json")
-        for label, answer in (("on", on), ("off", off)):
-            body = answer.get("body") if type(answer.get("body")) is dict else {}
-            result = body.get("result") if type(body.get("result")) is dict else {}
-            ev.facts["call_" + label] = {
-                "status": answer["status"], "rpc_error": "error" in body,
-                "rpc_error_code": (body.get("error") or {}).get("code") if type(body.get("error")) is dict else None,
-                "is_error": result.get("isError")}
-        ev.facts["calls"] = {"on_status": on["status"], "off_status": off["status"]}
+        ev.facts["listed_on"] = listed_on == TOOL_ON
+        ev.facts["listed_off"] = listed_off == TOOL_OFF
+        # What the guard says about the listed names and about the bare ones (no network).
+        for label, tool in (("on", TOOL_ON), ("off", TOOL_OFF), ("bare_on", BARE_ON), ("bare_off", BARE_OFF)):
+            ev.facts["guard_" + label] = guard_decision(env, tool, gate)
     return ev.facts
 
 
@@ -557,15 +543,7 @@ def host_run(env, *, directory=FIXTURE_DIR):
                 sorted(client["tools"]) == sorted(n for n in tool_names_from(ev, "http")))
             endpoint_probes(env, "http", ev)
         except ha_guard.StateDiffError as trip:
-            kept = run_dir() / "trip.json"
-            write_private(kept, json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                            "changed": list(trip.changed)}, sort_keys=True))
-            ev.save_private()
-            domains = {}
-            for entity in trip.changed:
-                domains[entity.partition(".")[0]] = domains.get(entity.partition(".")[0], 0) + 1
-            print("STATE TRIP at %s: %s; evidence kept under the run directory; nothing undone"
-                  % (time.strftime("%H:%M:%S"), ", ".join("%s x%d" % kv for kv in sorted(domains.items()))))
+            keep_trip(ev, trip)
             raise
         finally:
             with contextlib.suppress(Exception):
@@ -587,17 +565,24 @@ def tool_names_from(ev, scheme):
 def refusals(env, gate=None):
     """Forbidden calls through both paths. Returns [(label, code)]; raises if any is allowed.
     No request is sent: a refusal happens before the network."""
+    target = {"name": env.helper_name, "domain": [ha_guard.HELPER_DOMAIN]}
     cases = [
         ("live-context", request_message("tools/call", 1, {"name": "GetLiveContext", "arguments": {}})),
+        ("live-context-listed", request_message("tools/call", 1, {
+            "name": "homeassistant__GetLiveContext", "arguments": {}})),
+        ("bare-name", request_message("tools/call", 2, {"name": BARE_ON, "arguments": dict(target)})),
+        ("other-owner", request_message("tools/call", 2, {
+            "name": "light__HassTurnOn", "arguments": dict(target)})),
         ("other-tool", request_message("tools/call", 2, {
-            "name": "HassLightSet", "arguments": {"name": env.helper_name, "domain": ["input_boolean"]}})),
+            "name": "light__HassLightSet", "arguments": dict(target)})),
+        ("lookalike", request_message("tools/call", 2, {
+            "name": TOOL_ON + " ", "arguments": dict(target)})),
         ("other-name", request_message("tools/call", 3, {
-            "name": "HassTurnOn", "arguments": {"name": env.helper_name + "x", "domain": ["input_boolean"]}})),
+            "name": TOOL_ON, "arguments": dict(target, name=env.helper_name + "x")})),
         ("other-domain", request_message("tools/call", 4, {
-            "name": "HassTurnOn", "arguments": {"name": env.helper_name, "domain": ["light"]}})),
+            "name": TOOL_ON, "arguments": dict(target, domain=["light"])})),
         ("extra-args", request_message("tools/call", 5, {
-            "name": "HassTurnOn", "arguments": {"name": env.helper_name, "domain": ["input_boolean"],
-                                                "area": "x"}})),
+            "name": TOOL_ON, "arguments": dict(target, area="x")})),
         ("other-method", request_message("resources/read", 6, {"uri": "x"})),
     ]
     out = []
@@ -618,55 +603,88 @@ def make_guard_check(env, message, gate=None):
     ha_guard.check_jsonrpc(json.dumps(message), env, gate=gate)
 
 
+def guard_decision(env, tool, gate=None):
+    """"allowed" or the refusal code for a helper tools/call with this tool name (no network)."""
+    try:
+        ha_guard.check_jsonrpc(helper_call_message(env, tool, 9), env, gate=gate)
+    except ha_guard.Refused as refusal:
+        return "refused:" + refusal.code
+    return "allowed"
+
+
+def guard_fixture_record(env, gate=None):
+    """What the guard says about the listed and the bare names (codes only)."""
+    out = {}
+    for label, tool in (("on", TOOL_ON), ("off", TOOL_OFF), ("bare_on", BARE_ON), ("bare_off", BARE_OFF)):
+        decision = guard_decision(env, tool, gate)
+        out[label] = {"code": decision.split(":", 1)[1] if ":" in decision else decision}
+    return {"type": "mcp_step", "format": "guard", "kind": "guard_helper_names", "https": False,
+            "decision": out}
+
+
+def keep_trip(ev, trip):
+    """Keep the evidence of a state trip (private, mode 600), print kind and time, undo nothing."""
+    write_private(run_dir() / "trip.json", json.dumps(
+        {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "changed": list(trip.changed)}, sort_keys=True))
+    ev.save_private_as("steps-trip.jsonl")
+    domains = {}
+    for entity in trip.changed:
+        domains[entity.partition(".")[0]] = domains.get(entity.partition(".")[0], 0) + 1
+    print("STATE TRIP at %s: %s; evidence kept under the run directory; nothing undone"
+          % (time.strftime("%H:%M:%S"), ", ".join("%s x%d" % kv for kv in sorted(domains.items()))))
+
+
 def listed_calls(env, *, gate=None, directory=FIXTURE_DIR):
-    """The helper pair with the names the server lists (`intent__HassTurnOn` and Off), for the
-    day the guard accepts them. One HassTurnOn and one HassTurnOff, each inside state_guard.
-    Until then the guard refuses before any network use and this raises ha_guard.Refused."""
-    for tool_label in ("on", "off"):
-        listed = "intent__Hass" + ("TurnOn" if tool_label == "on" else "TurnOff")
-        ha_guard.check_jsonrpc(helper_call_message(env, listed, 9), env, gate=gate)  # may raise
+    """The helper pair with the names the server lists: one intent__HassTurnOn and one
+    intent__HassTurnOff, each inside state_guard, after the guard and the exposure record
+    agree (a refusal raises ha_guard.Refused before any network use). Stops at the first
+    unexpected state change and leaves everything as it is. Raises ControlError when the
+    helper does not end `off`."""
+    for tool in (TOOL_ON, TOOL_OFF):
+        ha_guard.check_jsonrpc(helper_call_message(env, tool, 9), env, gate=gate)  # may raise
     ev = Evidence(env)
     with ha_guard.acquire_lock(wait=120):
         init = raw_jsonrpc(env, "http", ASSIST_PATH, initialize_message(1), gate=gate)
         listing = raw_jsonrpc(env, "http", ASSIST_PATH, request_message("tools/list", 2), gate=gate)
-        on_name, off_name = listed_helper_tools(tool_names(listing))
-        if (on_name, off_name) != ("intent__HassTurnOn", "intent__HassTurnOff") or init["status"] != 200:
+        if (listed_helper_tools(tool_names(listing)) != (TOOL_ON, TOOL_OFF)) or init["status"] != 200:
             raise ControlError("the server does not list the expected helper actuators")
-        if helper_state_of(env, "http") != "off":
+        ev.facts["helper_start"] = helper_state_of(env, "http")
+        if ev.facts["helper_start"] != "off":
             raise ControlError("the helper is not off at the start; no tools/call")
         try:
-            guarded_helper_call(env, "http", on_name, 3, ev=ev, name="raw-http-tools_call-listed-on.json")
-            guarded_helper_call(env, "http", off_name, 4, ev=ev, name="raw-http-tools_call-listed-off.json")
+            for ident, (tool, label) in enumerate(((TOOL_ON, "on"), (TOOL_OFF, "off")), 3):
+                answer = guarded_helper_call(env, "http", tool, ident, ev=ev,
+                                             name="raw-http-tools_call-listed-%s.json" % label)
+                body = answer.get("body") if type(answer.get("body")) is dict else {}
+                result = body.get("result") if type(body.get("result")) is dict else {}
+                ev.facts["call_" + label] = {"status": answer["status"], "rpc_error": "error" in body,
+                                             "is_error": result.get("isError")}
+        except ha_guard.StateDiffError as trip:
+            keep_trip(ev, trip)
+            raise
         finally:
-            ev.facts["helper_end"] = helper_state_of(env, "http")
+            with contextlib.suppress(Exception):
+                ev.facts["helper_end"] = helper_state_of(env, "http")
     ev.save_private_as("steps-listed-calls.jsonl")
     ev.save_fixtures(directory)
+    if ev.facts.get("helper_end") != "off":
+        raise ControlError("the helper did not end off")
     return ev
 
 
-def guard_fixture_record(env, gate=None):
-    """What the guard says about the names the server lists (no network): the codes only."""
-    out = {}
-    for label, tool in (("on", "intent__HassTurnOn"), ("off", "intent__HassTurnOff")):
-        try:
-            ha_guard.check_jsonrpc(helper_call_message(env, tool, 9), env, gate=gate)
-            out[label] = {"code": "allowed"}
-        except ha_guard.Refused as refusal:
-            out[label] = {"code": refusal.code}
-    return {"type": "mcp_step", "format": "guard", "kind": "guard_listed_names", "https": False,
-            "decision": out}
-
-
 def rebuild_fixtures(env, directory=FIXTURE_DIR):
-    """Rewrite every fixture from the private record of the last run (no network)."""
-    path = run_dir() / "steps.jsonl"
+    """Rewrite every fixture from the private records of the runs (no network)."""
     deny = deny_values(env)
     count = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
-        item = json.loads(line)
-        write_fixture(Path(directory) / item["step"], decorate(item["record"]), env.helper_entity, deny)
-        count += 1
-    write_fixture(Path(directory) / "guard-listed-names.json", guard_fixture_record(env),
+    for name in ("steps.jsonl", "steps-listed-calls.jsonl"):
+        path = run_dir() / name
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            item = json.loads(line)
+            write_fixture(Path(directory) / item["step"], decorate(item["record"]), env.helper_entity, deny)
+            count += 1
+    write_fixture(Path(directory) / "guard-helper-names.json", guard_fixture_record(env),
                   env.helper_entity, deny)
     return count + 1
 

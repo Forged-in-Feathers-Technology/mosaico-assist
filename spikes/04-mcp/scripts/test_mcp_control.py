@@ -78,8 +78,8 @@ class FakeServer:
                               "capabilities": {"tools": {}},
                               "serverInfo": {"name": "fake", "version": "0"}}
                 elif method == "tools/list":
-                    result = {"tools": [{"name": "HassTurnOn", "inputSchema": {"type": "object"}},
-                                        {"name": "HassTurnOff", "inputSchema": {"type": "object"}}]}
+                    result = {"tools": [{"name": "intent__HassTurnOn", "inputSchema": {"type": "object"}},
+                                        {"name": "intent__HassTurnOff", "inputSchema": {"type": "object"}}]}
                 else:
                     self._reply(200, json.dumps({"jsonrpc": "2.0", "id": message["id"],
                                                  "error": {"code": -32601, "message": "no"}}).encode())
@@ -133,7 +133,7 @@ class RawPath(unittest.TestCase):
         self.assertEqual(init["status"], 200)
         self.assertEqual(mcp_control.result_of(init)["protocolVersion"], mcp_control.PROTOCOL_VERSION)
         self.assertEqual(note["status"], 202)
-        self.assertEqual(sorted(mcp_control.tool_names(listed)), ["HassTurnOff", "HassTurnOn"])
+        self.assertEqual(sorted(mcp_control.tool_names(listed)), ["intent__HassTurnOff", "intent__HassTurnOn"])
 
     def test_sse_answer_is_parsed(self):
         with FakeServer(reply_json=False) as fake:
@@ -169,7 +169,7 @@ class RawPath(unittest.TestCase):
             gate = ha_guard.ExposureGate(path=Path(tmp) / "none.json")
             with self.assertRaises(ha_guard.Refused) as ctx:
                 mcp_control.raw_jsonrpc(env, "http", mcp_control.ASSIST_PATH,
-                                        mcp_control.helper_call_message(env, "HassTurnOn", 5), gate=gate)
+                                        mcp_control.helper_call_message(env, mcp_control.TOOL_ON, 5), gate=gate)
             self.assertEqual(ctx.exception.code, "no-exposure")
             self.assertEqual(fake.received, [])
 
@@ -178,7 +178,7 @@ class RawPath(unittest.TestCase):
             env = make_env(fake.port)
             gate = make_gate(env, tmp)
             answer = mcp_control.raw_jsonrpc(env, "http", mcp_control.ASSIST_PATH,
-                                             mcp_control.helper_call_message(env, "HassTurnOn", 5),
+                                             mcp_control.helper_call_message(env, mcp_control.TOOL_ON, 5),
                                              gate=gate)
             self.assertEqual(answer["status"], 200)
             self.assertEqual(len(fake.received), 1)
@@ -195,6 +195,10 @@ class Refusals(unittest.TestCase):
             self.assertEqual(fake.received, [])
         for path in ("raw", "client"):
             self.assertEqual(got[path + ":live-context"], "tool-not-allowed")
+            self.assertEqual(got[path + ":live-context-listed"], "tool-not-allowed")
+            self.assertEqual(got[path + ":bare-name"], "tool-not-allowed")
+            self.assertEqual(got[path + ":other-owner"], "tool-not-allowed")
+            self.assertEqual(got[path + ":lookalike"], "tool-not-allowed")
             self.assertEqual(got[path + ":other-tool"], "tool-not-allowed")
             self.assertEqual(got[path + ":other-name"], "name-mismatch")
             self.assertEqual(got[path + ":other-domain"], "domain-mismatch")
@@ -214,13 +218,13 @@ class Refusals(unittest.TestCase):
 
 
 class ListedCalls(unittest.TestCase):
-    def test_listed_names_are_refused_by_the_guard_before_any_request(self):
+    def test_listed_calls_without_exposure_record_refuse_before_any_request(self):
         with FakeServer() as fake, tempfile.TemporaryDirectory() as tmp:
             env = make_env(fake.port)
-            gate = make_gate(env, tmp)
+            gate = ha_guard.ExposureGate(path=Path(tmp) / "none.json")
             with self.assertRaises(ha_guard.Refused) as ctx:
                 mcp_control.listed_calls(env, gate=gate, directory=tmp)
-            self.assertEqual(ctx.exception.code, "tool-not-allowed")
+            self.assertEqual(ctx.exception.code, "no-exposure")
             self.assertEqual(fake.received, [])
 
 
@@ -242,14 +246,17 @@ class Names(unittest.TestCase):
                          ("HassTurnOn", "HassTurnOff"))
         self.assertEqual(mcp_control.listed_helper_tools(["x__HassTurnOnX"]), (None, None))
 
-    def test_the_guard_refuses_the_prefixed_name_a_server_may_list(self):
+    def test_the_guard_allows_exactly_the_listed_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = make_env(1)
             gate = make_gate(env, tmp)
-            with self.assertRaises(ha_guard.Refused) as ctx:
-                ha_guard.check_jsonrpc(mcp_control.helper_call_message(env, "intent__HassTurnOn", 1),
-                                       env, gate=gate)
-            self.assertEqual(ctx.exception.code, "tool-not-allowed")
+            self.assertEqual(mcp_control.guard_decision(env, mcp_control.TOOL_ON, gate), "allowed")
+            self.assertEqual(mcp_control.guard_decision(env, mcp_control.TOOL_OFF, gate), "allowed")
+            for tool in (mcp_control.BARE_ON, mcp_control.BARE_OFF, mcp_control.TOOL_ON + " ",
+                         mcp_control.TOOL_ON + "X", "homeassistant__HassTurn" + "On",
+                         "light__HassTurn" + "Off"):
+                self.assertEqual(mcp_control.guard_decision(env, tool, gate),
+                                 "refused:tool-not-allowed", tool)
 
 
 @unittest.skipUnless(HAVE_MCP, "the mcp package is not installed (use .local/venv-ha)")
@@ -258,7 +265,7 @@ class ClientPath(unittest.TestCase):
         with FakeServer() as fake:
             env = make_env(fake.port)
             outcome = asyncio.run(mcp_control.handshake(env, "http", timeout=10))
-        self.assertEqual(sorted(outcome["tools"]), ["HassTurnOff", "HassTurnOn"])
+        self.assertEqual(sorted(outcome["tools"]), ["intent__HassTurnOff", "intent__HassTurnOn"])
         self.assertEqual(outcome["protocol_version"], mcp_control.PROTOCOL_VERSION)
         methods = [(m, o) for m, o in outcome["requests"]]
         self.assertTrue(all(o == "sent" for _m, o in methods))
