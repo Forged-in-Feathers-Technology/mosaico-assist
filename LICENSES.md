@@ -25,7 +25,10 @@ Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 - "Source headers also say" lists other SPDX identifiers found in the same component's files,
   so a mixed component is visible rather than summarised away.
 
-Espressif question status: not asked as of 2026-11-26 (the user, 2026-11-26: not asked yet; Espressif's stated aim for the Mosaico is broad developer access, which is a reason to expect a yes but is not an answer)
+Espressif question status: not asked as of 2026-11-26
+
+The user said on 2026-11-26 that Espressif has not been asked yet. Espressif's stated aim for the Mosaico is broad
+developer access, which is a reason to expect a yes but is not an answer.
 
 ## Locked components
 
