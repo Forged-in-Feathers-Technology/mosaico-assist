@@ -13,4 +13,4 @@ dependencies:
   esp-mosaico-bsp:
     git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
     path: components/esp-mosaico-bsp
-    version: bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a
+    version: bf64ec0

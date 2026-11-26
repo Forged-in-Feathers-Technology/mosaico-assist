@@ -61,11 +61,13 @@ spare blocks (read from the numbers above: the font alone leaves it 20 blocks (8
 
 ```
 tools/host/docker_build.sh LABEL --project spikes/06-wakeword/app          # LABEL is new each time
-python3 spikes/06-wakeword/scripts/make_system_image.py --esp-sr .local/build/LABEL/src/spikes/06-wakeword/app/managed_components/espressif__esp-sr --out .local/build/LABEL/system.bin --report .local/system-image.json
+python3 spikes/06-wakeword/scripts/make_system_image.py --out .local/build/LABEL/system.bin --report .local/system-image.json
 python3 spikes/_template/tools/package_spike_irisfw.py --build-dir .local/build/LABEL/src/build-ci --system-image .local/build/LABEL/system.bin --output .local/build/LABEL/spike-wake.irisfw
 python3 tools/board/guard.py check-manifest .local/build/LABEL/spike-wake.irisfw
 python3 tools/board/guard.py iris-update --bundle .local/build/LABEL/spike-wake.irisfw
 ```
+
+(`make_system_image.py` finds the esp-sr 2.6.1 component in the newest build under `.local/build` by itself; `--esp-sr DIR` names it.)
 
 The bundle has three components: the partition table (byte-identical to the board's, the vendor skips that
 write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Built here as label `wake-b`:
