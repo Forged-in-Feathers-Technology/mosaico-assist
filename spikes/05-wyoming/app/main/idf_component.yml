@@ -1,0 +1,7 @@
+## The two registry components ESP-Iris needs for USB (same pins as the product's
+## dependencies.lock, as in spikes/_template) plus mDNS at the version the product resolved.
+dependencies:
+  idf: ">=6.2"
+  espressif/esp_tinyusb: "==2.4.0"
+  espressif/tinyusb: "==0.21.0~6"
+  espressif/mdns: "==1.12.0"

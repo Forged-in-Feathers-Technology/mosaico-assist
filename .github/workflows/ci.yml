@@ -126,6 +126,13 @@ jobs:
           python3 -m unittest discover -s spikes/04-mcp/scripts -p 'test_push_config.py' \
             || { echo "::error title=Provisioning client tests failed::push_config sent without an accepted exposure record; the unittest output above names the case"; exit 1; }
 
+      # The Wyoming spike (plan 01-14): the device-side header parser and replies (the real C
+      # source compiled with the runner's gcc), including the refusal of oversized headers.
+      - name: Unit tests for the Wyoming spike wire parser (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/05-wyoming/app/host -p 'test_wyoming_proto_host.py' \
+            || { echo "::error title=Wyoming parser tests failed::the bounded header parser accepted an oversized or malformed header, or a reply changed shape; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \
