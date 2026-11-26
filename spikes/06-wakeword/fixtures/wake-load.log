@@ -1,0 +1,132 @@
+I (1065) ma_memprobe: MAMEM seq=0 t_us=76186 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32413812
+I (1300) app_recovery: boot state: running=main_app@0x00210000 configured=main_app@0x00210000
+I (3346) ma_memprobe: MAMEM seq=1 t_us=2356225 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32385148
+I (3684) wake: WAKE_LOAD system mounted total=3072000 used=3031040 free=40960
+I (3691) wake: WAKE_LOAD srmodel dir=wn10_hiesp file=_MODEL_INFO_ bytes=42
+I (3696) wake: WAKE_LOAD srmodel dir=wn10_hiesp file=wn10_data bytes=523104
+I (3702) wake: WAKE_LOAD srmodel dir=wn10_mosaico file=_MODEL_INFO_ bytes=47
+I (3707) wake: WAKE_LOAD srmodel dir=wn10_mosaico file=wn10_data bytes=803280
+Initializing models from path: /system/srmodel
+/system/srmodel/wn10_hiesp -> [[token]]
+/system/srmodel/wn10_mosaico -> [[token]]
+I (3735) wake: WAKE_LOAD srmodel init_ok path=/system/srmodel models=2 init_ms=27
+I (3735) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3740) wake: WAKE_LOAD srmodel model=wn10_mosaico info=wakenet10_tts4h12q16p2_mosaico_3_0.6149_0.6273
+I (3749) ma_memprobe: MAMEM seq=2 t_us=2759683 label=wake.models int_free=370191 int_largest=294912 dma_free=338223 dma_largest=294912 psram_free=32374012
+I (3762) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (3767) AFE_CONFIG: Set Second WakeNet Model: wn10_mosaico
+E (3773) WAKENET10: can not find model wn10_mosaico in sr_models
+E (3778) AFE: Failed to create WakeNet model data for model: wn10_mosaico
+E (3784) WAKENET10: can not find model wn10_hiesp in sr_models
+E (3790) AFE: Failed to create WakeNet model data for model: wn10_hiesp
+I (3796) AFE: AFE Version: (1MIC_V251128)
+I (3800) AFE: Input PCM Config: total 1 channels(1 microphone, 0 playback), sample rate:16000
+I (3808) AFE: AFE Pipeline: [input] -> |VAD(WebRTC)| -> [output]
+I (3814) wake: WAKE_LOAD afe created models=2 wn1=wn10_mosaico wn2=wn10_hiesp create_ms=41 chunk=512 channels=1
+I (3824) AFE: AFE Version: (1MIC_V251128)
+I (3828) AFE: Input PCM Config: total 1 channels(1 microphone, 0 playback), sample rate:16000
+I (3836) AFE: AFE Pipeline: [input] -> |VAD(WebRTC)| -> [output]
+I (3938) Adev_Codec: Open codec device OK
+I (3938) wake: WAKE_LOAD source=mic rate=16000 gain_db=42
+I (3938) ma_memprobe: MAMEM seq=3 t_us=2949198 label=wake.afe int_free=350591 int_largest=278528 dma_free=318623 dma_largest=278528 psram_free=32306976
+I (74049) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.6 frames=313
+I (84054) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.1 frames=313
+I (104094) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.4 frames=313
+I (114114) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.1 frames=313
+I (124020) wake: WAKE_RTS task=esp_iris run=780604 total=123030934
+I (124020) wake: WAKE_RTS task=main run=771099 total=123030934
+I (124025) wake: WAKE_RTS task=IDLE1 run=121974407 total=123030934
+I (124031) wake: WAKE_RTS task=IDLE0 run=121383326 total=123030934
+I (124037) wake: WAKE_RTS task=wake_fetch run=570048 total=123030934
+I (124043) wake: WAKE_RTS task=wake_feed run=230751 total=123030934
+I (124049) wake: WAKE_RTS task=Tmr Svc run=14 total=123030934
+I (124054) wake: WAKE_RTS task=esp_timer run=43013 total=123030934
+I (124060) wake: WAKE_RTS task=TinyUSB run=167627 total=123030934
+I (124066) wake: WAKE_RTS task=ipc0 run=61746 total=123030934
+I (124072) wake: WAKE_RTS task=ipc1 run=61843 total=123030934
+I (124119) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.1 frames=313
+I (134139) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.5 frames=313
+I (144159) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.2 frames=313
+I (154164) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.4 frames=313
+I (164184) wake: SPIKE_CPU window_ms=10020 detect_us_avg=145.8 frames=313
+I (174204) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.9 frames=313
+I (184077) wake: WAKE_RTS task=esp_iris run=1208242 total=183087859
+I (184077) wake: WAKE_RTS task=main run=828480 total=183087859
+I (184082) wake: WAKE_RTS task=IDLE1 run=181626865 total=183087859
+I (184088) wake: WAKE_RTS task=IDLE0 run=180957300 total=183087859
+I (184094) wake: WAKE_RTS task=wake_fetch run=854995 total=183087859
+I (184100) wake: WAKE_RTS task=wake_feed run=346523 total=183087859
+I (184106) wake: WAKE_RTS task=esp_timer run=43013 total=183087859
+I (184112) wake: WAKE_RTS task=ipc0 run=61746 total=183087859
+I (184117) wake: WAKE_RTS task=TinyUSB run=169314 total=183087859
+I (184123) wake: WAKE_RTS task=ipc1 run=61843 total=183087859
+I (184129) wake: WAKE_RTS task=Tmr Svc run=14 total=183087859
+I (184224) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.0 frames=313
+I (194229) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.6 frames=313
+I (204249) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.0 frames=313
+I (214269) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.4 frames=313
+I (224289) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.0 frames=313
+I (234294) wake: SPIKE_CPU window_ms=10004 detect_us_avg=145.9 frames=313
+I (244134) wake: WAKE_RTS task=esp_iris run=1636085 total=243144863
+I (244134) wake: WAKE_RTS task=main run=885948 total=243144863
+I (244139) wake: WAKE_RTS task=IDLE1 run=241279446 total=243144863
+I (244145) wake: WAKE_RTS task=IDLE0 run=240531040 total=243144863
+I (244151) wake: WAKE_RTS task=wake_fetch run=1139968 total=243144863
+I (244157) wake: WAKE_RTS task=wake_feed run=462217 total=243144863
+I (244163) wake: WAKE_RTS task=ipc0 run=61746 total=243144863
+I (244168) wake: WAKE_RTS task=ipc1 run=61843 total=243144863
+I (244174) wake: WAKE_RTS task=TinyUSB run=171021 total=243144863
+I (244180) wake: WAKE_RTS task=Tmr Svc run=14 total=243144863
+I (244185) wake: WAKE_RTS task=esp_timer run=43013 total=243144863
+I (244314) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.1 frames=313
+I (254334) wake: SPIKE_CPU window_ms=10020 detect_us_avg=145.7 frames=313
+I (264354) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.9 frames=313
+I (274359) wake: SPIKE_CPU window_ms=10005 detect_us_avg=145.9 frames=313
+I (284379) wake: SPIKE_CPU window_ms=10020 detect_us_avg=145.8 frames=313
+I (294399) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.8 frames=313
+I (304191) wake: WAKE_RTS task=esp_iris run=2063692 total=303201864
+I (304191) wake: WAKE_RTS task=main run=943501 total=303201864
+I (304196) wake: WAKE_RTS task=IDLE1 run=300932068 total=303201864
+I (304202) wake: WAKE_RTS task=IDLE0 run=300105270 total=303201864
+I (304208) wake: WAKE_RTS task=wake_fetch run=1424279 total=303201864
+I (304214) wake: WAKE_RTS task=wake_feed run=578209 total=303201864
+I (304220) wake: WAKE_RTS task=ipc1 run=61843 total=303201864
+I (304226) wake: WAKE_RTS task=Tmr Svc run=14 total=303201864
+I (304231) wake: WAKE_RTS task=TinyUSB run=172706 total=303201864
+I (304237) wake: WAKE_RTS task=esp_timer run=43013 total=303201864
+I (304243) wake: WAKE_RTS task=ipc0 run=61746 total=303201864
+I (304404) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.0 frames=313
+I (314424) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.1 frames=313
+I (324444) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.1 frames=313
+I (334464) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.8 frames=313
+I (344469) wake: SPIKE_CPU window_ms=10004 detect_us_avg=145.7 frames=313
+I (354489) wake: SPIKE_CPU window_ms=10020 detect_us_avg=145.5 frames=313
+I (364248) wake: WAKE_RTS task=esp_iris run=2491227 total=363258863
+I (364248) wake: WAKE_RTS task=main run=1001142 total=363258863
+I (364253) wake: WAKE_RTS task=IDLE1 run=360583860 total=363258863
+I (364259) wake: WAKE_RTS task=IDLE0 run=359679411 total=363258863
+I (364265) wake: WAKE_RTS task=wake_fetch run=1708823 total=363258863
+I (364271) wake: WAKE_RTS task=wake_feed run=694863 total=363258863
+I (364277) wake: WAKE_RTS task=Tmr Svc run=14 total=363258863
+I (364283) wake: WAKE_RTS task=esp_timer run=43013 total=363258863
+I (364289) wake: WAKE_RTS task=TinyUSB run=174399 total=363258863
+I (364294) wake: WAKE_RTS task=ipc0 run=61746 total=363258863
+I (364300) wake: WAKE_RTS task=ipc1 run=61843 total=363258863
+I (364509) wake: SPIKE_CPU window_ms=10019 detect_us_avg=146.2 frames=313
+I (374529) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.8 frames=313
+I (384534) wake: SPIKE_CPU window_ms=10005 detect_us_avg=146.0 frames=313
+I (394554) wake: SPIKE_CPU window_ms=10020 detect_us_avg=146.0 frames=313
+I (404574) wake: SPIKE_CPU window_ms=10019 detect_us_avg=145.9 frames=313
+I (414594) wake: SPIKE_CPU window_ms=10020 detect_us_avg=145.8 frames=313
+I (424305) wake: WAKE_RTS task=esp_iris run=2918592 total=423315862
+I (424305) wake: WAKE_RTS task=main run=1058868 total=423315862
+I (424310) wake: WAKE_RTS task=IDLE1 run=420235706 total=423315862
+I (424316) wake: WAKE_RTS task=IDLE0 run=419253524 total=423315862
+I (424322) wake: WAKE_RTS task=wake_fetch run=1993343 total=423315862
+I (424328) wake: WAKE_RTS task=wake_feed run=811613 total=423315862
+I (424334) wake: WAKE_RTS task=esp_timer run=43013 total=423315862
+I (424340) wake: WAKE_RTS task=ipc0 run=61746 total=423315862
+I (424346) wake: WAKE_RTS task=TinyUSB run=176078 total=423315862
+I (424351) wake: WAKE_RTS task=ipc1 run=61843 total=423315862
+I (424357) wake: WAKE_RTS task=Tmr Svc run=14 total=423315862
+I (424599) wake: SPIKE_CPU window_ms=10005 detect_us_avg=145.9 frames=313

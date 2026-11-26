@@ -1,0 +1,61 @@
+# Plan 01-15 task 2: CPU of the dual-model bench variant, quiet room, WakeNet NOT active
+# Board: Mosaico (esp32s31), spike_wakeword build wake-c, one boot, 2026-11-26.
+# IMPORTANT: in this run both WakeNet10 models failed to create inside the AFE (see wake-load.log:
+# 'can not find model ... in sr_models'), so the AFE pipeline was VAD(WebRTC) only. The numbers below are the
+# cost of feed+fetch with VAD and NO wake-word model. They are NOT the per-model WakeNet CPU the plan asks for.
+# Not measured: single-model variants (need a flash write, blocked for agents) and steady-audio windows (no speaker run).
+# cpu_pct = detect_us_avg / 32000 us frame period * 100 (percent of one core, fetch timing, upper bound).
+
+uptime_ms window_ms frames detect_us_avg cpu_pct
+74049 10019 313 146.6 0.458
+84054 10005 313 146.1 0.457
+104094 10019 313 146.4 0.458
+114114 10020 313 146.1 0.457
+124119 10005 313 146.1 0.457
+134139 10019 313 146.5 0.458
+144159 10019 313 146.2 0.457
+154164 10005 313 146.4 0.458
+164184 10020 313 145.8 0.456
+174204 10019 313 145.9 0.456
+184224 10020 313 146.0 0.456
+194229 10005 313 146.6 0.458
+204249 10020 313 146.0 0.456
+214269 10019 313 146.4 0.458
+224289 10020 313 146.0 0.456
+234294 10004 313 145.9 0.456
+244314 10019 313 146.1 0.457
+254334 10020 313 145.7 0.455
+264354 10019 313 145.9 0.456
+274359 10005 313 145.9 0.456
+284379 10020 313 145.8 0.456
+294399 10019 313 145.8 0.456
+304404 10005 313 146.0 0.456
+314424 10019 313 146.1 0.457
+324444 10020 313 146.1 0.457
+334464 10019 313 145.8 0.456
+344469 10004 313 145.7 0.455
+354489 10020 313 145.5 0.455
+364509 10019 313 146.2 0.457
+374529 10019 313 145.8 0.456
+384534 10005 313 146.0 0.456
+394554 10020 313 146.0 0.456
+404574 10019 313 145.9 0.456
+414594 10020 313 145.8 0.456
+424599 10005 313 145.9 0.456
+
+windows=35 min_pct=0.455 avg_pct=0.456 max_pct=0.458
+detect_us_avg min=145.5 avg=146.0 max=146.6
+
+# vTaskGetRunTimeStats (WAKE_RTS) deltas between total=123030934 us and total=423315862 us (300.3 s); percent of one core over wall time
+task delta_run_us pct_of_one_core
+IDLE0 297870198 99.196
+IDLE1 298261299 99.326
+TinyUSB 8451 0.003
+Tmr Svc 0 0.000
+esp_iris 2137988 0.712
+esp_timer 0 0.000
+ipc0 0 0.000
+ipc1 0 0.000
+main 287769 0.096
+wake_feed 580862 0.193
+wake_fetch 1423295 0.474

@@ -5,8 +5,9 @@ image, with no `model` partition (the retained layout has none), and what do two
 in space (A4, A11), CPU and memory? The scorer and prompt script are in `scripts/` (plan 01-24);
 the human bench is plan 01-16. DECISION.md is written after the board runs, not here.
 
-Status: **host side done, nothing has run on the board yet.** What follows the board runs
-(path-load answer, CPU table, MAMEM rows) is not in this file.
+Status: **board run done 2026-11-26 (wake-c on the Mosaico): path loading works, but WakeNet did not start.**
+Both models are found by path, then the AFE reports `can not find model wn10_mosaico in sr_models` (and the same
+for `wn10_hiesp`) and runs with VAD only, so no `WAKE` line is possible. Details under "Board results".
 
 ## What is here
 
@@ -86,12 +87,21 @@ python3 tools/board/guard.py iris-status      # expect Mosaico-Claw 0.8.1, firmw
 If the spike does not come up: `guard.py enter-vibe` (or AI button plus Reset, hardware), then the restore command
 above (the System Update runs from Vibe Mode).
 
-## Not known until the board runs
+## Board results (2026-11-26, build wake-c, one boot, fixtures in `fixtures/`)
 
-- Whether `esp_srmodel_init("/system/srmodel")` returns both models and the WakeNet loader then reads their
-  files by path (`WAKE_LOAD srmodel ...` lines). If it does not, the documented alternatives (esp-sr's packed
-  `srmodels.bin` through `srmodel_host_init`, which keeps the whole file in RAM) are not built yet.
-- Whether two models fit in one AFE (`WAKE_LOAD afe created` or `afe create_failed`).
-- Whether the BSP's microphone path opens at 16 kHz mono on this board, and that `wakenet_model_index` 1 and 2
-  map to `wn1` and `wn2` as printed by the `afe created` line (the scorer trusts `idx`).
-- The fetch-time CPU figure is an upper bound (it includes scheduling latency); `WAKE_RTS` is the second figure.
+| Question | Answer, from `fixtures/wake-load.log` |
+| --- | --- |
+| `esp_srmodel_init("/system/srmodel")` returns models by path? | **Yes**: `init_ok models=2 init_ms=27`; `wn10_hiesp` (`wn10_data` 523,104 bytes) and `wn10_mosaico` (803,280 bytes) with their `_MODEL_INFO_` strings read from the LittleFS |
+| System image on the board | mounted total=3,072,000 used=3,031,040 free=40,960 (matches the host fit) |
+| Both models in one AFE | AFE object created (`create_ms=41`, chunk 512 samples = 32 ms, 1 channel) **but WakeNet10 data creation failed for both models**: `E WAKENET10: can not find model wn10_mosaico in sr_models`, `E AFE: Failed to create WakeNet model data`; pipeline printed as `[input] -> VAD(WebRTC) -> [output]` |
+| Microphone | real: `WAKE_LOAD source=mic rate=16000 gain_db=42` (no synthetic fallback) |
+| `WAKE t_ms=` lines | **none**. The user said "Hi ESP" and "Mosaico" once each at about 1 m, but WakeNet was not in the pipeline; the early log lines were also overwritten in the 3000-row ring |
+| CPU (VAD only, quiet) | 35 windows of 10 s, `detect_us_avg` 145.5 to 146.6 us = 0.455 to 0.458 % of one core of the 32 ms frame; `vTaskGetRunTimeStats` over 300 s: wake_fetch 0.474 %, wake_feed 0.193 % (`fixtures/wake-cpu-dual-vad-only.txt`). **This is not the WakeNet cost.** |
+| Memory (MAMEM, `fixtures/wake-mamem.log`) | boot int_free 385,095; after models 370,191 (largest 294,912, dma largest 294,912); after AFE 350,591 (largest 278,528, dma largest 278,528), psram_free 32,306,976. The `wake.t60` mark was not captured (ring) |
+
+Cause, not yet established: `esp_srmodel_init` on a directory returns the list (esp-sr's SD-card style loader,
+`srmodel_sdcard_init`, which keeps it in a static), and `esp_srmodel_filter` finds both names, yet the WakeNet10 library
+reports the names missing from `sr_models`. The next step in the plan's own words is exactly one documented alternative
+(for instance `srmodel_host_init` on a packed `srmodels.bin`, which keeps the file in RAM), which needs a rebuild and a
+flash write. Not measured here: single-model variants and steady-audio windows (a flash write is blocked for agents,
+and no speaker run was made).
