@@ -13,7 +13,7 @@ for `wn10_hiesp`) and runs with VAD only, so no `WAKE` line is possible. Details
 
 | Path | Role |
 | --- | --- |
-| `app/` | the bench app on the `spikes/_template` skeleton: mounts `system` read-only at `/system`, calls `esp_srmodel_init("/system/srmodel")`, one AFE with both models (M channel, AEC off, VAD on, NS off, LOW_COST, mode 95), microphone from the BSP codec path (`bsp_audio_codec_microphone_init`, 16 kHz mono, 42 dB like the product), prints `WAKE`, `SPIKE_CPU` (every 10 s), `WAKE_LOAD`, `WAKE_RTS` (per-task run-time counters every 60 s) and MAMEM marks (`wake.start`, `wake.models`, `wake.afe`, `wake.t60`) |
+| `app/` | the bench app on the `spikes/_template` skeleton: mounts `system` read-only at `/system`, calls `srmodel_host_init("/system/srmodels.bin")` (run 2; run 1 used `esp_srmodel_init("/system/srmodel")`), one AFE with both models (M channel, AEC off, VAD on, NS off, LOW_COST, mode 95), microphone from the BSP codec path (`bsp_audio_codec_microphone_init`, 16 kHz mono, 42 dB like the product), prints `WAKE`, `SPIKE_CPU` (every 10 s), `WAKE_LOAD`, `WAKE_RTS` (per-task run-time counters every 60 s) and MAMEM marks (`wake.start`, `wake.models`, `wake.afe`, `wake.t60`) |
 | `scripts/make_system_image.py` | stages both models into a copy of the product's system tree in the layout of esp-sr's `movemodel.py` (`srmodel/<name>/wn10_data` and `_MODEL_INFO_`, the `p2` builds for esp32s31), builds the 3000K image the way the product build does, prints and records the fit |
 | `fixtures/system-image-report.json`, `fixtures/host-build.json` | the numbers below, from plan 01-15's host run |
 
@@ -71,8 +71,7 @@ python3 tools/board/guard.py iris-update --bundle .local/build/LABEL/spike-wake.
 (`make_system_image.py` finds the esp-sr 2.6.1 component in the newest build under `.local/build` by itself; `--esp-sr DIR` names it.)
 
 The bundle has three components: the partition table (byte-identical to the board's, the vendor skips that
-write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Built here as label `wake-c`:
-bundle 2,268,641 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
+write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Run 1 was label `wake-c` (loose files); run 2 is label `wake-d` (one packed `/srmodels.bin` made by esp-sr's `pack_model.py`, loaded by `srmodel_host_init` into PSRAM): spike tree + both leaves 65,536 bytes (16 blocks) free, bundle 2,268,234 bytes, `check-manifest` accepts it. Run 1 bundle: 2,268,641 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
 
 ## Restore the product
 
