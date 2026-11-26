@@ -4,11 +4,11 @@
     "file": "spike_wakeword.bin",
     "main_app_partition_bytes": 8192000,
     "offset": "0x210000",
-    "sha256": "b1272cb6"
+    "sha256": "eca21b02"
   },
-  "built_from_commit": "dc9dd60",
+  "built_from_commit": "9f7254a",
   "container": "espressif/idf release-v6.2 by digest (tools/host/docker_build.sh), IDF 2b10d1278a54, --project spikes/06-wakeword/app",
-  "label": "wake-b",
+  "label": "wake-c",
   "note": "sha256 values are the first 8 hex digits; the full values are in the local build directories",
   "plan": "01-15",
   "product_dependencies_lock_changed": false,
@@ -55,7 +55,7 @@
     "sha256": "8ec56b42"
   },
   "spike_bundle": {
-    "bytes": 2268639,
+    "bytes": 2268641,
     "components": [
       [
         "partition_table",
@@ -75,7 +75,7 @@
     ],
     "guard_check_manifest": "bundle manifest accepted",
     "release": "0.1.0",
-    "sha256": "c25d6340"
+    "sha256": "81d996ce"
   },
   "system_image": {
     "bytes": 3072000,

@@ -70,8 +70,8 @@ python3 tools/board/guard.py iris-update --bundle .local/build/LABEL/spike-wake.
 (`make_system_image.py` finds the esp-sr 2.6.1 component in the newest build under `.local/build` by itself; `--esp-sr DIR` names it.)
 
 The bundle has three components: the partition table (byte-identical to the board's, the vendor skips that
-write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Built here as label `wake-b`:
-bundle 2,268,639 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
+write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Built here as label `wake-c`:
+bundle 2,268,641 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
 
 ## Restore the product
 
