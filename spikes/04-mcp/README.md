@@ -13,12 +13,11 @@ token is recorded anywhere in this folder.
 | question | answer |
 | --- | --- |
 | Does the non-admin Assist endpoint work for the handshake and `tools/list`? | **Yes**, on both client paths (raw JSON-RPC and the PyPI `mcp` 2.3.0 client), identical results |
-| Did `tools/call` switch the helper from the host? | **No, not proven.** The server lists the actuators as `intent__HassTurnOn` and `intent__HassTurnOff`. `ha_guard` accepts only the bare names and was not edited, so it refuses the listed names. The bare names, which the guard does allow, were sent once each and the server answered "tool not found"; the helper did not change. See "The tool names" |
+| Did `tools/call` switch the helper from the host? | **Yes**, with the listed names. After the owner's decision ("allow intent names") the guard accepts exactly `intent__HassTurnOn` and `intent__HassTurnOff`. One On then one Off, each inside `state_guard` (131 watched entities): both HTTP 200, `isError` false, the helper went `off` to `on` to `off`, nothing else changed. The bare names, sent once each earlier, answered "tool not found" |
 | HTTPS | **Not run** (no HTTPS address is configured, by the user's choice). Not failed. No certificate, TLS version or cipher is claimed |
 
-So a device failure on `tools/list` is a client fault, not a server refusal. For `tools/call`
-the server side is not yet known to work for the helper: the one thing still needed is the guard
-accepting the listed names (a decision for the guard's owner, see "Next step").
+So a device failure on `tools/list` or on a helper `tools/call` with the listed names is a client
+fault, not a server refusal. A device client must use the names from `tools/list`.
 
 ## What was sent and what came back
 
@@ -33,8 +32,10 @@ same LAN. Every message passed `ha_guard.check_jsonrpc` before it was sent.
 | `tools/list`, `Accept: application/json` only | raw | 200 | 21.1 ms | the event-stream media type is not needed |
 | `tools/list`, no `MCP-Protocol-Version` header | raw | 200 | 22.8 ms | the header is not needed (stateless server) |
 | `initialize`, `notifications/initialized`, `tools/list` | mcp 2.3.0 client | 3 POSTs sent, all guarded | | protocol 2025-11-25; the same 20 tools as the raw path |
-| `tools/call` bare `HassTurnOn` for the helper | raw | 200 | 16.5 ms | result `isError` true |
-| `tools/call` bare `HassTurnOff` for the helper | raw | 200 | 13.0 ms | result `isError` true |
+| `tools/call` bare `HassTurnOn` for the helper (first run, before the guard decision) | raw | 200 | 16.5 ms | result `isError` true, "not found" |
+| `tools/call` bare `HassTurnOff` for the helper (same) | raw | 200 | 13.0 ms | result `isError` true, "not found" |
+| `tools/call` `intent__HassTurnOn` for the helper | raw | 200 | 16.5 ms | `isError` false; helper `off` to `on`, 0 others changed |
+| `tools/call` `intent__HassTurnOff` for the helper | raw | 200 | 26.4 ms | `isError` false; helper `on` to `off`, 0 others changed |
 | POST `initialize` to `/api/mcp` (non-Assist route) | raw | **200** | 5.8 ms | not the expected 403; see below |
 | GET `/api/mcp/assist` | raw | 405 | 3.7 ms | `text/plain`, body `405: Method Not Allowed`, `Allow: OPTIONS, POST` |
 | anything over HTTPS | | not run | | no HTTPS address |
@@ -47,7 +48,7 @@ an **empty** `serverInfo.version` (the string `""`), an icon list, and capabilit
 prompts and resources (all with `listChanged` false and no subscriptions). A device client must
 accept an empty version string.
 
-## The tool names (the finding that stops `tools/call`)
+## The tool names
 
 Home Assistant 2026.11.3 names every tool `<owning domain>__<IntentName>`:
 
@@ -66,8 +67,11 @@ Consequences:
    whose text is `Error calling tool: Tool "HassTurnOn" not found` (and the same for
    `HassTurnOff`). `state_guard` read 131 watched entities before and after each of the two
    calls: nothing changed, the helper stayed `off`.
-2. `ha_guard.HELPER_ACTUATORS` is `("HassTurnOn", "HassTurnOff")`, so for the listed names the
-   guard says `tool-not-allowed` (`fixtures/guard-listed-names.json`). It was not changed.
+2. `ha_guard.HELPER_ACTUATORS` is now exactly `("intent__HassTurnOn", "intent__HassTurnOff")`
+   (user decision 2026-11-25). Compared by equality only: no prefix, case or look-alike match;
+   the bare names, `homeassistant__HassTurnOn`, `intent__HassTurnOnX` and a trailing space are
+   refused (`fixtures/guard-helper-names.json`, `spikes/common/test_ha_common.py`). Arguments
+   must still be exactly the helper name and `["input_boolean"]`, after the exposure record.
 3. The device agent (plan 01-13 and later) must call tools by exactly the listed names, so it
    should take them from `tools/list`, not from a constant.
 
@@ -103,11 +107,12 @@ the plan allowed one probe and no tool calls there. If it matters, a single read
   arguments, another method) is refused with a fixed code on both paths before the network
   (`mcp_control.py refusals`, and `test_mcp_control.py`, which counts the requests a loopback
   server receives: zero).
-- Exactly two `tools/call` were made, both through the guard and the exposure record, each inside
-  `state_guard` (before and after reads of the watched domains: nothing but the helper may
-  change). No other entity changed; the helper was read `off` at the start and `off` at the end.
-- The client path never made a `tools/call`: its transport is covered by the hook, but one pair of
-  calls through the raw path is the evidence.
+- Four `tools/call` were made in total, all through the guard and the exposure record: the two
+  bare-name probes, then the one listed pair, each inside `state_guard` (nothing but the helper
+  may change). No other entity changed; the helper was read `off` at the start and `off` at the
+  end of each run.
+- The client path never made a `tools/call`: its transport is covered by the hook, but the pair
+  through the raw path is the evidence.
 - The token came from `ha_env` only. Raw bodies are under the local-only `run-0126` directory
   (mode 600, untracked); fixtures were scrubbed (default deny), checked again, and read in full.
   Their distinct string values are markers, enums, generic tool and domain names and the helper
@@ -115,12 +120,8 @@ the plan allowed one probe and no tool calls there. If it matters, a single read
 
 ## Next step
 
-Plan 01-13 (or the user) should decide whether `ha_guard.HELPER_ACTUATORS` may accept exactly
-`intent__HassTurnOn` and `intent__HassTurnOff` (nothing else changes: the arguments must still be
-exactly the helper name and `["input_boolean"]`, after the exposure record). With that one change
-`python spikes/04-mcp/scripts/mcp_control.py listed-calls` runs the helper pair with the listed
-names inside `state_guard` and writes two more fixtures. Until then the guard refuses it before
-any network use.
+Plan 01-13 owns the MCP decision (`DECISION.md` 04, FND-04 stays open) and the device leg. Not
+covered here: HTTPS, `tools/list` on `/api/mcp`, whether `tools/list` works without `initialize`.
 
 ## Files
 
@@ -128,10 +129,10 @@ any network use.
 | --- | --- |
 | `scripts/mcp_control.py` | the client: `handshake` (mcp client, guarded), `raw_jsonrpc` (raw, guarded), `host`, `refusals`, `listed-calls`, `fixtures` |
 | `scripts/test_mcp_control.py` | 16 tests against a loopback fake server (stdlib; the client-path cases need `.local/venv-ha`) |
-| `fixtures/raw-http-*.json` | initialize, notification, tools list (and its two variants), the two bare-name calls |
+| `fixtures/raw-http-*.json` | initialize, notification, tools list (and its two variants), the two bare-name probes and the two listed-name calls |
 | `fixtures/client-http-handshake_initialize_tools_list.json` | the mcp client's handshake |
 | `fixtures/endpoint-*.json` | the non-Assist route POST and the GET |
-| `fixtures/guard-listed-names.json` | the guard's decision on the listed names (codes only) |
+| `fixtures/guard-helper-names.json` | the guard's decision on the listed and the bare names (codes only) |
 
 Run (from the repository folder, with the Home Assistant virtual environment):
 
@@ -140,5 +141,5 @@ Run (from the repository folder, with the Home Assistant virtual environment):
 .local/venv-ha/bin/python spikes/04-mcp/scripts/mcp_control.py host
 ```
 
-`host` actuates only the helper and only after the exposure record check; do not run it twice in
-a row without a reason, it sends the bare-name pair again.
+`host` makes no `tools/call`; `listed-calls` actuates only the helper (one On, one Off) after the
+exposure record check.
