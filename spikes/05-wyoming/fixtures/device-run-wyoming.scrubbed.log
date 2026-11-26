@@ -1,0 +1,42 @@
+I (1025) ma_memprobe: MAMEM seq=0 t_us=75663 label=wyoming.boot int_free=401639 int_largest=319488 dma_free=369631 dma_largest=319488 psram_free=32595984
+I (3305) spike: SPIKE wyoming healthy err=0
+I (3306) ma_memprobe: MAMEM seq=1 t_us=2355699 label=wyoming.healthy int_free=393475 int_largest=319488 dma_free=361467 dma_largest=319488 psram_free=32567460
+I (3312) spike: SPIKE wyoming ready wyoming satellite spike
+I (3318) ma_memprobe: MAMEM seq=2 t_us=2367898 label=wyoming.wifi.pre int_free=393399 int_largest=319488 dma_free=361391 dma_largest=319488 psram_free=32567460
+I (5388) ma_memprobe: MAMEM seq=3 t_us=4438096 label=wyoming.wifi.post int_free=338491 int_largest=262144 dma_free=306483 dma_largest=262144 psram_free=32496536
+I (5398) spike: SPIKE wyoming wifi connected rssi=-58
+I (5403) ma_memprobe: MAMEM seq=4 t_us=4453381 label=wyoming.lis.pre int_free=338491 int_largest=262144 dma_free=306483 dma_largest=262144 psram_free=32496536
+I (5423) wyo: WYOSPIKE event=listening rx_type=- ms=4473 port=10700 mdns_err=0
+I (5430) ma_memprobe: MAMEM seq=5 t_us=4479787 label=wyoming.lis.post int_free=329083 int_largest=262144 dma_free=297075 dma_largest=262144 psram_free=32496120
+I (5443) spike: SPIKE wyoming server err=0
+I (6669) wyo: WYOSPIKE event=conn_open rx_type=- ms=5719 active=1 total=1
+I (6669) ma_memprobe: MAMEM seq=6 t_us=5719251 label=wyoming.conn int_free=328827 int_largest=262144 dma_free=296819 dma_largest=262144 psram_free=32493824
+I (6678) wyo: WYOSPIKE event=rx rx_type=describe ms=5728 n=1
+I (6689) wyo: WYOSPIKE event=conn_closed rx_type=- ms=5738 active=0
+I (421136) wyo: WYOSPIKE event=conn_open rx_type=- ms=420186 active=2 total=14
+I (421136) wyo: WYOSPIKE event=rx rx_type=describe ms=420186 n=16
+I (421149) wyo: WYOSPIKE event=conn_closed rx_type=- ms=420199 active=1
+I (425691) spike: SPIKE wyoming heartbeat n=14 up_ms=424740
+I (425691) wyo: WYOSPIKE event=stats rx_type=- ms=424740 active=1 conns=14 rej=0 refused=0 describe=16 ping=149 run=1 chunks=115
+I (425696) ma_memprobe: MAMEM seq=21 t_us=424746393 label=wyoming.hb int_free=322787 int_largest=253952 dma_free=290779 dma_largest=253952 psram_free=32494984
+I (427292) wyo: WYOSPIKE event=rx rx_type=ping ms=426342 n=150
+I (541058) wyo: WYOSPIKE event=conn_open rx_type=- ms=540107 active=2 total=18
+I (541058) wyo: WYOSPIKE event=rx rx_type=describe ms=540108 n=20
+I (541064) wyo: WYOSPIKE event=conn_closed rx_type=- ms=540114 active=1
+I (545767) spike: SPIKE wyoming heartbeat n=18 up_ms=544816
+I (545767) wyo: WYOSPIKE event=stats rx_type=- ms=544816 active=1 conns=18 rej=0 refused=0 describe=20 ping=207 run=1 chunks=115
+I (545772) ma_memprobe: MAMEM seq=25 t_us=544822395 label=wyoming.hb int_free=322787 int_largest=253952 dma_free=290779 dma_largest=253952 psram_free=32494964
+I (551402) wyo: WYOSPIKE event=rx rx_type=ping ms=550452 n=210
+I (571065) wyo: WYOSPIKE event=conn_open rx_type=- ms=570115 active=2 total=19
+I (571066) wyo: WYOSPIKE event=rx rx_type=describe ms=570115 n=21
+I (571119) wyo: WYOSPIKE event=conn_closed rx_type=- ms=570169 active=1
+I (575786) spike: SPIKE wyoming heartbeat n=19 up_ms=574835
+I (575786) wyo: WYOSPIKE event=stats rx_type=- ms=574835 active=1 conns=19 rej=0 refused=0 describe=21 ping=221 run=1 chunks=115
+I (575791) ma_memprobe: MAMEM seq=26 t_us=574841396 label=wyoming.hb int_free=322787 int_largest=253952 dma_free=290779 dma_largest=253952 psram_free=32494984
+I (583745) wyo: WYOSPIKE event=rx rx_type=ping ms=582794 n=225
+I (601052) wyo: WYOSPIKE event=conn_open rx_type=- ms=600102 active=2 total=20
+I (601053) wyo: WYOSPIKE event=rx rx_type=describe ms=600102 n=22
+I (601066) wyo: WYOSPIKE event=conn_closed rx_type=- ms=600116 active=1
+I (605805) spike: SPIKE wyoming heartbeat n=20 up_ms=604854
+I (605805) wyo: WYOSPIKE event=stats rx_type=- ms=604854 active=1 conns=20 rej=0 refused=0 describe=22 ping=235 run=1 chunks=115
+I (605810) ma_memprobe: MAMEM seq=27 t_us=604860389 label=wyoming.hb int_free=322787 int_largest=253952 dma_free=290779 dma_largest=253952 psram_free=32494984
