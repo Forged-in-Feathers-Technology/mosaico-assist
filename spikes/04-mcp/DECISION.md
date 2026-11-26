@@ -3,7 +3,7 @@ spike: 04-mcp
 requirement: FND-04
 status: GO-WITH-FALLBACK
 decided: 2026-11-25
-reason: the device completed initialize, tools/list and both helper calls over plain HTTP with a hand-written esp_http_client client; the mcp-c-sdk manager path never reached the network (app left its engine instance unset) and HTTPS was not run
+reason: device did initialize, tools/list and both helper calls over HTTP via esp_http_client; the mcp-c-sdk manager never sent (engine instance unset); HTTPS not run
 fallback: own JSON-RPC client over esp_http_client behind ha_list_tools and ha_call_tool (the measured path); REST backend only if that client later fails
 blocking: none
 affects_phases: [3]
