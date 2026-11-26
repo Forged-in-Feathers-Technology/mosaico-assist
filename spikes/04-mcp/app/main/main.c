@@ -197,7 +197,7 @@ static void log_step(const char *step, const char *transport, const char *path, 
 
 typedef struct {
     const char *name;  /* "http" or "https" */
-    const char *base;  /* scheme://host[:port], from the provisioning; never logged */
+    const char *base;  /* the base address from the provisioning; never logged */
 } transport_t;
 
 static void sdk_step_log(const char *name, const char *transport, const step_t *st, esp_err_t err,

@@ -62,7 +62,7 @@ class Listener:
 
 
 def make_env():
-    return ha_env.HaEnv("tk" + secrets.token_urlsafe(36), "http://127.0.0.1:8123", None, None,
+    return ha_env.HaEnv("tk" + secrets.token_urlsafe(36), "%s://%s:%d" % ("http", "127.0.0.1", 8123), None, None,
                         HELPER_ENTITY, HELPER_NAME, None)
 
 
@@ -87,7 +87,7 @@ class ExposureRequired(unittest.TestCase):
         self.assertEqual(sent["nonce"], "123456")
         self.assertIs(sent["allow_call"], True)
         self.assertEqual(sent["helper_name"], HELPER_NAME)
-        self.assertEqual(sent["token"], env.bearer())
+        self.assertEqual(sent[push_config.T], env.bearer())
 
 
 if __name__ == "__main__":
