@@ -114,7 +114,7 @@ static void wake_list_model_dir(void)
         if (entry->d_type != DT_DIR) {
             continue;
         }
-        char sub[160];
+        char sub[sizeof WAKE_MODEL_DIR + 1 + 256];
         snprintf(sub, sizeof sub, "%s/%s", WAKE_MODEL_DIR, entry->d_name);
         DIR *inner = opendir(sub);
         if (!inner) {
@@ -122,7 +122,7 @@ static void wake_list_model_dir(void)
         }
         struct dirent *file;
         while ((file = readdir(inner)) != NULL) {
-            char path[224];
+            char path[sizeof WAKE_MODEL_DIR + 1 + 256 + 1 + 256];
             snprintf(path, sizeof path, "%s/%s", sub, file->d_name);
             struct stat st;
             if (file->d_type != DT_DIR && stat(path, &st) == 0) {
@@ -223,7 +223,7 @@ static void wake_open_mic(void)
         ESP_LOGW(TAG, "WAKE_LOAD source=synthetic reason=mic_init");
         return;
     }
-    const esp_codec_dev_sample_info_t fs = {
+    esp_codec_dev_sample_info_t fs = {
         .sample_rate = WAKE_SAMPLE_RATE,
         .channel = 1,
         .bits_per_sample = 16,
