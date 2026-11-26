@@ -462,19 +462,19 @@ static void run_transport(const char *name, const char *base, const spike_config
     }
     const transport_t tp = {.name = name, .base = base};
     bool calls_ok = false;
-    const char *endpoint = ENDPOINT;
+    bool use_alt = false;
     for (int rep = 1; rep <= REPS; ++rep) {
-        const int alt = sdk_rep(&tp, cfg, rep, endpoint, &calls_ok);
-        if (alt != 0 && endpoint == ENDPOINT) {
+        const int alt = sdk_rep(&tp, cfg, rep, use_alt ? ENDPOINT_ALT : ENDPOINT, &calls_ok);
+        if (alt != 0 && !use_alt) {
             ESP_LOGW(TAG, "MCPSPIKE step=endpoint_alt transport=%s status=-1 ok=0 ms=0 body_bytes=0 try=leading_slash",
                      name);
-            endpoint = ENDPOINT_ALT; /* exactly one alternative, recorded; the repetition is redone */
+            use_alt = true; /* exactly one alternative, recorded; the repetition is redone */
             rep--;
         }
     }
     raw_pass(&tp, cfg, !calls_ok);
     ESP_LOGI(TAG, "MCPSPIKE step=transport_done transport=%s status=0 ok=%d ms=0 body_bytes=0 endpoint=%s jsonrpc_version_errors=%d",
-             name, calls_ok ? 1 : 0, endpoint == ENDPOINT ? "plain" : "alt", s_jsonrpc_version_errors);
+             name, calls_ok ? 1 : 0, use_alt ? "alt" : "plain", s_jsonrpc_version_errors);
 }
 
 /* -------------------------------------------------------------------------- self test */
