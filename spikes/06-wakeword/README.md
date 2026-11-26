@@ -1,0 +1,95 @@
+# Spike S6: wake word, the bench app and the SYSTEM image (plan 01-15)
+
+Question: can ESP-SR 2.6.1 load WakeNet models by filesystem path from the SYSTEM LittleFS
+image, with no `model` partition (the retained layout has none), and what do two models cost
+in space (A4, A11), CPU and memory? The scorer and prompt script are in `scripts/` (plan 01-24);
+the human bench is plan 01-16. DECISION.md is written after the board runs, not here.
+
+Status: **host side done, nothing has run on the board yet.** What follows the board runs
+(path-load answer, CPU table, MAMEM rows) is not in this file.
+
+## What is here
+
+| Path | Role |
+| --- | --- |
+| `app/` | the bench app on the `spikes/_template` skeleton: mounts `system` read-only at `/system`, calls `esp_srmodel_init("/system/srmodel")`, one AFE with both models (M channel, AEC off, VAD on, NS off, LOW_COST, mode 95), microphone from the BSP codec path (`bsp_audio_codec_microphone_init`, 16 kHz mono, 42 dB like the product), prints `WAKE`, `SPIKE_CPU` (every 10 s), `WAKE_LOAD`, `WAKE_RTS` (per-task run-time counters every 60 s) and MAMEM marks (`wake.start`, `wake.models`, `wake.afe`, `wake.t60`) |
+| `scripts/make_system_image.py` | stages both models into a copy of the product's system tree in the layout of esp-sr's `movemodel.py` (`srmodel/<name>/wn10_data` and `_MODEL_INFO_`, the `p2` builds for esp32s31), builds the 3000K image the way the product build does, prints and records the fit |
+| `fixtures/system-image-report.json`, `fixtures/host-build.json` | the numbers below, from plan 01-15's host run |
+
+Logging rules: one `WAKE t_ms=.. model=.. idx=.. frame_ms=..` line per wake event and nothing else about
+audio. Samples exist only in the buffer handed to the AFE; nothing is logged, stored or sent. If the microphone
+cannot be opened the app says so (`WAKE_LOAD source=synthetic reason=..`) and feeds low-level pseudo-random
+samples at the real frame rate, which tests the plumbing and the timing log but cannot wake a model.
+`-DWAKE_VARIANT=mosaico` or `hiesp` builds the single-model variants for plan 01-15 task 2.
+
+## The SYSTEM image (measured on the host, 2026-11-26)
+
+The system partition is 3000K = 3,072,000 bytes = 750 LittleFS blocks of 4096. The product's own tree
+(2,138,737 bytes) already uses **729 blocks**; rebuilt here with the product's recipe it reproduces that count
+exactly, so the numbers below are on the product's scale. Free: 21 blocks = **86,016 bytes**.
+
+| tree | fits | free bytes |
+| --- | --- | --- |
+| product tree alone | yes | 86,016 |
+| product tree + wn10_mosaico (803,327 bytes) | **no** | short by 737,280 |
+| product tree + wn10_hiesp (523,146 bytes) | **no** | short by 454,656 |
+| product tree + both | **no** | short by 1,269,760 |
+| spike tree (see below) + wn10_mosaico | yes | 573,440 |
+| spike tree + wn10_hiesp | yes | 856,064 |
+| spike tree + both | yes | **40,960 (10 blocks)** |
+
+So the models do not fit next to the product's SYSTEM content: Phase 2 must free at least 1.27 MB there (the
+Chinese UI font alone, 1.18 MB, is not enough for both models), move content, or ship one model.
+
+### What the spike image drops, and who depends on it
+
+The spike image is the product tree minus two entries: `fonts/NotoSansSC-Regular-sub.ttf` (1,182,444 bytes) and
+`.recovery/music/Canon.mp3` (120,393 bytes), plus both models. It is the smallest cut that fits both models with
+spare blocks (read from the numbers above: the font alone leaves it 20 blocks (81,920 bytes) short). Everything else is kept.
+
+- The spike app reads `/system/srmodel` and nothing else on that partition.
+- ESP-Iris, `esp_mosaico_boot`, `esp_mosaico_app_recovery` and the Vibe Mode firmware never open or read the
+  `system` partition: their partition lookups are `otadata`, `phy_init`, `sysmeta`, `coredump`, application
+  slots and the partition names the System Update plan carries; the update only writes it (grep over
+  `third-party/esp-mosaico-utils/{ESP-Iris,esp-mosaico-vibe-mode}`, 2026-11-26). Vibe Mode's own LittleFS is
+  on the SPI NAND (`app_storage`), not on this partition.
+- The product's `main_app` is not running while the spike is installed, so the font (used by its UI) and the
+  demo track (seeded from `.recovery`, UNKNOWN licence) are not needed. Restoring the product bundle rewrites the
+  whole partition, so both come back. The data in `/nand` is never touched.
+
+## Build, bundle, install
+
+```
+tools/host/docker_build.sh LABEL --project spikes/06-wakeword/app          # LABEL is new each time
+python3 spikes/06-wakeword/scripts/make_system_image.py --esp-sr .local/build/LABEL/src/spikes/06-wakeword/app/managed_components/espressif__esp-sr --out .local/build/LABEL/system.bin --report .local/system-image.json
+python3 spikes/_template/tools/package_spike_irisfw.py --build-dir .local/build/LABEL/src/build-ci --system-image .local/build/LABEL/system.bin --output .local/build/LABEL/spike-wake.irisfw
+python3 tools/board/guard.py check-manifest .local/build/LABEL/spike-wake.irisfw
+python3 tools/board/guard.py iris-update --bundle .local/build/LABEL/spike-wake.irisfw
+```
+
+The bundle has three components: the partition table (byte-identical to the board's, the vendor skips that
+write), `main_app` at 0x210000 and `system` at 0xd00000. `ui_apps` is not in it. Built here as label `wake-b`:
+bundle 2,268,639 bytes, `guard.py check-manifest` says `bundle manifest accepted`.
+
+## Restore the product
+
+The full product bundle of the memory-probe build (main_app, ui_apps, system; release 0.8.1; accepted by
+`check-manifest`) is the restore:
+
+```
+python3 tools/board/guard.py iris-update --bundle .local/build/baseline-probe-a/src/build-ci/Mosaico-Claw-system-update.irisfw
+python3 tools/board/guard.py iris-status      # expect Mosaico-Claw 0.8.1, firmware_mode normal, crash_count 0
+```
+
+If the spike does not come up: `guard.py enter-vibe` (or AI button plus Reset, hardware), then the restore command
+above (the System Update runs from Vibe Mode).
+
+## Not known until the board runs
+
+- Whether `esp_srmodel_init("/system/srmodel")` returns both models and the WakeNet loader then reads their
+  files by path (`WAKE_LOAD srmodel ...` lines). If it does not, the documented alternatives (esp-sr's packed
+  `srmodels.bin` through `srmodel_host_init`, which keeps the whole file in RAM) are not built yet.
+- Whether two models fit in one AFE (`WAKE_LOAD afe created` or `afe create_failed`).
+- Whether the BSP's microphone path opens at 16 kHz mono on this board, and that `wakenet_model_index` 1 and 2
+  map to `wn1` and `wn2` as printed by the `afe created` line (the scorer trusts `idx`).
+- The fetch-time CPU figure is an upper bound (it includes scheduling latency); `WAKE_RTS` is the second figure.
