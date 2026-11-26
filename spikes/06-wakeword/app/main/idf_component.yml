@@ -1,0 +1,16 @@
+## The two registry components ESP-Iris needs for USB (same pins as the product's
+## dependencies.lock, as in spikes/_template), plus what this spike adds:
+##  - esp-sr 2.6.1: the resolver result of plan 01-12 (spikes/01-resolver/DECISION.md); it resolves
+##    esp-dl 3.3.15 together with the face-detect pair, so the later phases stay compatible.
+##  - joltwallet/littlefs 1.22.3 and the esp-mosaico-bsp commit: the product's own pins. The BSP is used
+##    for bsp_audio_codec_microphone_init() only, the same ES8311 path the product captures from.
+dependencies:
+  idf: ">=6.2"
+  espressif/esp_tinyusb: "==2.4.0"
+  espressif/tinyusb: "==0.21.0~6"
+  espressif/esp-sr: "2.6.1"
+  joltwallet/littlefs: "1.22.3"
+  esp-mosaico-bsp:
+    git: https://github.com/esp-mosaico/esp-mosaico-bsp.git
+    path: components/esp-mosaico-bsp
+    version: bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a

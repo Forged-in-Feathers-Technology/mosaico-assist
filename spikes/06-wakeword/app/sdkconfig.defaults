@@ -1,0 +1,25 @@
+# Added on top of spikes/_template/sdkconfig.defaults (read first, see CMakeLists.txt).
+
+# ESP-SR: models are read from a directory (esp_srmodel_init with a path), not from a `model`
+# partition, which the retained layout does not have. This is the Kconfig switch that makes
+# esp_srmodel_init() take a path. The two model symbols only select what the esp-sr tooling would
+# pack; here they document the pair (make_system_image.py stages the same two files into the
+# SYSTEM image by hand).
+CONFIG_MODEL_IN_SDCARD=y
+CONFIG_SR_WN_WN10_MOSAICO=y
+CONFIG_SR_WN_WN10_HIESP=y
+
+# The BSP is used for the microphone and the codec only; the product turns the display off the same way.
+CONFIG_BSP_DISPLAY_ENABLE=n
+
+# The same LittleFS settings as the product (sdkconfig.defaults at the repository root), so that
+# the image built with block size 4096 and name length 255 mounts the way the product's does.
+CONFIG_LITTLEFS_MAX_PARTITIONS=3
+CONFIG_LITTLEFS_OBJ_NAME_LEN=255
+CONFIG_LITTLEFS_CACHE_SIZE=4096
+CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM=y
+
+# Per-task run-time statistics (vTaskGetRunTimeStats), recorded next to the fetch timing.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
