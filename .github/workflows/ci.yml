@@ -117,6 +117,15 @@ jobs:
           python3 -m unittest discover -s spikes/_template/tools -p 'test_package_spike_irisfw.py' \
             || { echo "::error title=Spike bundle packager tests failed::the application-only bundle script accepted a wrong offset, overwrote a file or added a component; the unittest output above names the case"; exit 1; }
 
+      # The MCP spike (plan 01-13): the device-side call gate (the real C source compiled with
+      # the runner's gcc) and the host provisioning client's exposure requirement.
+      - name: Unit tests for the MCP spike call gate and provisioning client (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/04-mcp/app/host -p 'test_mcp_policy_host.py' \
+            || { echo "::error title=MCP call gate tests failed::the device-side gate let a tool name other than the two listed helper actuators through, or built other arguments; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/04-mcp/scripts -p 'test_push_config.py' \
+            || { echo "::error title=Provisioning client tests failed::push_config sent without an accepted exposure record; the unittest output above names the case"; exit 1; }
+
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |
           python3 tools/ci/check_fork.py \
