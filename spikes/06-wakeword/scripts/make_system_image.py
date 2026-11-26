@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage the two WakeNet models into the SYSTEM LittleFS image and measure what is left (spike S6, plan 01-15).
 
-  make_system_image.py [--base-tree DIR] [--esp-sr DIR] [--drop REL ...] [--out FILE] [--report FILE]
+  make_system_image.py [--base-tree DIR] [--esp-sr DIR] [--drop REL ...] [--models NAME ...] [--out FILE] [--report FILE]
 
 The board's `system` partition is 3000K (0x2ee000 = 3072000 bytes of 4096-byte blocks). The product fills it:
 the tree it ships uses 729 of the 750 blocks. The models go into the tree as ONE packed file, `/srmodels.bin`,
@@ -17,6 +17,7 @@ What it does, in this order, and prints (the same numbers go to --report as JSON
      (or how far short it is);
   3. builds the spike image: the product tree minus the entries named by --drop (default: the two
      entries listed in DEFAULT_DROP) plus both models. It must fit with at least MIN_FREE_BLOCKS blocks spare.
+     --models NAME (repeatable) packs only the named model(s) into that image instead of both.
      --out writes that image (exactly the partition size, never overwritten).
 
 Nothing from the tree is deleted on disk: the tree is copied to a temporary directory first.
@@ -213,6 +214,7 @@ def run(args):
     if esp_sr_version(esp_sr) != ESP_SR_VERSION:
         raise Refused("%s is not esp-sr %s" % (esp_sr, ESP_SR_VERSION))
     drops = tuple(args.drop) if args.drop else DEFAULT_DROP
+    image_models = tuple(m for m in MODELS if m in (args.models or MODELS))
     littlefs = load_littlefs()
     report = {"schema": "wake-system-image/1", "fs_size": FS_SIZE, "block_size": BLOCK_SIZE, "name_max": NAME_MAX,
               "littlefs_python": littlefs.__version__, "esp_sr": ESP_SR_VERSION, "model_target": MODEL_TARGET}
@@ -246,7 +248,7 @@ def run(args):
             _say("spike tree + %s" % label, result)
             report["spike_tree"]["drop"] = staged["dropped"]
             report["spike_tree"][label] = _public(result)
-            if label == "both":
+            if names == image_models:
                 spike = result
         print("dropped from the product tree: %s"
               % ", ".join("%s (%d bytes)" % (d["path"], d["bytes"]) for d in report["spike_tree"]["drop"]))
@@ -277,6 +279,8 @@ def main(argv=None):
     parser.add_argument("--base-tree", help="the product's system_fs_image directory (default: baseline-probe-a)")
     parser.add_argument("--esp-sr", help="the espressif__esp-sr 2.6.1 component directory (default: found under .local/build)")
     parser.add_argument("--drop", action="append", metavar="REL", help="entry of the product tree to leave out (repeatable)")
+    parser.add_argument("--models", action="append", choices=MODELS, metavar="NAME",
+                        help="pack only this model into the spike image (repeatable; default: both)")
     parser.add_argument("--out", help="write the spike image here (3072000 bytes, never overwritten)")
     parser.add_argument("--report", help="write the numbers here as JSON")
     args = parser.parse_args(argv)

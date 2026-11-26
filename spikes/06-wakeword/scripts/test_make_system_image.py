@@ -65,6 +65,17 @@ class MakeSystemImage(unittest.TestCase):
             self.assertFalse((dest / "srmodel").exists())
             self.assertTrue(msi.measure(dest)["fits"])
 
+    def test_models_option_packs_one_model_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            base, esp_sr = fake_inputs(tmp, 100000, 100000)
+            image = tmp / "system.bin"
+            code, out, err = self.run_main(base, esp_sr, "--drop", "small.txt", "--models", "wn10_hiesp",
+                                           "--out", str(image))
+            self.assertEqual(code, 0, out + err)
+            self.assertTrue(image.exists())
+            self.assertIn(b"\x02" * 1000, image.read_bytes())
+
     def test_an_image_that_does_not_fit_is_refused_and_nothing_is_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

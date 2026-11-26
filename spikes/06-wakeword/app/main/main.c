@@ -2,7 +2,9 @@
 /*
  * Spike S6 (plan 01-15, FND-04, D-01, D-02): the wake-word bench app.
  *
- * Two ESP-SR WakeNet models (wn10_mosaico, wn10_hiesp) are loaded from ONE packed file,
+ * Run 3 builds the single-model variant (-DWAKE_VARIANT=hiesp) with a startup stage log, a 2 s heartbeat
+ * and a task watchdog that panics, to locate the hang of run 2. Otherwise two ESP-SR WakeNet models
+ * (wn10_mosaico, wn10_hiesp) are loaded from ONE packed file,
  * /system/srmodels.bin on the `system` LittleFS partition (srmodel_host_init reads it into PSRAM),
  * not from a `model` partition (the retained layout has none), and run side by side in one AFE (M channel, AEC off, VAD on, NS off, LOW_COST,
  * WakeNet mode 95). A build flag (-DWAKE_VARIANT=mosaico|hiesp) runs one model only.
@@ -33,6 +35,7 @@
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -49,6 +52,8 @@
 #define WAKE_RTS_PERIOD_MS 60000
 #define WAKE_MAX_MODELS 2
 #define WAKE_MAX_READ_ERRORS 5
+#define WAKE_STARTUP_BEAT_MS 2000   /* the startup heartbeat period (run 3: locate a hang) */
+#define WAKE_STARTUP_BEAT_END_MS 90000
 
 static const char *TAG = "wake";
 
@@ -67,6 +72,30 @@ typedef struct {
 } wake_ctx_t;
 
 static wake_ctx_t s_ctx;
+
+/* Where startup is right now; the heartbeat task prints it, so the last WAKE_HB line says where it stopped. */
+static const char *volatile s_stage = "boot";
+
+static void wake_stage(const char *stage)
+{
+    s_stage = stage;
+    ESP_LOGI(TAG, "WAKE_STAGE %s up_ms=%" PRId64, stage, esp_timer_get_time() / 1000);
+}
+
+/* Low priority (above idle only), started first: it keeps printing while startup blocks or spins. */
+static void startup_beat_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        const int64_t up_ms = esp_timer_get_time() / 1000;
+        ESP_LOGI(TAG, "WAKE_HB up_ms=%" PRId64 " stage=%s", up_ms, s_stage);
+        if (up_ms >= WAKE_STARTUP_BEAT_END_MS) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(WAKE_STARTUP_BEAT_MS));
+    }
+    vTaskDelete(NULL);
+}
 
 /* One wake event. The only line that says a model woke; no audio, no scores. */
 static void wake_log_event(int64_t t_us, const char *model, int idx, int frame_ms_x10)
@@ -165,10 +194,14 @@ static esp_err_t wake_create_afe(srmodel_list_t *models)
     cfg = afe_config_check(cfg);
     ESP_RETURN_ON_FALSE(cfg, ESP_FAIL, TAG, "afe_config_check failed");
 
+    wake_stage("afe_handle_from_config.before");
     s_ctx.afe = esp_afe_handle_from_config(cfg);
+    wake_stage("afe_handle_from_config.after");
     ESP_RETURN_ON_FALSE(s_ctx.afe, ESP_FAIL, TAG, "no AFE interface for this config");
     const int64_t t0 = esp_timer_get_time();
+    wake_stage("afe_create_from_config.before");
     s_ctx.data = s_ctx.afe->create_from_config(cfg);
+    wake_stage("afe_create_from_config.after");
     const int64_t ms = (esp_timer_get_time() - t0) / 1000;
     if (!s_ctx.data) {
         /* Two models in one AFE may not be possible: the plan's fallback is one image per model. */
@@ -330,12 +363,20 @@ static void wake_log_runtime_stats(void)
 
 esp_err_t wake_spike_start(void)
 {
+    /* The beat first, then the main task joins the task watchdog (panic on a miss, see sdkconfig.defaults):
+     * a blocked main task would never starve the idle tasks, so only its own subscription can catch it. */
+    xTaskCreate(startup_beat_task, "wake_beat", 3072, NULL, 1, NULL);
+    (void)esp_task_wdt_add(NULL);
+    wake_stage("mount");
     ESP_RETURN_ON_ERROR(wake_mount_system(), TAG, "system partition");
     wake_list_model_dir();
+    wake_stage("models");
     srmodel_list_t *models = wake_load_models();
     ESP_RETURN_ON_FALSE(models, ESP_ERR_NOT_FOUND, TAG, "no models by path");
     spike_mark("models");
+    wake_stage("afe");
     ESP_RETURN_ON_ERROR(wake_create_afe(models), TAG, "afe");
+    wake_stage("mic");
     wake_open_mic();
 
     ESP_RETURN_ON_FALSE(xTaskCreate(feed_task, "wake_feed", 4096, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG,
@@ -343,6 +384,7 @@ esp_err_t wake_spike_start(void)
     ESP_RETURN_ON_FALSE(xTaskCreate(fetch_task, "wake_fetch", 6144, NULL, 5, NULL) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "fetch task");
     spike_mark("afe");
+    wake_stage("running");
     return ESP_OK;
 }
 
@@ -351,6 +393,7 @@ void app_main(void)
     spike_base_start("wake");
     spike_log_step("ready", "wake-word spike, models by path");
     const esp_err_t err = wake_spike_start();
+    (void)esp_task_wdt_delete(NULL); /* startup is over, success or not: the watchdog must not fire in the idle loop */
     spike_log_step("start", "err=%d", (int)err);
 
     int64_t last_rts_ms = 0;

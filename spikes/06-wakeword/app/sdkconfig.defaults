@@ -22,3 +22,9 @@ CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM=y
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
+
+# Run 3 (hang hunt): a missed task watchdog panics, so the log gets a backtrace instead of silence. The main
+# task subscribes itself while it starts the AFE (main.c). 10 s, not the default 5, so that a slow but healthy
+# AFE creation is not mistaken for the hang (run 1 took 41 ms, run 2's models took 292 ms).
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
