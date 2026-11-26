@@ -147,3 +147,12 @@ files; every vendored file equals `vendor/SHA512SUMS`; the installer registers
 * The parts are those of the `memprobe-a` build of plan 01-09 (version 0.8.1). A newer build
   needs `make_manifest.py` re-run; `flasher_args.json` offsets are identical.
 * `guard.js` is defence in depth, not a safety property of the library.
+
+## Result of the human run (plan 01-17, 2026-11-26)
+
+The user flashed from this page. The chip was detected and the three parts were written; the system part took 20.099 s
+(3,072,000 bytes, 1,192,184 compressed). After "Hard resetting via RTS pin" the port was lost, the page stayed at "Wrapping up" and the
+board needed a power cycle before it enumerated again; then the normal UI came up. Vibe Mode 0.4.1 opened by the AI button and by
+software, and the partition table hash was unchanged. Decision: GO-WITH-FALLBACK, see `DECISION.md`; console text in
+`fixtures/console-tail.txt`; Vibe Mode evidence in `docs/evidence/vibe-mode/README.md`. Not captured: total flash time, the hash
+lines of the first two parts, the browser's name.
