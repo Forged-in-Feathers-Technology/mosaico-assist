@@ -1,0 +1,10 @@
+menu "Spike template"
+
+config SPIKE_TEMPLATE_PROVISION_DEMO
+    bool "Join Wi-Fi and open the provisioning window once after boot"
+    default y
+    help
+        Shows the provisioning exchange on the board with made-up values. A real spike
+        replaces main.c and calls spike_wait_config() when it needs its configuration.
+
+endmenu

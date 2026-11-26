@@ -27,11 +27,11 @@ builds on (D-12, D-16). `python3 tools/ci/check_decisions.py` checks it.
 
 | spike | status | fallback | reason |
 | --- | --- | --- | --- |
-| 01-resolver | pending | none | not yet decided |
-| 02-ui-stack | pending | none | not yet decided |
-| 03-ha-payloads | pending | none | not yet decided |
-| 04-mcp | pending | none | not yet decided |
-| 05-wyoming | pending | none | not yet decided |
-| 06-wakeword | pending | none | not yet decided |
-| 07-web-flasher | pending | none | not yet decided |
-| baseline | pending | none | not yet decided |
+| 01-resolver | GO | none | esp-sr 2.6.1 + human_face_detect 0.5.2 resolve on IDF 2b10d12 for esp32s31; the product lock gains four entries, none changes |
+| 02-ui-stack | GO-WITH-FALLBACK | native ma_* LVGL screens through the existing presenter with GSP enabled | neither GSP-off variant compiles from the pinned tree; keep GSP on and draw our own LVGL screens through the existing presenter (the fallback is not built yet) |
+| 03-ha-payloads | GO | none | Design B is the router: worst of 60 runs 420 ms against 2.5 s, A speech cancel unproven; the helper action payload is captured, with 2 whole runs per cell |
+| 04-mcp | GO-WITH-FALLBACK | own JSON-RPC client over esp_http_client behind ha_list_tools and ha_call_tool (the measured path); REST backend only if that client later fails | device did initialize, tools/list and both helper calls over HTTP via esp_http_client; the mcp-c-sdk manager never sent (engine instance unset); HTTPS not run |
+| 05-wyoming | GO | none | HA discovered the device across subnets, made the Assist satellite entity and kept the link; the wizard connectivity test failed, cause open |
+| 06-wakeword | NO-GO | push-to-talk on the AI button behind the wake-source interface (D-03) | three load routes on the board (path, packed with two models, packed with one) and none starts WakeNet under the fixed layout, so v1 uses push-to-talk |
+| 07-web-flasher | GO-WITH-FALLBACK | esptool command plus Iris system-update instructions | flash works and Vibe Mode survives, but the post-flash reset hung the page and the board needed a manual power cycle |
+| baseline | GO | none | both builds boot, Vibe Mode is entered and left by software, the RAM baseline is printed by the device twice (92 KB free, 31.7 KB largest block) |

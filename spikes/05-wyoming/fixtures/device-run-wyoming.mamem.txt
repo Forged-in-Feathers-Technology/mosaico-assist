@@ -1,0 +1,14 @@
+# MAMEM rows the host captured from the device log. Rows seq 7 to 20 (includes the run mark) and 22 to 24 were not captured: the retained log keeps only the last 3000 rows, mostly blank lines
+# d_* is the change from the previous kept row, so the heartbeat row at seq 21 is compared with seq 6
+seq  t_us       label              int_free  int_largest  dma_free  dma_largest  psram_free  d_int_free  d_int_largest  d_dma_free  d_dma_largest  d_psram_free
+0    75663      wyoming.boot       401639    319488       369631    319488       32595984    -           -              -           -              -
+1    2355699    wyoming.healthy    393475    319488       361467    319488       32567460    -8164       +0             -8164       +0             -28524
+2    2367898    wyoming.wifi.pre   393399    319488       361391    319488       32567460    -76         +0             -76         +0             +0
+3    4438096    wyoming.wifi.post  338491    262144       306483    262144       32496536    -54908      -57344         -54908      -57344         -70924
+4    4453381    wyoming.lis.pre    338491    262144       306483    262144       32496536    +0          +0             +0          +0             +0
+5    4479787    wyoming.lis.post   329083    262144       297075    262144       32496120    -9408       +0             -9408       +0             -416
+6    5719251    wyoming.conn       328827    262144       296819    262144       32493824    -256        +0             -256        +0             -2296
+21   424746393  wyoming.hb         322787    253952       290779    253952       32494984    -6040       -8192          -6040       -8192          +1160
+25   544822395  wyoming.hb         322787    253952       290779    253952       32494964    +0          +0             +0          +0             -20
+26   574841396  wyoming.hb         322787    253952       290779    253952       32494984    +0          +0             +0          +0             +20
+27   604860389  wyoming.hb         322787    253952       290779    253952       32494984    +0          +0             +0          +0             +0

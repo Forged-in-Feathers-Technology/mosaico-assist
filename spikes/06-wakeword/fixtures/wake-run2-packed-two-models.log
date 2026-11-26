@@ -1,0 +1,27 @@
+I (1067) ma_memprobe: MAMEM seq=0 t_us=76186 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32414068
+I (3347) ma_memprobe: MAMEM seq=1 t_us=2355232 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32385544
+I (3673) wake: WAKE_LOAD system mounted total=3072000 used=3006464 free=65536
+I (3674) wake: WAKE_LOAD srmodel file=/system/srmodels.bin bytes=1326709
+I (3970) MODEL_LOADER: Successfully load srmodels
+I (3970) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=2 init_ms=294
+I (3971) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3979) wake: WAKE_LOAD srmodel model=wn10_mosaico info=wakenet10_tts4h12q16p2_mosaico_3_0.6149_0.6273
+I (3988) ma_memprobe: MAMEM seq=2 t_us=2997103 label=wake.models int_free=370191 int_largest=303104 dma_free=338223 dma_largest=303104 psram_free=31030820
+I (4002) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (4006) AFE_CONFIG: Set Second WakeNet Model: wn10_mosaico
+I (1029) ma_memprobe: MAMEM seq=0 t_us=75752 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32414068
+I (3271) ma_memprobe: MAMEM seq=1 t_us=2316912 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32385544
+I (3593) wake: WAKE_LOAD system mounted total=3072000 used=3006464 free=65536
+I (3595) wake: WAKE_LOAD srmodel file=/system/srmodels.bin bytes=1326709
+I (3888) MODEL_LOADER: Successfully load srmodels
+I (3888) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=2 init_ms=292
+I (3889) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3898) wake: WAKE_LOAD srmodel model=wn10_mosaico info=wakenet10_tts4h12q16p2_mosaico_3_0.6149_0.6273
+I (3907) ma_memprobe: MAMEM seq=2 t_us=2953381 label=wake.models int_free=376455 int_largest=303104 dma_free=344487 dma_largest=303104 psram_free=31033004
+I (3921) AFE_CONFIG: Set WakeNet Model: wn10_hiesp
+I (3925) AFE_CONFIG: Set Second WakeNet Model: wn10_mosaico
+I (3271) ma_memprobe: MAMEM seq=1 t_us=2316916 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32385544
+I (3889) MODEL_LOADER: Successfully load srmodels
+I (3889) wake: WAKE_LOAD srmodel init_ok path=/system/srmodels.bin models=2 init_ms=293
+I (3890) wake: WAKE_LOAD srmodel model=wn10_hiesp info=wakenet10_tts4h12q8p2_hiesp_3_0.588_0.623
+I (3907) ma_memprobe: MAMEM seq=2 t_us=2953663 label=wake.models int_free=376455 int_largest=303104 dma_free=344487 dma_largest=303104 psram_free=31033004

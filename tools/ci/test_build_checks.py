@@ -442,6 +442,17 @@ class BuildInsideCases(TreeCase):
             text = (HERE.parent.parent / path).read_text(encoding="utf-8")
             self.assertNotIn("MA_BUILD_ROOT_FOR_TESTS", text, path)
 
+    def test_extra_idf_options_reach_the_build_but_not_the_board_manager_step(self):
+        # A -D option on a fresh tree makes the board manager bootstrap refuse to run
+        # (plans 01-12 and 01-23); the build step is where a build profile is read.
+        text = (HERE / "build_inside.sh").read_text(encoding="utf-8")
+        self.assertIn('logged idf.py -B "$build_abs" bmgr -c ./boards -b esp_mosaico', text)
+        self.assertIn('logged "${idf[@]}" build', text)
+        for line in text.splitlines():
+            if " bmgr " in line and not line.lstrip().startswith("#"):
+                self.assertNotIn("IDF_ARGS", line)
+                self.assertNotIn("${idf[@]}", line)
+
     def test_docker_build_runs_the_script_at_work(self):
         text = (HERE.parent / "host/docker_build.sh").read_text(encoding="utf-8")
         self.assertIn('--volume "$SRC:/work" --workdir /work', text)
@@ -889,6 +900,79 @@ class BuildInsideIrisCases(unittest.TestCase):
         self.assertNotIn("set +e", after_set_e, "errexit must be on again at the packaging step")
         self.assertNotIn("|| true", lines[index])
         self.assertNotIn("| tee", lines[index])
+
+
+class LockHonouredCases(unittest.TestCase):
+    """check_lock_honoured.sh and cm_seed.py (plan 01-18): the lock must not be re-solved."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def check(self, text, *args):
+        log = self.tmp / "build.log"
+        log.write_text(text, encoding="utf-8")
+        return run_script(HERE / "check_lock_honoured.sh", str(log), *args)
+
+    def test_a_clean_build_log_passes(self):
+        result = self.check("NOTE: Processing 143 dependencies:\n")
+        self.assertEqual(result.returncode, 0, combined(result))
+
+    def test_every_resolve_notice_fails(self):
+        for line in ("NOTE: Direct dependencies have changed, solving dependencies.",
+                     "NOTE: Dependencies lock doesn't exist, solving dependencies.",
+                     'NOTE: Optional dependency "x" of "y" is not present in the lock file, solving dependencies.'):
+            result = self.check(f"a\n{line}\nb\n")
+            self.assertEqual(result.returncode, 1, line)
+            self.assertIn("re-solved", combined(result))
+
+    def test_only_the_part_after_the_start_byte_counts(self):
+        bmgr = "NOTE: Dependencies lock doesn't exist, solving dependencies.\n"
+        result = self.check(bmgr + "NOTE: Processing 143 dependencies:\n", str(len(bmgr.encode())))
+        self.assertEqual(result.returncode, 0, combined(result))
+        self.assertEqual(self.check(bmgr, "0").returncode, 1)
+
+    def test_usage_errors_exit_2(self):
+        self.assertEqual(run_script(HERE / "check_lock_honoured.sh").returncode, 2)
+        self.assertEqual(self.check("x", "abc").returncode, 2)
+
+    def test_refresh_writes_only_the_keys_the_manifests_use(self):
+        manifest = self.tmp / "components/a/idf_component.yml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("dependencies:\n  b:\n    rules:\n      - if: $CONFIG{FOO} == True && $CONFIG{HIDDEN} == 1\n", encoding="utf-8")
+        unused = self.tmp / "spikes/s/idf_component.yml"
+        unused.parent.mkdir(parents=True)
+        unused.write_text("rules:\n  - if: $CONFIG{SPIKE_ONLY} == True\n", encoding="utf-8")
+        sdk = self.tmp / "sdkconfig.json"
+        sdk.write_text(json.dumps({"FOO": True, "UNRELATED": 5, "SPIKE_ONLY": True}), encoding="utf-8")
+        seed = self.tmp / "seed.json"
+        result = subprocess.run([sys.executable, "-I", str(HERE / "cm_seed.py"), "refresh", "--root", str(self.tmp),
+                                 "--seed", str(seed), "--sdkconfig-json", str(sdk)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, combined(result))
+        self.assertEqual(json.loads(seed.read_text(encoding="utf-8")), {"FOO": True})
+        self.assertIn("HIDDEN", result.stderr)
+
+    def test_the_committed_seed_covers_every_key_the_local_manifests_use(self):
+        sys.path.insert(0, str(HERE))
+        try:
+            import cm_seed
+        finally:
+            sys.path.pop(0)
+        seed = json.loads((HERE / "cm_seed_sdkconfig.json").read_text(encoding="utf-8"))
+        for key, users in cm_seed.referenced_keys(REPO).items():
+            if any(u.startswith(("main/", "components/")) for u in users):
+                self.assertIn(key, seed, f"{key} is used by {users[0]}: refresh tools/ci/cm_seed_sdkconfig.json")
+
+    def test_build_inside_seeds_before_the_build_and_checks_after_it(self):
+        text = (HERE / "build_inside.sh").read_text(encoding="utf-8")
+        code = [l.strip() for l in text.splitlines() if not l.strip().startswith("#")]
+        seed = next(i for i, l in enumerate(code) if "cm_seed_sdkconfig.json" in l and l.startswith("cp "))
+        build = next(i for i, l in enumerate(code) if l == 'logged "${idf[@]}" build' and i > seed)
+        check = next(i for i, l in enumerate(code) if "check_lock_honoured.sh" in l and l.startswith('"$ROOT'))
+        self.assertLess(seed, build)
+        self.assertLess(build, check)
+        self.assertIn('"$log" "$build_log_start"', code[check])
 
 
 if __name__ == "__main__":

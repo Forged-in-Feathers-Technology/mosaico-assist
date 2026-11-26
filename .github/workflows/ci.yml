@@ -78,6 +78,12 @@ jobs:
             || { echo "::error title=HA guard tests failed::a refusal of the Home Assistant guards or the token loader changed behaviour; the unittest output above names the case"; exit 1; }
           python3 -m unittest discover -s spikes/03-ha-payloads/scripts -p 'test_record_utterances.py' \
             || { echo "::error title=Recorder tests failed::the utterance recorder wrote outside .local/wav or kept a partial file; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/03-ha-payloads/scripts -p 'test_capture.py' \
+            || { echo "::error title=Capture tests failed::the payload capture sent a transcript that differs, fetched from another host, or wrote a fixture that was not whole; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/03-ha-payloads/scripts -p 'test_timing.py' \
+            || { echo "::error title=Timing rule tests failed::the 2.5 s boundary or the failed-run count of the router timing changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/04-mcp/scripts -p 'test_mcp_control.py' \
+            || { echo "::error title=MCP host control tests failed::a forbidden MCP call reached the network or a fixture held the token; the unittest output above names the case"; exit 1; }
 
       # The wake-word bench scorer (spike S6): standard library only, no board, no audio. Its
       # tests fail if a threshold of D-02 moves or if empty, partial, duplicated or mistimed data
@@ -86,6 +92,46 @@ jobs:
         run: |
           python3 -m unittest discover -s spikes/06-wakeword/scripts -p 'test_score.py' \
             || { echo "::error title=Wake-word scorer tests failed::a D-02 threshold, the matching window or a refusal of the wake-word scorer changed behaviour; the unittest output above names the case"; exit 1; }
+
+      # The web flasher update manifest (spike S7): standard library only, no board, no browser.
+      # Its tests fail if the manifest can name vibe_mode, bootloader, partition table, otadata, nvs
+      # or an erase, if the silent-erase default comes back, or if the page guard stops blocking
+      # eraseFlash (the guard cases skip where node is missing; ubuntu-latest has it).
+      - name: Unit tests for the web flasher manifest generator (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_manifest.py' \
+            || { echo "::error title=Web flasher manifest tests failed::the manifest generator or the erase guard of the update page changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_fetch_vendor.py' \
+            || { echo "::error title=Vendor fetch tests failed::the npm tarball check let a wrong integrity, a hostile member or an unlisted file through; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/07-web-flasher/scripts -p 'test_serve_and_check.py' \
+            || { echo "::error title=Served-artifact check tests failed::the check that compares served bytes with the built parts changed behaviour (the staged-directory cases skip on CI); the unittest output above names the case"; exit 1; }
+
+      # The one-shot provisioning parser of the spike template (plan 01-20): the real C source
+      # compiled with the runner's gcc and fed hostile lines. Its tests fail if a refusal leaves
+      # a value behind, a field is cut instead of refused, the nonce compare gets an early exit,
+      # or the line reader writes past its buffer.
+      - name: Unit tests for the spike template provisioning parser (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/_template/host -p 'test_spike_prov_host.py' \
+            || { echo "::error title=Provisioning parser tests failed::the bounded line reader, the strict JSON parser or the nonce check of spike_base changed behaviour; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/_template/tools -p 'test_package_spike_irisfw.py' \
+            || { echo "::error title=Spike bundle packager tests failed::the application-only bundle script accepted a wrong offset, overwrote a file or added a component; the unittest output above names the case"; exit 1; }
+
+      # The MCP spike (plan 01-13): the device-side call gate (the real C source compiled with
+      # the runner's gcc) and the host provisioning client's exposure requirement.
+      - name: Unit tests for the MCP spike call gate and provisioning client (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/04-mcp/app/host -p 'test_mcp_policy_host.py' \
+            || { echo "::error title=MCP call gate tests failed::the device-side gate let a tool name other than the two listed helper actuators through, or built other arguments; the unittest output above names the case"; exit 1; }
+          python3 -m unittest discover -s spikes/04-mcp/scripts -p 'test_push_config.py' \
+            || { echo "::error title=Provisioning client tests failed::push_config sent without an accepted exposure record; the unittest output above names the case"; exit 1; }
+
+      # The Wyoming spike (plan 01-14): the device-side header parser and replies (the real C
+      # source compiled with the runner's gcc), including the refusal of oversized headers.
+      - name: Unit tests for the Wyoming spike wire parser (spikes, stdlib only)
+        run: |
+          python3 -m unittest discover -s spikes/05-wyoming/app/host -p 'test_wyoming_proto_host.py' \
+            || { echo "::error title=Wyoming parser tests failed::the bounded header parser accepted an oversized or malformed header, or a reply changed shape; the unittest output above names the case"; exit 1; }
 
       - name: Fork discipline and pins (UPSTREAM.md)
         run: |

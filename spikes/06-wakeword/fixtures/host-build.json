@@ -1,0 +1,88 @@
+{
+  "app_image": {
+    "bytes": 1222080,
+    "file": "spike_wakeword.bin",
+    "main_app_partition_bytes": 8192000,
+    "offset": "0x210000",
+    "sha256": "eca21b02"
+  },
+  "built_from_commit": "9f7254a",
+  "container": "espressif/idf release-v6.2 by digest (tools/host/docker_build.sh), IDF 2b10d1278a54, --project spikes/06-wakeword/app",
+  "label": "wake-c",
+  "note": "sha256 values are the first 8 hex digits; the full values are in the local build directories",
+  "plan": "01-15",
+  "product_dependencies_lock_changed": false,
+  "resolved_dependencies": {
+    "count": 23,
+    "dl_fft": "0.8.0",
+    "esp-dl": "3.3.15",
+    "esp-mosaico-bsp": "bf64ec0",
+    "esp-sr": "2.6.1",
+    "esp_codec_dev": "1.6.2",
+    "esp_tinyusb": "2.4.0",
+    "idf": "6.2.0",
+    "littlefs": "1.22.3",
+    "tinyusb": "0.21.0~6"
+  },
+  "restore_bundle": {
+    "build": "baseline-probe-a",
+    "bytes": 6183065,
+    "components": [
+      [
+        "partition_table",
+        "0x8000",
+        4096
+      ],
+      [
+        "application",
+        "0x210000",
+        6913472
+      ],
+      [
+        "data (ui_apps)",
+        "0x9e0000",
+        3272464
+      ],
+      [
+        "data (system)",
+        "0xd00000",
+        3072000
+      ]
+    ],
+    "guard_check_manifest": "bundle manifest accepted",
+    "minimum_recovery_version": "0.2.0",
+    "release": "0.8.1",
+    "sha256": "8ec56b42"
+  },
+  "spike_bundle": {
+    "bytes": 2268641,
+    "components": [
+      [
+        "partition_table",
+        "0x8000",
+        4096
+      ],
+      [
+        "application",
+        "0x210000",
+        1222080
+      ],
+      [
+        "data (system)",
+        "0xd00000",
+        3072000
+      ]
+    ],
+    "guard_check_manifest": "bundle manifest accepted",
+    "release": "0.1.0",
+    "sha256": "81d996ce"
+  },
+  "system_image": {
+    "bytes": 3072000,
+    "free_blocks": 10,
+    "free_bytes": 40960,
+    "offset": "0xd00000",
+    "sha256": "f9cabf40",
+    "used_blocks": 740
+  }
+}

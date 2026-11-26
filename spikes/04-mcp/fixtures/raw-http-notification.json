@@ -1,0 +1,1 @@
+{"format": "raw-http", "https": false, "kind": "notification_initialized", "request": {"jsonrpc": "2.0", "method": "notifications/initialized"}, "response": {"body": null, "body_len": 0, "elapsed_ms": 2.9, "mime_type": null, "session_header": false, "sse": false, "status": 202}, "type": "mcp_step"}

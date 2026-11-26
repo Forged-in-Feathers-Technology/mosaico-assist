@@ -20,6 +20,9 @@
 #     -> check_patch_applied.sh
 #   - finish while dependencies.lock differs from the committed one
 #     -> check_lock_unchanged.sh
+#   - re-solve the registry versions during the build instead of honouring dependencies.lock
+#     (the component manager does so in its first, config-less pass unless it is given the
+#     sdkconfig seed tools/ci/cm_seed_sdkconfig.json) -> check_lock_honoured.sh, cm_seed.py
 #   - package the .irisfw with packages the build set does not pin: the vendor Iris tool's
 #     runtime set is a second hash-locked file (tools/ci/requirements-iris.lock) installed
 #     into an isolated directory for that one step -> package_iris.sh
@@ -35,7 +38,11 @@
 # the tree root) it builds that standalone project only: no board manager step, no
 # bundle; flasher_args.json and the app image are copied to BUILD_DIR/artifacts/.
 # Extra arguments after `--` are idf.py global options (for example
-# -DESP_MOSAICO_BUILD_PROFILE=FILE) and go before every idf.py subcommand.
+# -DESP_MOSAICO_BUILD_PROFILE=FILE). They go before `idf.py build` (and before the standalone
+# project's build), not before `idf.py bmgr`: on a fresh tree the board manager bootstrap
+# refuses to run when idf.py was given any -D option ("esp_board_manager is missing or failed to
+# load", measured in plans 01-12 and 01-23), and bmgr only generates board files, so no
+# configure-time option is lost. Without extra arguments nothing changes.
 #
 # MOSAICO_APP_PROJECT_ID is deliberately not passed: it is not defined anywhere under
 # third-party/esp-mosaico-utils at the pinned commit (searched when this was written),
@@ -149,7 +156,16 @@ else
     idf=(idf.py -B "$build_abs" "${IDF_ARGS[@]}")
     lock_file="$ROOT/dependencies.lock"
     echo "==> Board manager"
-    logged "${idf[@]}" bmgr -c ./boards -b esp_mosaico
+    logged idf.py -B "$build_abs" bmgr -c ./boards -b esp_mosaico
+    # The component manager's first pass of a configure runs before any sdkconfig exists and
+    # drops every `rules: if $CONFIG{...}` dependency, so it re-solves the registry versions
+    # and never honours dependencies.lock (plan 01-18). It reads <build dir>/config/sdkconfig.json
+    # when that file exists, so give it the values the manifests ask for; ESP-IDF's kconfig
+    # step overwrites the file. Why and how to refresh: tools/ci/cm_seed.py. Only for the
+    # product, whose lock is committed and checked.
+    mkdir -p "$build_abs/config"
+    cp "$ROOT/tools/ci/cm_seed_sdkconfig.json" "$build_abs/config/sdkconfig.json"
+    build_log_start="$(wc -c < "$log")"
     echo "==> Build"
     logged "${idf[@]}" build
 fi
@@ -166,6 +182,8 @@ if [[ -n "$PROJECT_DIR" ]]; then
     echo "build_inside: standalone project; its lock ($PROJECT_DIR/dependencies.lock) is not checked here"
 elif git cat-file -e HEAD:dependencies.lock 2> /dev/null; then
     "$ROOT/tools/ci/check_lock_unchanged.sh"
+    echo "==> Check: dependencies.lock honoured (no re-solve)"
+    "$ROOT/tools/ci/check_lock_honoured.sh" "$log" "$build_log_start"
 else
     echo "::warning::build_inside: no committed dependencies.lock yet; this build wrote one. Commit it before any build is compared (FND-02)."
 fi

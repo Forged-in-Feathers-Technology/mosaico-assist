@@ -1,0 +1,11 @@
+# ninja -k 0 all in the same build tree: every compile failure
+FAILED: [code=1] esp-idf/app_claw/CMakeFiles/__idf_app_claw.dir/app_claw.c.obj 
+FAILED: [code=1] esp-idf/system_ui/CMakeFiles/__idf_system_ui.dir/src/system_ui.c.obj 
+components/app_claw/app_claw.c:597:10: error: 'system_ui_callbacks_t' has no member named 'on_app_exit_swipe'
+components/app_claw/app_claw.c:597:30: error: excess elements in struct initializer [-Werror]
+third-party/esp-claw/components/common/system_ui/src/system_ui.c:22:8: error: unknown type name 'display_service_touch_observer_handle_t'; did you mean 'display_service_touch_observer_cb_t'?
+third-party/esp-claw/components/common/system_ui/src/system_ui.c:397:31: error: 'DISPLAY_SERVICE_TOUCH_OBSERVER_INVALID' undeclared (first use in this function)
+third-party/esp-claw/components/common/system_ui/src/system_ui.c:398:23: error: implicit declaration of function 'display_service_add_touch_observer'; did you mean 'display_service_set_touch_observer'? [-Wimplicit-function-declaration]
+third-party/esp-claw/components/common/system_ui/src/system_ui.c:439:36: error: 'DISPLAY_SERVICE_TOUCH_OBSERVER_INVALID' undeclared (first use in this function)
+third-party/esp-claw/components/common/system_ui/src/system_ui.c:441:29: error: implicit declaration of function 'display_service_remove_touch_observer'; did you mean 'display_service_set_touch_observer'? [-Wimplicit-function-declaration]
+FAILED_COUNT=2

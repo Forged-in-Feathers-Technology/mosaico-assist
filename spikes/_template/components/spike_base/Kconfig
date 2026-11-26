@@ -1,0 +1,16 @@
+menu "Spike base"
+
+config SPIKE_WIFI_TIMEOUT_S
+    int "Seconds spike_wifi_start() waits for an address"
+    range 5 120
+    default 30
+
+config SPIKE_PROV_WINDOW_S
+    int "Seconds the provisioning listener stays open"
+    range 10 900
+    default 120
+    help
+        The window opens in spike_wait_config() and closes at the first accepted
+        configuration, after three connections, or when this time has passed.
+
+endmenu

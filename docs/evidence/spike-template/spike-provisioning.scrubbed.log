@@ -1,0 +1,6 @@
+I (3234) spike: SPIKE template ready
+I (4860) spike: SPIKE template wifi connected rssi=-61 ip=<ip>
+I (4867) spike: SPIKE template nonce <nonce> port=7777 seconds_left=119
+I (19266) spike: SPIKE template config refused status=7 attempt=1
+I (19285) spike: SPIKE template config received http=1 https=1 token=[[token]] ca=1 helper=1
+I (19285) spike: SPIKE template demo config accepted

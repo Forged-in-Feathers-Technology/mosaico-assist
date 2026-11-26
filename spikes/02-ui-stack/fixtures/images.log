@@ -1,0 +1,22 @@
+# images, product (baseline-probe-a) vs variant (ui-lvgl, build stopped at compile errors)
+baseline-probe-a mmap_build/ui_apps/ui_apps/ui_apps.bin 3272464 12d9c953
+ui-lvgl mmap_build/ui_apps/ui_apps/ui_apps.bin 3272464 12d9c953
+baseline-probe-a system.bin 3072000 42e3b651
+ui-lvgl system.bin 3072000 42e3b651
+baseline-probe-a partition_table/partition-table.bin 3072 07ec24c7
+ui-lvgl partition_table/partition-table.bin 3072 07ec24c7
+baseline-probe-a Mosaico-Claw.bin 6913472 72ce41b9
+ui-lvgl Mosaico-Claw.bin NOT PRODUCED
+# component static libraries that differ (bytes), product vs variant; the others in the variant list are built from the same sources
+< mosaic_ui/libmosaic_ui.a 7747716
+< network_provisioning_service/libnetwork_provisioning_service.a 91256
+> mosaic_ui/libmosaic_ui.a 7517696
+< wechat_binding_service/libwechat_binding_service.a 162666
+product asr_service/libasr_service.a 491360
+product cap_im_ai_create/libcap_im_ai_create.a 126270
+product display_service/libdisplay_service.a 809890
+product weather_service/libweather_service.a 357674
+variant asr_service/libasr_service.a 491360
+variant cap_im_ai_create/libcap_im_ai_create.a 126270
+variant display_service/libdisplay_service.a 809890
+variant weather_service/libweather_service.a 357674

@@ -1,0 +1,10 @@
+{
+  "source": "describe_client.py run by the orchestrator on the host PC against the board over the LAN (values as reported; the board address is not recorded)",
+  "script": "spikes/05-wyoming/scripts/describe_client.py",
+  "wyoming": "1.10.2",
+  "describe_round_trip_ms": [8.6, 3.7, 5.5],
+  "ping_round_trip_ms": 5.0,
+  "info_satellite_installed": true,
+  "info_satellite_name": "mosaico-spike-device",
+  "result": "PASS"
+}

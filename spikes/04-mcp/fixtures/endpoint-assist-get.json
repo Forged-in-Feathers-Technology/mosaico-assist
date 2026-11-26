@@ -1,0 +1,1 @@
+{"format": "raw-http", "https": false, "kind": "assist_route_get", "request": {"method": "get"}, "response": {"body": null, "body_len": 23, "elapsed_ms": 3.7, "mime_type": "text/plain", "session_header": false, "sse": false, "status": 405}, "type": "mcp_step"}

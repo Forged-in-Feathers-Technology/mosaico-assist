@@ -1,0 +1,18 @@
+# Added on top of spikes/_template/sdkconfig.defaults (read first, see CMakeLists.txt).
+
+# The built-in HTTP client transport is on by default; the server transport is left at its
+# default too (the product ships both), it is never started here.
+CONFIG_MCP_TRANSPORT_HTTP_CLIENT=y
+
+# TLS: the certificate bundle for a public CA, or the provisioned PEM for a private one.
+# Never an unverified connection (no insecure option exists in this build).
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# CONFIG_ESP_TLS_INSECURE is not set
+
+# The product turns this off for its WebSocket client; the spike has no such client and
+# the symbol is unknown here (a configure note, no effect). Redirects of the raw client are
+# disabled in main.c; the SDK transport does not copy the redirect fields of its config.
+CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=y
+
+# mbedTLS handshake plus the 11.6 KB tools/list answer parsed by cJSON run on the main task.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

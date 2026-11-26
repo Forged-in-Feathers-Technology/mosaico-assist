@@ -1,0 +1,13 @@
+I (1021) ma_memprobe: MAMEM seq=0 t_us=75577 label=template.boot int_free=398791 int_largest=311296 dma_free=366783 dma_largest=311296 psram_free=32634252
+I (3305) spike: SPIKE template healthy err=0
+I (3305) ma_memprobe: MAMEM seq=1 t_us=2359592 label=template.healthy int_free=390627 int_largest=311296 dma_free=358619 dma_largest=311296 psram_free=32605860
+I (3312) spike: SPIKE template ready
+I (3316) ma_memprobe: MAMEM seq=2 t_us=2369969 label=template.wifi.pre int_free=390551 int_largest=311296 dma_free=358543 dma_largest=311296 psram_free=32605860
+I (5425) ma_memprobe: MAMEM seq=3 t_us=4479500 label=template.wifi.post int_free=335679 int_largest=262144 dma_free=303671 dma_largest=262144 psram_free=32534288
+I (5435) spike: SPIKE template wifi connected rssi=-38 ip=<ip>
+I (5442) spike: SPIKE template nonce <nonce> port=7777 seconds_left=119
+I (10946) ma_memprobe: MAMEM seq=0 t_us=75577 label=template.boot int_free=398791 int_largest=311296 dma_free=366783 dma_largest=311296 psram_free=32634252
+I (10949) ma_memprobe: MAMEM seq=1 t_us=2359592 label=template.healthy int_free=390627 int_largest=311296 dma_free=358619 dma_largest=311296 psram_free=32605860
+I (10963) ma_memprobe: MAMEM seq=2 t_us=2369969 label=template.wifi.pre int_free=390551 int_largest=311296 dma_free=358543 dma_largest=311296 psram_free=32605860
+I (10977) ma_memprobe: MAMEM seq=3 t_us=4479500 label=template.wifi.post int_free=335679 int_largest=262144 dma_free=303671 dma_largest=262144 psram_free=32534288
+I (85528) spike: SPIKE template nonce <nonce> port=7777 seconds_left=39

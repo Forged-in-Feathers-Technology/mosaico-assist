@@ -1,0 +1,8 @@
+seq     t_us  label               int_free  d_int_free  int_largest  d_int_largest  dma_free  d_dma_free  dma_largest  d_dma_largest  psram_free  d_psram_free
+---  -------  ------------------  --------  ----------  -----------  -------------  --------  ----------  -----------  -------------  ----------  ------------
+  0    75577  template.boot         398791           -       311296              -    366783           -       311296              -    32634252             -
+  1  2359592  template.healthy      390627       -8164       311296             +0    358619       -8164       311296             +0    32605860        -28392
+  2  2369969  template.wifi.pre     390551         -76       311296             +0    358543         -76       311296             +0    32605860            +0
+  3  4479500  template.wifi.post    335679      -54872       262144         -49152    303671      -54872       262144         -49152    32534288        -71572
+
+4 rows, 4 repeated lines dropped

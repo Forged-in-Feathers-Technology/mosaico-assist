@@ -158,3 +158,29 @@ tree is at `/work` (the path `tools/host/docker_build.sh` mounts), and the CI `b
 copies its whole checkout, `.git` and submodules included, to `/work` and collects the
 records from there. The lock, the lock check and the other gates were not touched.
 
+
+## The lock was never honoured (plan 01-18)
+
+Run 45829637618 on fd2659c failed only at `check_lock_unchanged`: `espressif/esp_display_present`
+resolved to 1.2.3 (a new registry release) against 1.2.2 in the committed lock. The cause was
+older than the release: every build, local and CI, printed `Direct dependencies have changed,
+solving dependencies.` for `/work/dependencies.lock` (and two more notices that re-solve), so
+the lock was never read as a constraint.
+
+Mechanism (idf-component-manager 3.1.2 in ESP-IDF 6.2 `build.cmake`/`project.cmake`): the first
+component-manager pass of a configure has no sdkconfig, so every manifest dependency under
+`rules: - if: $CONFIG{...}` raises MissingKconfigError and counts as absent. Its set of direct
+dependencies is therefore smaller than the lock's (`is_solve_required`, dependencies.py), the
+manager re-solves, and only the direct requirements are pinned to the old solution: transitive
+registry components float to the newest release. Passes 2 and 3 re-solve again (the lock written
+by pass 1 lacks the gated dependencies).
+
+Fix, all project-owned: `tools/ci/build_inside.sh` writes `tools/ci/cm_seed_sdkconfig.json` (80
+`$CONFIG` keys the manifests use, values from the final sdkconfig.json) to
+`<build>/config/sdkconfig.json` before `idf.py build`. The manager loads that file in every pass
+once it exists (3.1.2 tests the string `--use_sdk_json=FALSE`, which is truthy), ESP-IDF's kconfig
+step overwrites it, and the firmware never sees it. `tools/ci/check_lock_honoured.sh` fails the
+build when the build output contains `solving dependencies`. When a manifest uses a new key or a
+value changes, that check fails and `tools/ci/cm_seed.py refresh` regenerates the seed.
+Measured before the fix: a reconfigure from the committed lock re-solved three times and wrote
+1.2.3. With the seed: no notice, 143 dependencies, lock unchanged.

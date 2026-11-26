@@ -59,7 +59,7 @@ PLANTED = {
     "usb_serial": "1c" + _hex("serial", 10),
     "transcript": "turn off the zephyr lantern " + _hex("say", 4),
 }
-HELPER = "input_boolean.mosaico_test"
+HELPER = "input_boolean.mosaico_test_lamp"
 
 
 def planted_surviving(output, skip=()):
@@ -98,13 +98,13 @@ def ha_payloads():
         {"jsonrpc": "2.0", "id": 3, "result": {"tools": [
             {"name": "HassTurnOn", "description": "Turns on " + PLANTED["friendly_name"] + " at " + PLANTED["ipv4"],
              "inputSchema": {"type": "object", "properties": {
-                 "name": {"type": "string", "enum": [PLANTED["friendly_name"], "Mosaico Test"]},
+                 "name": {"type": "string", "enum": [PLANTED["friendly_name"], "Mosaico Test Lamp"]},
                  "area": {"type": "string"}}}}]}},
         {"type": "auth", "access_token": PLANTED["jwt"], "ssid": PLANTED["wifi_ssid"],
          "password": PLANTED["wifi_psk"], "ip": PLANTED["ipv4"], "mac": PLANTED["mac"],
          "bssid": PLANTED["mac"], "serial": PLANTED["usb_serial"], "ipv6": PLANTED["ipv6"],
          "hdr": "Authorization: Bearer " + PLANTED["bearer_value"],
-         "state": {"input_boolean.mosaico_test": {"state": "on", "friendly_name": "Mosaico Test"},
+         "state": {"input_boolean.mosaico_test_lamp": {"state": "on", "friendly_name": "Mosaico Test Lamp"},
                    PLANTED["entity"]: {"state": "on"}}},
     ]
 
@@ -134,7 +134,7 @@ class GoldenHaJson(unittest.TestCase):
     def test_helper_survives_by_id_and_friendly_name(self):
         self.assertIn(HELPER, self.out_text)
         self.assertEqual(self.out[2]["target"]["entity_id"][1], HELPER)
-        self.assertIn('"friendly_name": "Mosaico Test"', self.out_text)
+        self.assertIn('"friendly_name": "Mosaico Test Lamp"', self.out_text)
 
     def test_structural_keys_and_enums_survive(self):
         ev = self.out[1]["event"]
@@ -320,7 +320,7 @@ class FalsePositives(unittest.TestCase):
         "integrity sha512-" + _b64("sri", 32) + _b64("sri2", 32) + "==",
         "https://github.com/espressif/esp-idf and https://home-assistant.io/integrations/",
         "calls time.monotonic() and update.json; see sensor.py and light.c",
-        "The helper is `input_boolean.mosaico_test`; netmask 255.255.255.0 on 127.0.0.1 and 0.0.0.0",
+        "The helper is `input_boolean.mosaico_test_lamp`; netmask 255.255.255.0 on 127.0.0.1 and 0.0.0.0",
         "Authorization: Bearer <token> and Bearer token authentication",
         "password: <token>  psk=[[token]]  ssid: [[ssid:1]]",
         "mac [[mac:1]] ip [[ip:2]] host [[host:1]] id [[id:3]] [[redacted:12]]",
@@ -365,6 +365,21 @@ class CheckGate(unittest.TestCase):
         good = run_cli("--check", scrubbed)
         self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
         self.assertEqual(planted_surviving(scrubbed.read_text()), [])
+
+    def test_the_default_helper_is_the_real_test_helper_and_nothing_else_survives(self):
+        # The id Home Assistant derives from the helper's name; --check and check_scrub use the
+        # default. The first guess (without the ending) is an ordinary entity id: it must fail.
+        self.assertEqual(scrub.DEFAULT_HELPER, "input_boolean.mosaico_test_lamp")
+        kept = self.dir / "kept.jsonl"
+        kept.write_text(json.dumps({"type": "result", "result": {"entity_id": scrub.DEFAULT_HELPER}}) + "\n")
+        self.assertEqual(run_cli("--check", kept).returncode, 0)
+        other = self.dir / "other.jsonl"
+        other.write_text(json.dumps({"type": "result", "result": {"entity_id": "input_boolean.mosaico_test"}}) + "\n")
+        self.assertEqual(run_cli("--check", other).returncode, 1)
+        for name in ("light.mosaico_test_lamp", "input_boolean.mosaico_test_lamp_2"):
+            third = self.dir / "third.jsonl"
+            third.write_text(json.dumps({"type": "result", "result": {"entity_id": name}}) + "\n")
+            self.assertEqual(run_cli("--check", third).returncode, 1, name)
 
     def test_check_never_prints_the_matched_value(self):
         raw = self.write_raw_jsonl()

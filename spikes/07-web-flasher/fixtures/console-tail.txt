@@ -1,0 +1,9 @@
+# Browser console, last lines of the 01-17 flash (user transcript, 2026-11-26), esp-web-tools 10.5.2 / esptool-js 0.7.1.
+# Only these lines were captured. The per-part "Hash of data verified" lines and the total flash time were not.
+Wrote 3072000 bytes (1192184 compressed) at 0xd00000 in 20.099 seconds.
+Leaving...
+Hard resetting via RTS pin...
+Unrecoverable serial port error: The device has been lost
+DISCONNECT
+Uncaught (in promise) NetworkError: Failed to execute 'open' on 'SerialPort'
+# The page stayed at "Wrapping up". The board did not enumerate on USB until the user power-cycled it.

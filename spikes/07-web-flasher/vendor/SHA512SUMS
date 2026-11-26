@@ -1,0 +1,39 @@
+# Vendored npm packages for the web flasher spike (plan 01-25).
+# Tarball lines: dist.integrity approved in plan 01-04 (tools/host/PACKAGES.md section 4).
+# File lines: sha512 of each file fetch_vendor.py copies out of the tarball.
+# Regenerate with: fetch_vendor.py --record --tarball-dir DIR
+sha512-i5qsHv1bnrb/9gmKEN7qIaDTMOMy6OctrgFVXStrU2s79erY2Z7IKydveNk0eDhQTarfwyR4eXspOUIF6kYawg==  esp-web-tools-10.5.2.tgz
+sha512-vw1isT5ROHgpRmMG3y6B81dceeZ7O1WhF1x05qFbAlH8N0N/pOQqODzJLA+36lCbOXCw06iA4CWctyrQQ7VeSA==  esptool-js-0.7.1.tgz
+sha512 dc6b68d13b8cf959644b935f1192b02c71aa7a5cf653bd43b4480fa89eec8d4d3f16a2278ec8c3b40ab1fdb233b3173a78fd83590d6f739e0c9e8ff56c282557  esp-web-tools-10.5.2 / LICENSE
+sha512 b5c5e542ab2b88475920546c2bd7738bc5c8bed681e34d19c2c424febbe1425cf4c3394469f59b69412f6810525e5f95fd178f8476ab8d076f726804068ca44e  esp-web-tools-10.5.2 / dist / flash.js
+sha512 ec5eb9a578da503781d28d02698abe92bb713d74ff72b078c1467b88f1db386aed1bcbe295025e9614241a4eeef5777f40cbb54012fac0cba3f7cc210c8e7158  esp-web-tools-10.5.2 / dist / install-dialog.js
+sha512 9fc3e716b8e48a5494caf35bd980c2ac4b60c983d8f340d15980080f0953062b1299224a70be71973ac05c96f749b67c5c736e48f2c1888c6ad6172fadb598c2  esp-web-tools-10.5.2 / dist / util / manifest.js
+sha512 2bc7baad49b139cefa55b78ed61e41cdb4e13c74ee6c9ccc4edeeafcaadb54ae62bb1b89532747d88226a4f3183a010484c3329b646ae4484545f473d5e4caac  esp-web-tools-10.5.2 / dist / web / cdc-acm-CgpHa-zp.js
+sha512 404af6eb1dd955ebbbbfa460191331091d8b2e9d88cb26bfeeabe1c8e97904468176297926dc76cd08d8f032008b969b2a5f0a1cc65a66b049b2de44c6aa4f0c  esp-web-tools-10.5.2 / dist / web / ch34x-O7hnS6Rn.js
+sha512 5f85f1285a7b968ca9f2e829a765de276abb5355655e6bd8cb14ecc7218868a8978a01175d7a90bf17d4369fdd9acbdbe1fed66d4dee606c0e18340e66e99263  esp-web-tools-10.5.2 / dist / web / cp210x-CD3hAcBr.js
+sha512 e194aceef71969d36de5e65c0f30108c4a926e78b2baf5d670f861039f527009dd980175ee18ba119ddc8c6352c52a9d0537b1d6d0f7dbdc1132304b6907a643  esp-web-tools-10.5.2 / dist / web / esp32-BlyKoTgy.js
+sha512 25d5141573431ee5c7af923e8e9072f178e20a562e5344e58eb19a3d8aac7f7535e03f87996878f6012893ae2dd67214d6a6e3d9577fdd539d878c3b7fc5416a  esp-web-tools-10.5.2 / dist / web / esp32c2-Bmu-jpVE.js
+sha512 b99d7c6d1100589e25f160990f2c995f57676c80f724397f6560fd13cb8efc2132cf537dbdeb16d54f279e95f9dca21bf9d502e8583b483e75a91350d839fe6d  esp-web-tools-10.5.2 / dist / web / esp32c3-81Rr-aQE.js
+sha512 f11ba87af3186a347984e56bb93de7f65268c0335adc72992806c2c502fbcfc995cc285066556679559c5ebf264f97fc1e348f0e6a46d26be0b39967d446f712  esp-web-tools-10.5.2 / dist / web / esp32c5-Bq6mXcb5.js
+sha512 7ac1f375564b293d4b2d54b30020ff8c8d03f6715e0a72adbbec3bb99546308f12e8b981cae1bb8d06627582834b5c99524af0156127ff7625e4990da8cb387f  esp-web-tools-10.5.2 / dist / web / esp32c6-yQoBKrxY.js
+sha512 e83935dc26f5834185440007dae43e24f089500aa5dff325fa0ad63934eee7951406350caed54382313f9c79e51e791bf571452d82eec087d85a15fd8839dcb8  esp-web-tools-10.5.2 / dist / web / esp32c61-DmDn041x.js
+sha512 5b3c2d416ace75dcc55a2672b79d23de785bce19829af1ab2c1bf5825b4fe2cc1f9ad6e45e6d201f7cb9b93b4e89e54dadc2536e383ee66c55ee00673fe61375  esp-web-tools-10.5.2 / dist / web / esp32h2-B8bZhHv5.js
+sha512 143f6baac25ba779f13b511e84f9872011389aaaa1264daeae604e003b20e781b06f4809c1a5574897f8fc2cf14f21f46657ea8f99010bf32e488129c6561752  esp-web-tools-10.5.2 / dist / web / esp32h4-KyNsS-mo.js
+sha512 8d264ba2f9f9baaf7accae1c52b301546b9dcda0eaede4400c1ca355bf2827142feecf6925b0c1015a1feebd13a4c11bf9897b1b2c05d8b853fb0272f3976600  esp-web-tools-10.5.2 / dist / web / esp32p4-o74i42i3.js
+sha512 78cc6b33ea6cc1b9622d0e9b68289487e496ce495b8d5147941c23d7d88c1135c03b00438be41307275dc0f7489c4394c75f797c574be4201a1ec764424c2347  esp-web-tools-10.5.2 / dist / web / esp32p4-rev1-DEdUM_9Q.js
+sha512 75ba06dffad54215747b2f1ab2cbcf0ac216537f8e57b6e94205daa6644260251ccb1c4355265adaa43708f0845b1b590b3f19273265ea65c42fe6ebfe82c41f  esp-web-tools-10.5.2 / dist / web / esp32s2-O1Tyu6IT.js
+sha512 bd3bd11b6f8908b17b1c78b33951f191edca2fea7e9318bdc460ea1227c0f55c7db5b44bd89c1251cafa707dd25b997fb7b6cb12f86e58f3ddc596859e42970a  esp-web-tools-10.5.2 / dist / web / esp32s3-WXxMoV8x.js
+sha512 a6d46c871358fb9b7b9bfc72190343356b7919ffe631369754d0769cd4ae1d102a70430d2aad901095f6fea24000317ff9eab300df94bd9c83b4404370904f1b  esp-web-tools-10.5.2 / dist / web / esp32s31-Ef8NLP2_.js
+sha512 ab598849a477e6b4fe12cfe58feb55cccc12f9679ea502f02d01112256e088746e24e74876634521d283ccbd975a413d6c7813733982274879abac1d3f391b25  esp-web-tools-10.5.2 / dist / web / esp8266-DsDItw_h.js
+sha512 bb3214da95785e0304ef695bb217a67aa2d36cdd60968d66136f05b6c4e39aaa65d336d0e3f55748f28f9c85850dd674fee9abd009c4fbc21162c60299ef6e7f  esp-web-tools-10.5.2 / dist / web / ftdi-E6n0R6W9.js
+sha512 11b531aef40215c659c5862d36a2df949b7d61e20a9857e9c093751c123c9fbcfd39e95b44ce8911f9b94da8f51b64c01c798e306c44e95367da7e6ad13af708  esp-web-tools-10.5.2 / dist / web / index-rScOpSrP.js
+sha512 1beaddce4e7dd429da7a3fa9e2f686ebfa6f7f9e9bcbe4443bb28dc552f7d3a473885948089ba2a8abc670891ca41ce23848a45a05fc0bc06966bd28dd3546d9  esp-web-tools-10.5.2 / dist / web / install-button.js
+sha512 ae3be0973302d6f895d5ff466e9358743b15ace2b2a28d43828e5126dcd6f735bde60592d81b22fd3305ec282c5979f23bb474bb64f9c4d386cc230dcde1c3aa  esp-web-tools-10.5.2 / dist / web / install-dialog-ChRWE6GU.js
+sha512 c48eaa28a6f723ad9932244ecdc128c3ecb005b6c3802b24471cb40e0f5e283a0c6fbb70d183256948b8372614ddc55aafd3d1ee94a55b29ed3583393113ea64  esp-web-tools-10.5.2 / dist / web / no-port-picked-DPUnbpty.js
+sha512 0e0a949209a225b803f0a7267cbcb053d5da5dcf3dce069d12397a71579375899123c062870ad3c57616b9862ac29214afc58f8bb9693266d9fcce9736b57266  esp-web-tools-10.5.2 / dist / web / port-3AmrEwYL.js
+sha512 371aea1f068237c7535ab97c9cf4caef47e1bd621e454df10bda79cbf02452fc89358edb694a88b57caac8acf55a31d03185118f528b8414b5f1a07472d1eaab  esp-web-tools-10.5.2 / dist / web / styles-BiOOVrm2.js
+sha512 fa300382cf965bd28196b362909a71f95e1c2f27bfcc846a3249941bf5f7e4a7a92607eab2d979fded6157876920e79e3cdb475611d1c3ee2369c51c230daad9  esp-web-tools-10.5.2 / package.json
+sha512 2c87131b2489976b0d5ccdf63bd454499d54276cf1454e8ff5b24dcffac3ef70e1ccfc33967dafb64464547cf84a8e5d1e63ac5dbdb4dad9147906985ce6b7f2  esptool-js-0.7.1 / LICENSE
+sha512 6bd0358715636de882f337372c692e1919ebe18be804c356733dd3b5d062522a9371c505fc91237fe4fa60a6822f5f333ba6ecaf36a7344f0bc42c9fd317f271  esptool-js-0.7.1 / lib / esploader.js
+sha512 f0b0ab4d662aec9a2b3eb2aa92d99778940abd9f86f6299edf4a870876a3fc9f4606698bc2d08481588365e1c31e85fdda3f1eb539a29ed430e05b560c663fee  esptool-js-0.7.1 / lib / targets / esp32s31.js
+sha512 a0dfaf444971597b63740f4526e28195e4354c7fa687d9c81f7d586096aeebcc5bdd1a647d21b4d54745febcd9a89b7d4c49207f27cf627b4197d30d3d40d7b0  esptool-js-0.7.1 / package.json

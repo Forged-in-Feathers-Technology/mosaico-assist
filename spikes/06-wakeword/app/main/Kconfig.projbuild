@@ -1,0 +1,34 @@
+menu "Wake-word spike"
+
+choice WAKE_SPIKE_VARIANT
+    prompt "Which WakeNet models run"
+    default WAKE_SPIKE_VARIANT_DUAL
+    help
+        The dual build runs both models in one AFE (the bench build). The single builds run one
+        model only, for the per-model CPU figure. Selected with -DWAKE_VARIANT=mosaico or hiesp.
+
+    config WAKE_SPIKE_VARIANT_DUAL
+        bool "wn10_mosaico and wn10_hiesp together"
+    config WAKE_SPIKE_VARIANT_MOSAICO
+        bool "wn10_mosaico only"
+    config WAKE_SPIKE_VARIANT_HIESP
+        bool "wn10_hiesp only"
+endchoice
+
+config WAKE_SPIKE_INPUT_GAIN_DB
+    int "Microphone gain in dB (0 keeps the codec default)"
+    default 42
+    range 0 42
+    help
+        The product's audio capture sets 42 dB after opening the codec (AUDIO_CAPTURE_INPUT_GAIN_DB_MAX),
+        so the bench uses the same.
+
+config WAKE_SPIKE_SYNTHETIC_ONLY
+    bool "Plumbing self-test: feed synthetic samples instead of the microphone"
+    default n
+    help
+        Feeds low-level pseudo-random samples at the real frame rate. It exercises the feed and
+        fetch plumbing and the timing log; it cannot wake a model. The app also falls back to this
+        when the microphone cannot be opened, and says so in the log.
+
+endmenu

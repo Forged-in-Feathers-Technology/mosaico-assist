@@ -18,7 +18,9 @@ only; no optional package is imported.
 
 What is allowed (everything else is refused, with a short code)
   MCP         initialize, notifications/initialized, notifications/cancelled, tools/list,
-              tools/call of HassTurnOn or HassTurnOff whose arguments are exactly
+              tools/call of intent__HassTurnOn or intent__HassTurnOff (the names Home Assistant
+              2026.11 lists: owner domain, two underscores, intent; the bare names are not
+              accepted) whose arguments are exactly
               {"name": <HA_HELPER_NAME, exact>, "domain": ["input_boolean"]}
   WebSocket   auth/current_user, get_config, ping, assist_pipeline/pipeline/list,
               assist_pipeline/pipeline/get, conversation/process, assist_pipeline/run
@@ -62,7 +64,8 @@ from pathlib import Path
 
 import ha_env
 
-HELPER_ACTUATORS = ("HassTurnOn", "HassTurnOff")
+# Exact strings, compared with `in` on a tuple of str: no prefix, case, space or look-alike match.
+HELPER_ACTUATORS = ("intent__HassTurnOn", "intent__HassTurnOff")
 HELPER_DOMAIN = "input_boolean"
 ACTUATION_CLASSES = ("helper", "none", "open")
 MAX_EXPOSURE_AGE_S = 24 * 3600

@@ -1,0 +1,103 @@
+{
+  "block_size": 4096,
+  "esp_sr": "2.6.1",
+  "fs_size": 3072000,
+  "image": {
+    "bytes": 3072000,
+    "file": "system.bin",
+    "sha256": "f9cabf40b4e9ff003879f9ae16ddfe5ee5df05bfb45997c08c7e4808d6e1e0d6"
+  },
+  "littlefs_python": "0.15.0",
+  "model_target": "esp32s31",
+  "name_max": 255,
+  "product_tree": {
+    "block_count": 750,
+    "fits": true,
+    "free_blocks": 21,
+    "free_bytes": 86016,
+    "matches_product_system_bin": true,
+    "tree_bytes": 2138737,
+    "used_blocks": 729,
+    "used_blocks_in_product_system_bin": 729
+  },
+  "schema": "wake-system-image/1",
+  "spike_image_ok": true,
+  "spike_tree": {
+    "both": {
+      "block_count": 750,
+      "fits": true,
+      "free_blocks": 10,
+      "free_bytes": 40960,
+      "tree_bytes": 2162373,
+      "used_blocks": 740
+    },
+    "drop": [
+      {
+        "bytes": 1182444,
+        "path": "fonts/NotoSansSC-Regular-sub.ttf"
+      },
+      {
+        "bytes": 120393,
+        "path": ".recovery/music/Canon.mp3"
+      }
+    ],
+    "wn10_hiesp": {
+      "block_count": 750,
+      "fits": true,
+      "free_blocks": 209,
+      "free_bytes": 856064,
+      "tree_bytes": 1359046,
+      "used_blocks": 541
+    },
+    "wn10_mosaico": {
+      "block_count": 750,
+      "fits": true,
+      "free_blocks": 140,
+      "free_bytes": 573440,
+      "tree_bytes": 1639227,
+      "used_blocks": 610
+    }
+  },
+  "unmodified_tree": {
+    "both": {
+      "block_count": 750,
+      "fits": false,
+      "free_blocks": -310,
+      "free_bytes": -1269760,
+      "model_bytes": {
+        "wn10_hiesp": 523146,
+        "wn10_mosaico": 803327
+      },
+      "needed_blocks": 1060,
+      "short_by_bytes": 1269760,
+      "tree_bytes": 3465210,
+      "used_blocks": null
+    },
+    "wn10_hiesp": {
+      "block_count": 750,
+      "fits": false,
+      "free_blocks": -111,
+      "free_bytes": -454656,
+      "model_bytes": {
+        "wn10_hiesp": 523146
+      },
+      "needed_blocks": 861,
+      "short_by_bytes": 454656,
+      "tree_bytes": 2661883,
+      "used_blocks": null
+    },
+    "wn10_mosaico": {
+      "block_count": 750,
+      "fits": false,
+      "free_blocks": -180,
+      "free_bytes": -737280,
+      "model_bytes": {
+        "wn10_mosaico": 803327
+      },
+      "needed_blocks": 930,
+      "short_by_bytes": 737280,
+      "tree_bytes": 2942064,
+      "used_blocks": null
+    }
+  }
+}

@@ -1,0 +1,5 @@
+# Spike 02-ui-stack (FND-04), second variant: no esp-gsp Mosaic UI and no vendor system UI.
+# LVGL, display_service and esp_lvgl_present stay in the build; no screen is started at boot.
+# Applied last (profile-native.cmake), so it wins over the board defaults.
+CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE=n
+CONFIG_APP_CLAW_SYSTEM_UI_ENABLE=n

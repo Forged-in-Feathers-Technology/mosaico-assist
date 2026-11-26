@@ -1,0 +1,6 @@
+# Added on top of spikes/_template/sdkconfig.defaults (read first, see CMakeLists.txt).
+#
+# The listener and the connection tasks use 6 KB stacks of their own, so the template's main
+# task stack (8 KB) is enough. mDNS runs with the component's defaults (its task and buffers
+# are part of what the memory marks measure).
+# No microphone, codec or audio-path option is set: the spike has no audio code at all.

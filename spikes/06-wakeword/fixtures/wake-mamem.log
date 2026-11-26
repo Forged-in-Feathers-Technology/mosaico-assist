@@ -1,0 +1,4 @@
+MAMEM seq=0 t_us=76186 label=wake.boot int_free=385095 int_largest=303104 dma_free=353127 dma_largest=303104 psram_free=32413812
+MAMEM seq=1 t_us=2356225 label=wake.healthy int_free=376875 int_largest=303104 dma_free=344907 dma_largest=303104 psram_free=32385148
+MAMEM seq=2 t_us=2759683 label=wake.models int_free=370191 int_largest=294912 dma_free=338223 dma_largest=294912 psram_free=32374012
+MAMEM seq=3 t_us=2949198 label=wake.afe int_free=350591 int_largest=278528 dma_free=318623 dma_largest=278528 psram_free=32306976

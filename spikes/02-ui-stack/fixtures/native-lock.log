@@ -1,0 +1,9 @@
+# lockdiff.py committed lock vs native variant lock
+components: old 156, new 153, unchanged 153
+ADDED (0):
+REMOVED (3):
+  - mosaic_ui *
+  - network_provisioning_service *
+  - wechat_binding_service *
+CHANGED VERSION (0):
+OTHER TOP-LEVEL KEYS THAT DIFFER: none

@@ -1,0 +1,26 @@
+baseline-probe-a mmap_build/ui_apps/ui_apps/ui_apps.bin 3272464 12d9c953
+ui-native-off mmap_build/ui_apps/ui_apps/ui_apps.bin 3272464 12d9c953
+baseline-probe-a system.bin 3072000 42e3b651
+ui-native-off system.bin 3072000 42e3b651
+baseline-probe-a partition_table/partition-table.bin 3072 07ec24c7
+ui-native-off partition_table/partition-table.bin 3072 07ec24c7
+baseline-probe-a Mosaico-Claw.bin 6913472 72ce41b9
+ui-native-off Mosaico-Claw.bin NOT PRODUCED
+# static libraries that differ in size or presence, product (<) vs native variant (>); LC_ALL=C
+< main/libmain.a 1044066
+< mosaic_ui/libmosaic_ui.a 7747716
+> mosaic_ui/libmosaic_ui.a 7517696
+< network_provisioning_service/libnetwork_provisioning_service.a 91256
+< wechat_binding_service/libwechat_binding_service.a 162666
+# graphics libraries still built in the variant
+display_service/libdisplay_service.a 809890
+esp_lcd/libesp_lcd.a 1749238
+esp_lvgl_present/libesp_lvgl_present.a 409800
+espressif__esp_display_present/libespressif__esp_display_present.a 2508252
+espressif__esp_lcd_co5300/libespressif__esp_lcd_co5300.a 176030
+espressif__esp_lcd_touch/libespressif__esp_lcd_touch.a 127290
+espressif__esp_lcd_touch_cst9220/libespressif__esp_lcd_touch_cst9220.a 206484
+espressif__esp_lcd_touch_mux/libespressif__esp_lcd_touch_mux.a 203664
+lua_module_lvgl/liblua_module_lvgl.a 2040564
+lvgl__lvgl/liblvgl__lvgl.a 25505206
+# link map: none (the link was not reached)
