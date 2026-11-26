@@ -1,7 +1,7 @@
 # Phase 1 gate: foundation and de-risking spikes
 
 **Status: DRAFT (plan 01-18, Task 1).** Not final until the user has answered the Task 2 checkpoint
-(Espressif questions, merge or hold; the token decision is recorded below) and the final CI run is recorded. Phase 2
+(the token, Espressif and merge answers are recorded below; the merge is done by the orchestrator after review) and the final CI run is recorded. Phase 2
 planning reads this file after it is final.
 
 **Draft verdict: PROCEED-WITH-FALLBACKS.** `phase-blocked: no` (see "Blocking check").
@@ -84,7 +84,7 @@ plan) is pending the push of this plan; the run URL is recorded in the final doc
 | 5 | Answered: the helper was not exposed at first, then the user exposed it and the action payload was captured. The preferred pipeline uses Home Assistant Cloud for speech to text and text to speech and the built-in conversation agent; `prefer_local_intents` is off (`spikes/03-ha-payloads/DECISION.md`). |
 | 6 | Answered: `package_irisfw.py` stops with a KeyError without a `ui_apps` entry, but with GSP off a `ui_apps` image is still produced, byte-identical to the product's; the vendor stage refuses 0 bytes and accepts 4,096 bytes (host only). Moot while GSP stays on (`spikes/02-ui-stack/DECISION.md`). |
 | 7 | Answered: yes. A miss arrives as `no_intent_match`, `no_valid_targets` or `failed_to_handle`; the router hands off on all three (`spikes/03-ha-payloads/DECISION.md`). |
-| 8 | Open. `LICENSES.md` still says the question was not asked. Owner: the user, answered at the Task 2 checkpoint; must be settled before any public binary (Phase 5). |
+| 8 | Open. The user said on 2026-11-26 that Espressif has not been asked yet; `LICENSES.md` says "not asked as of 2026-11-26". Espressif's stated aim for the Mosaico is broad developer access, a reason to expect a yes, not an answer. Owner: the user; must be settled before any public binary (Phase 5). |
 
 ## Assumptions A1 to A17
 
@@ -137,6 +137,6 @@ the revocation by a failed authentication, and removing the test objects and the
 ## Pending until the Task 2 answers
 
 - Home Assistant credentials: decided above (kept, the user rotates on a timed basis); nothing to revoke or delete in this plan.
-- The Espressif redistribution answer and its date, to be written into `LICENSES.md`: still open for the user.
+- The Espressif redistribution answer and its date: not asked yet (user, 2026-11-26); recorded in `LICENSES.md`.
 - The final CI run URL on the phase branch and the verdict line.
-- The merge of the phase pull request with a merge commit, on the user's word only: still open (merge or hold).
+- The merge of the phase pull request with a merge commit: the user said on 2026-11-26 to merge once the pull request is reviewed and CI is green. The orchestrator reviews and merges; this plan does not merge.
