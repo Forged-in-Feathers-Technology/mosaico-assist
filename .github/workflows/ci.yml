@@ -138,11 +138,11 @@ jobs:
           python3 tools/ci/check_fork.py \
             || { echo "::error title=Fork discipline::a path outside the allowlist changed, a pin drifted, or an upstream-owned file was edited without a row in UPSTREAM.md; the VIOLATION lines above name each one"; exit 1; }
 
-      # Pending rows are accepted while the spikes run. The phase gate is the strict
-      # check (no flag); plan 01-07 or the phase close-out must switch this line.
+      # Strict since the Phase 1 close-out: every spike has a decision record, so a
+      # pending row is an error.
       - name: Spike decision records
         run: |
-          python3 tools/ci/check_decisions.py --allow-pending \
+          python3 tools/ci/check_decisions.py \
             || { echo "::error title=Decision records::a spike record or its index row is malformed or inconsistent; the lines above name it"; exit 1; }
 
       - name: Licence inventory (LICENSES.md against dependencies.lock)
