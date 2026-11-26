@@ -118,10 +118,21 @@ the plan allowed one probe and no tool calls there. If it matters, a single read
   Their distinct string values are markers, enums, generic tool and domain names and the helper
   name. Tool descriptions and titles are redacted to their length.
 
+## Device half (plan 01-13)
+
+Run on 2026-11-25 on the board, HTTP only (no HTTPS address, by the user's choice). The raw
+`esp_http_client` path completed initialize (200), `notifications/initialized` (202), `tools/list`
+(200, 11,639 bytes, the host's size) and both helper calls with the listed names (200, `isError`
+false). The mcp-c-sdk manager path did not reach the network: the app left the manager's engine
+instance unset, so every client post failed locally with `ESP_ERR_INVALID_STATE`. The state of the
+131 watched entities was identical before and after, the helper `off` both times. Decision, numbers
+and what would change it: `DECISION.md`. Evidence: `fixtures/device-run-http.scrubbed.log`,
+`fixtures/device-run-http.mamem.txt`, `fixtures/device-run-state-check.json`.
+
 ## Next step
 
-Plan 01-13 owns the MCP decision (`DECISION.md` 04, FND-04 stays open) and the device leg. Not
-covered here: HTTPS, `tools/list` on `/api/mcp`, whether `tools/list` works without `initialize`.
+Not covered: HTTPS, `tools/list` on `/api/mcp`, whether `tools/list` works without `initialize`,
+and the mcp-c-sdk manager path with its engine instance set.
 
 ## Files
 
@@ -133,6 +144,7 @@ covered here: HTTPS, `tools/list` on `/api/mcp`, whether `tools/list` works with
 | `fixtures/client-http-handshake_initialize_tools_list.json` | the mcp client's handshake |
 | `fixtures/endpoint-*.json` | the non-Assist route POST and the GET |
 | `fixtures/guard-helper-names.json` | the guard's decision on the listed and the bare names (codes only) |
+| `fixtures/device-run-*` | the device run: scrubbed log, parsed memory rows, state check (counts only) |
 
 Run (from the repository folder, with the Home Assistant virtual environment):
 

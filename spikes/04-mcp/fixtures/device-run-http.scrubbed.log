@@ -1,0 +1,56 @@
+I (1041) ma_memprobe: MAMEM seq=0 t_us=75931 label=mcp.boot int_free=388151 int_largest=303104 dma_free=356143 dma_largest=303104 psram_free=32320688
+I (3285) spike: SPIKE mcp healthy err=0
+I (3286) ma_memprobe: MAMEM seq=1 t_us=2320061 label=mcp.healthy int_free=379987 int_largest=303104 dma_free=347979 dma_largest=303104 psram_free=32292108
+I (3291) MCPSPIKE: MCPSPIKE ready
+I (3295) MCPSPIKE: MCPSPIKE selftest policy=8/8 sdk=mcp-c-sdk-2.2.0
+I (3301) ma_memprobe: MAMEM seq=2 t_us=2335300 label=mcp.wifi.pre int_free=379911 int_largest=303104 dma_free=347903 dma_largest=303104 psram_free=32292108
+I (5375) ma_memprobe: MAMEM seq=3 t_us=4409407 label=mcp.wifi.post int_free=324815 int_largest=258048 dma_free=292807 dma_largest=258048 psram_free=32220768
+I (5385) spike: SPIKE mcp wifi connected rssi=-39
+I (5390) spike: SPIKE mcp nonce <nonce> port=7777 seconds_left=119
+I (6112) spike: SPIKE mcp config received http=1 https=0 token=[[token]] ca=0 helper=1
+I (6112) MCPSPIKE: MCPSPIKE provisioned http=1 https=0 ca=0 allow_call=1 helper=1 token=[[token]]
+I (6116) ma_memprobe: MAMEM seq=4 t_us=5150664 label=mcp.http1.pre int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32218776
+I (6131) MCPSPIKE: MCPSPIKE step=mgr_setup transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk err=ESP_OK rep=1
+E (6140) esp_mcp_mgr: esp_mcp_mgr_post_req(955): MCP instance not configured
+I (6147) MCPSPIKE: MCPSPIKE step=initialize transport=http status=-1 ok=0 ms=7 body_bytes=0 path=sdk err=ESP_ERR_INVALID_STATE cb=0 is_error=-1 text=""
+I (6160) ma_memprobe: MAMEM seq=5 t_us=5194579 label=mcp.http1.conn int_free=324739 int_largest=258048 dma_free=292731 dma_largest=258048 psram_free=32214204
+I (6174) ma_memprobe: MAMEM seq=6 t_us=5208379 label=mcp.http1.calls int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6188) MCPSPIKE: MCPSPIKE step=teardown transport=http status=0 ok=1 ms=0 body_bytes=0 path=sdk rep=1
+I (6197) ma_memprobe: MAMEM seq=7 t_us=5231390 label=mcp.http1.closed int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32220456
+W (6211) MCPSPIKE: MCPSPIKE step=endpoint_alt transport=http status=-1 ok=0 ms=0 body_bytes=0 try=leading_slash
+I (6221) ma_memprobe: MAMEM seq=8 t_us=5255156 label=mcp.http1.pre int_free=324951 int_largest=258048 dma_free=292943 dma_largest=258048 psram_free=32220456
+I (6235) MCPSPIKE: MCPSPIKE step=mgr_setup transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk err=ESP_OK rep=1
+E (6245) esp_mcp_mgr: esp_mcp_mgr_post_req(955): MCP instance not configured
+I (6251) MCPSPIKE: MCPSPIKE step=initialize transport=http status=-1 ok=0 ms=7 body_bytes=0 path=sdk err=ESP_ERR_INVALID_STATE cb=0 is_error=-1 text=""
+I (6265) ma_memprobe: MAMEM seq=9 t_us=5299073 label=mcp.http1.conn int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6278) ma_memprobe: MAMEM seq=10 t_us=5312878 label=mcp.http1.calls int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6293) MCPSPIKE: MCPSPIKE step=teardown transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk rep=1
+I (6302) ma_memprobe: MAMEM seq=11 t_us=5336061 label=mcp.http1.closed int_free=324951 int_largest=258048 dma_free=292943 dma_largest=258048 psram_free=32220456
+I (6316) ma_memprobe: MAMEM seq=12 t_us=5350043 label=mcp.http2.pre int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32220456
+I (6330) MCPSPIKE: MCPSPIKE step=mgr_setup transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk err=ESP_OK rep=2
+E (6339) esp_mcp_mgr: esp_mcp_mgr_post_req(955): MCP instance not configured
+I (6346) MCPSPIKE: MCPSPIKE step=initialize transport=http status=-1 ok=0 ms=7 body_bytes=0 path=sdk err=ESP_ERR_INVALID_STATE cb=0 is_error=-1 text=""
+I (6360) ma_memprobe: MAMEM seq=13 t_us=5394037 label=mcp.http2.conn int_free=324739 int_largest=258048 dma_free=292731 dma_largest=258048 psram_free=32214204
+I (6373) ma_memprobe: MAMEM seq=14 t_us=5407929 label=mcp.http2.calls int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6388) MCPSPIKE: MCPSPIKE step=teardown transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk rep=2
+I (6397) ma_memprobe: MAMEM seq=15 t_us=5431071 label=mcp.http2.closed int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32220456
+I (6411) ma_memprobe: MAMEM seq=16 t_us=5445095 label=mcp.http3.pre int_free=324951 int_largest=258048 dma_free=292943 dma_largest=258048 psram_free=32220456
+I (6425) MCPSPIKE: MCPSPIKE step=mgr_setup transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk err=ESP_OK rep=3
+E (6435) esp_mcp_mgr: esp_mcp_mgr_post_req(955): MCP instance not configured
+I (6441) MCPSPIKE: MCPSPIKE step=initialize transport=http status=-1 ok=0 ms=7 body_bytes=0 path=sdk err=ESP_ERR_INVALID_STATE cb=0 is_error=-1 text=""
+I (6455) ma_memprobe: MAMEM seq=17 t_us=5489071 label=mcp.http3.conn int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6469) ma_memprobe: MAMEM seq=18 t_us=5503052 label=mcp.http3.calls int_free=324775 int_largest=258048 dma_free=292767 dma_largest=258048 psram_free=32214204
+I (6483) MCPSPIKE: MCPSPIKE step=teardown transport=http status=0 ok=1 ms=1 body_bytes=0 path=sdk rep=3
+I (6492) ma_memprobe: MAMEM seq=19 t_us=5526065 label=mcp.http3.closed int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32220456
+I (6506) ma_memprobe: MAMEM seq=20 t_us=5540117 label=mcp.httpraw.pre int_free=324951 int_largest=258048 dma_free=292943 dma_largest=258048 psram_free=32220456
+I (6537) MCPSPIKE: MCPSPIKE step=initialize transport=http status=200 ok=1 ms=17 body_bytes=403 path=raw err=ESP_OK is_error=-1
+I (6537) ma_memprobe: MAMEM seq=21 t_us=5571547 label=mcp.httpraw.conn int_free=324803 int_largest=258048 dma_free=292795 dma_largest=258048 psram_free=32217508
+I (6723) MCPSPIKE: MCPSPIKE step=initialized transport=http status=202 ok=1 ms=172 body_bytes=0 path=raw err=ESP_OK is_error=-1
+I (6849) MCPSPIKE: MCPSPIKE step=tools_list transport=http status=200 ok=1 ms=113 body_bytes=11639 path=raw err=ESP_OK is_error=-1
+I (7039) MCPSPIKE: MCPSPIKE step=call_on transport=http status=200 ok=1 ms=189 body_bytes=297 path=raw err=ESP_OK is_error=0
+I (7100) MCPSPIKE: MCPSPIKE step=call_off transport=http status=200 ok=1 ms=61 body_bytes=297 path=raw err=ESP_OK is_error=0
+I (7100) ma_memprobe: MAMEM seq=22 t_us=6134843 label=mcp.httpraw.calls int_free=324803 int_largest=258048 dma_free=292795 dma_largest=258048 psram_free=32217508
+I (7115) ma_memprobe: MAMEM seq=23 t_us=6149184 label=mcp.httpraw.closed int_free=324915 int_largest=258048 dma_free=292907 dma_largest=258048 psram_free=32220128
+I (7128) MCPSPIKE: MCPSPIKE step=transport_done transport=http status=0 ok=0 ms=0 body_bytes=0 endpoint=alt jsonrpc_version_errors=0
+I (7140) MCPSPIKE: MCPSPIKE step=transport transport=https status=-1 ok=0 ms=0 body_bytes=0 skipped=no_url
+I (7149) MCPSPIKE: MCPSPIKE done jsonrpc_version_errors=0
