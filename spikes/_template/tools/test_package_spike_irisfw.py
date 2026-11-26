@@ -49,6 +49,16 @@ class Refusals(unittest.TestCase):
                        "--app-file", "../b/app.bin")
             self.assertEqual(done.returncode, 2)
 
+    def test_system_image_must_fill_the_system_partition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_build(Path(tmp) / "b")
+            short = Path(tmp) / "system.bin"
+            short.write_bytes(b"\xff" * 4096)
+            out = Path(tmp) / "x.irisfw"
+            done = run("--build-dir", Path(tmp) / "b", "--output", out, "--system-image", short)
+            self.assertEqual(done.returncode, 2)
+            self.assertFalse(out.exists())
+
     def test_existing_output_is_never_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_build(Path(tmp) / "b")
