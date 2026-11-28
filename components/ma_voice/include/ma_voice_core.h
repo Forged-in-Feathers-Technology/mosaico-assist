@@ -1,0 +1,260 @@
+/*
+ * ma_voice_core: the push-to-talk turn state machine, pure C, no IDF header, no clock of its own.
+ *
+ * One turn (Design B): press -> listen tone and run request -> capture opens after the tone plus a
+ * guard -> frames to the sink -> end of audio (HA's stt-vad-end, the 20 s cap or the Quick gate)
+ * -> end tone -> transcript -> conversation -> TTS run -> reply URL -> playback -> idle.
+ *
+ * The caller owns the clock: every input carries now_ms (a free-running uint32 millisecond count;
+ * wrap-safe) and calls ma_voice_core_tick often (<= 20 ms apart). The core never blocks, never
+ * allocates and never does I/O. It answers with actions: after EVERY core call, drain the queue
+ * with ma_voice_core_take_actions and execute the actions in order. Text and url pointers inside
+ * actions point into core-owned buffers and stay valid only until the next core call, so drain
+ * before calling again.
+ *
+ * Privacy (VOX-02, D-21 leg b): OPEN_CAPTURE is emitted only inside a turn that a press started,
+ * so with no press the capture subscriber is never opened. counters.subscriber_opens counts
+ * OPEN_CAPTURE actions and is reported by the MAPRIV line.
+ *
+ * Events carry the turn_id the request was sent under. An event whose turn_id is not the current
+ * turn, or that arrives while idle, is dropped and counted (stale_events_dropped).
+ *
+ * SEND_UNSUBSCRIBE carries run_id 0 when the run was requested but its run-start has not arrived
+ * yet; the link layer then resolves the run from the action's turn_id.
+ *
+ * The caller must deliver ma_voice_core_tone_done(LISTEN) for every listen tone it started, also
+ * when the tone failed to play: the core waits for it before it opens capture.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Tone ids (the audio comes from ma_tone). */
+typedef enum { MA_TONE_LISTEN = 0, MA_TONE_END = 1, MA_TONE_ERROR = 2 } ma_tone_id_t;
+
+#define MA_VOICE_TEXT_MAX 1024  /* request and response text, with the NUL (same cap as ma_ha_proto) */
+#define MA_VOICE_URL_MAX  2049  /* reply URL, with the NUL */
+#define MA_VOICE_ACTIONS_MAX 16 /* queue depth; one call emits at most 8 */
+
+typedef enum {
+    MA_EOS_DEFAULT = 0,  /* HA's VAD ends the audio (stt-vad-end) */
+    MA_EOS_QUICK = 1,    /* a small on-device energy gate also ends it (PR-01) */
+} ma_eos_mode_t;
+
+typedef struct {
+    uint32_t listen_cap_ms;        /* capture open -> end of audio, 20000 */
+    uint32_t reply_timeout_ms;     /* end of audio -> reply URL (and PLAY_URL -> first audio), 20000 */
+    uint32_t run_start_timeout_ms; /* press -> run-start from HA, 5000 */
+    uint32_t capture_guard_ms;     /* listen tone done -> capture opens, 40 */
+    uint32_t frame_ms;             /* duration of each frame passed to ma_voice_core_frame, 20 */
+    ma_eos_mode_t eos_mode;
+    uint32_t quick_rms_threshold;  /* RMS strictly above this is speech (s16 units) */
+    uint32_t quick_speech_frames;  /* consecutive speech frames before the gate arms, 3 */
+    uint32_t quick_hangover_ms;    /* silence after speech that ends the turn, 400 */
+} ma_voice_core_cfg_t;
+
+typedef enum {
+    MA_VOICE_IDLE = 0,
+    MA_VOICE_TONE_IN,    /* listen tone playing, then the guard (view shows LISTENING) */
+    MA_VOICE_LISTENING,  /* capture open */
+    MA_VOICE_ENDING,     /* end of audio sent, transcript not yet here (view shows THINKING) */
+    MA_VOICE_THINKING,   /* transcript, conversation, TTS run (view shows THINKING) */
+    MA_VOICE_SPEAKING,   /* PLAY_URL emitted until playback is done (view shows SPEAKING only once audio starts) */
+} ma_voice_turn_state_t;
+
+typedef enum {
+    MA_VOICE_ERR_NONE = 0,
+    MA_VOICE_ERR_NOTHING_HEARD,
+    MA_VOICE_ERR_HA_UNREACHABLE,
+    MA_VOICE_ERR_TOO_LONG,
+    MA_VOICE_ERR_PIPELINE_ERROR,
+    MA_VOICE_ERR_REPLY_AUDIO_FAILED,
+    MA_VOICE_ERR_BUSY,
+} ma_voice_error_t;
+
+/* What the face shows. turn_state is IDLE, LISTENING, THINKING or SPEAKING only (TONE_IN is shown
+ * as LISTENING, ENDING as THINKING). request_text and response_text are never NULL. */
+typedef struct {
+    ma_voice_turn_state_t turn_state;
+    bool muted;
+    bool link_up;
+    ma_voice_error_t error;
+    const char *request_text;
+    const char *response_text;
+    bool blink_mic_icon;  /* a press arrived while muted: blink the mic icon once */
+    bool clear_caption;   /* drop both caption lines now */
+} ma_voice_view_t;
+
+typedef enum {
+    MA_VOICE_ACT_PLAY_TONE = 0,
+    MA_VOICE_ACT_OPEN_CAPTURE,
+    MA_VOICE_ACT_CLOSE_CAPTURE,
+    MA_VOICE_ACT_SEND_RUN_STT,
+    MA_VOICE_ACT_SEND_END_OF_AUDIO,
+    MA_VOICE_ACT_SEND_CONVERSATION,
+    MA_VOICE_ACT_SEND_RUN_TTS,
+    MA_VOICE_ACT_SEND_UNSUBSCRIBE,
+    MA_VOICE_ACT_PLAY_URL,
+    MA_VOICE_ACT_STOP_PLAYBACK,  /* stop the player and flush the mixer track */
+    MA_VOICE_ACT_VIEW,
+} ma_voice_action_kind_t;
+
+typedef struct {
+    ma_voice_action_kind_t kind;
+    uint32_t turn_id;
+    ma_tone_id_t tone;      /* PLAY_TONE */
+    uint32_t run_id;        /* SEND_UNSUBSCRIBE (0: run-start not seen yet) */
+    const char *text;       /* SEND_CONVERSATION, SEND_RUN_TTS */
+    const char *url;        /* PLAY_URL */
+    ma_voice_view_t view;   /* VIEW */
+} ma_voice_action_t;
+
+typedef enum {
+    MA_VOICE_EVT_RUN_STARTED = 0,  /* run_id, handler_id */
+    MA_VOICE_EVT_VAD_END,
+    MA_VOICE_EVT_STT_TEXT,         /* text */
+    MA_VOICE_EVT_RUN_END,
+    MA_VOICE_EVT_RUN_ERROR,        /* code */
+    MA_VOICE_EVT_CONV_RESULT,      /* speech, response_type, code */
+    MA_VOICE_EVT_TTS_URL,          /* url */
+    MA_VOICE_EVT_PLAYBACK_STARTED,
+    MA_VOICE_EVT_PLAYBACK_DONE,
+    MA_VOICE_EVT_PLAYBACK_FAILED,
+    MA_VOICE_EVT_BUSY,             /* the capture hub refused the subscriber */
+} ma_voice_evt_kind_t;
+
+typedef struct {
+    uint32_t turn_id;
+    ma_voice_evt_kind_t kind;
+    uint32_t run_id;
+    uint32_t handler_id;
+    const char *text;
+    const char *speech;
+    const char *response_type;
+    const char *code;
+    const char *url;
+} ma_voice_evt_t;
+
+typedef struct {
+    uint32_t presses;
+    uint32_t turns_started;
+    uint32_t subscriber_opens;
+    uint32_t frames_forwarded;
+    uint32_t stale_events_dropped;
+    uint32_t cancels;
+} ma_voice_counters_t;
+
+typedef enum {
+    MA_VOICE_OUTCOME_OK = 0,
+    MA_VOICE_OUTCOME_CANCEL,
+    MA_VOICE_OUTCOME_ERR_NOTHING_HEARD,
+    MA_VOICE_OUTCOME_ERR_HA_UNREACHABLE,
+    MA_VOICE_OUTCOME_ERR_TOO_LONG,
+    MA_VOICE_OUTCOME_ERR_PIPELINE_ERROR,
+    MA_VOICE_OUTCOME_ERR_REPLY_AUDIO_FAILED,
+    MA_VOICE_OUTCOME_ERR_BUSY,
+} ma_voice_outcome_t;
+
+/* One finished turn. Each stage is in ms after the press, or -1 when the turn never got there. */
+typedef struct {
+    uint32_t turn;
+    ma_voice_outcome_t outcome;
+    int32_t capture_open_ms;
+    int32_t eos_ms;
+    int32_t stt_end_ms;
+    int32_t conv_end_ms;
+    int32_t tts_url_ms;
+    int32_t first_audio_ms;
+    int32_t idle_ms;
+} ma_voice_malat_t;
+
+typedef struct ma_voice_core {
+    /* private: treat as opaque, read through the accessors below */
+    ma_voice_core_cfg_t cfg;
+    ma_voice_turn_state_t state;
+    uint32_t turn_id;
+    bool muted;
+    bool pending_mute;
+    bool link_up;
+    ma_voice_error_t error;
+    uint32_t press_ms;
+    bool tone_done_seen;
+    uint32_t open_at_ms;
+    bool capture_open;
+    uint32_t capture_open_abs_ms;
+    bool reply_timer;
+    uint32_t reply_deadline_ms;
+    bool play_timer;
+    uint32_t play_deadline_ms;
+    int stage;  /* 0 stt, 1 conversation, 2 tts */
+    bool run_active;
+    bool run_started;
+    bool run_unsub;
+    uint32_t run_id;
+    uint32_t handler_id;
+    bool have_text;
+    uint32_t gate_speech_run;
+    uint32_t gate_silence_ms;
+    bool gate_armed;
+    char request_text[MA_VOICE_TEXT_MAX];
+    char response_text[MA_VOICE_TEXT_MAX];
+    char url[MA_VOICE_URL_MAX];
+    ma_voice_malat_t malat;
+    bool malat_ready;
+    ma_voice_counters_t counters;
+    ma_voice_action_t queue[MA_VOICE_ACTIONS_MAX];
+    size_t queue_len;
+    uint32_t actions_lost;
+} ma_voice_core_t;
+
+/** Fill `cfg` with the defaults (20000, 20000, 5000, 40, 20, MA_EOS_DEFAULT, 400, 3, 400). */
+void ma_voice_core_cfg_default(ma_voice_core_cfg_t *cfg);
+
+/** Reset the core to idle, unmuted, link down. `cfg` NULL means defaults. Zero frame_ms becomes 20. */
+void ma_voice_core_init(ma_voice_core_t *c, const ma_voice_core_cfg_t *cfg);
+
+/* Inputs. All take now_ms. */
+void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms);  /* AI button: the only thing that starts a turn */
+void ma_voice_core_tap(ma_voice_core_t *c, uint32_t now_ms);    /* screen tap: cancels, never starts */
+void ma_voice_core_set_mute(ma_voice_core_t *c, bool muted, uint32_t now_ms);
+void ma_voice_core_set_link(ma_voice_core_t *c, bool up, uint32_t now_ms);
+void ma_voice_core_tone_done(ma_voice_core_t *c, ma_tone_id_t tone, uint32_t now_ms);
+/** One capture frame of mono s16 PCM. Returns true when the frame belongs to the turn and must be
+ *  forwarded to the sink, false when it must be dropped. */
+bool ma_voice_core_frame(ma_voice_core_t *c, const int16_t *pcm, size_t samples, uint32_t now_ms);
+void ma_voice_core_event(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t now_ms);
+void ma_voice_core_tick(ma_voice_core_t *c, uint32_t now_ms);
+
+/** Move up to `max` queued actions into `out`, oldest first; returns how many. */
+size_t ma_voice_core_take_actions(ma_voice_core_t *c, ma_voice_action_t *out, size_t max);
+
+/** True once per finished turn; fills `out` with its MALAT record. */
+bool ma_voice_core_take_malat(ma_voice_core_t *c, ma_voice_malat_t *out);
+
+ma_voice_turn_state_t ma_voice_core_state(const ma_voice_core_t *c);
+uint32_t ma_voice_core_turn_id(const ma_voice_core_t *c);
+const ma_voice_counters_t *ma_voice_core_counters(const ma_voice_core_t *c);
+
+/**
+ * `MALAT turn=<n> outcome=<ok|cancel|error_<name>> press=0 capture_open=<ms> eos=<ms> stt_end=<ms>
+ *  conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms>` on one line, ms after the press and `-`
+ * for a stage not reached. tools/ci/parse_malat.py reads it. Returns the length, or -1 if it
+ * does not fit in `cap` (the output is then empty).
+ */
+int ma_voice_format_malat(const ma_voice_malat_t *m, char *out, size_t cap);
+
+/**
+ * `MAPRIV boot_s=<n> presses=<n> turns=<n> subscriber_opens=<n> frames_sent=<n>` on one line.
+ * Returns the length, or -1 if it does not fit.
+ */
+int ma_voice_format_mapriv(const ma_voice_counters_t *k, uint32_t boot_s, char *out, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif
