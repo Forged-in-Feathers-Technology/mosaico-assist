@@ -65,12 +65,15 @@ static bool copy_str(const cJSON *item, char *dst, size_t cap)
     return true;
 }
 
-/* A token is printable ASCII with no whitespace: 0x21..0x7e. */
+/* A token is printable ASCII with no whitespace: 0x21..0x7e, and no '"' or '\\'. Those two are
+ * escaped in the auth message, so a long token made of them could outgrow the link's auth buffer
+ * and never authenticate (WR-05). A Home Assistant long-lived token is a base64url JWT and has
+ * neither. */
 static bool token_chars_ok(const char *t)
 {
     for (; *t != '\0'; t++) {
         unsigned char c = (unsigned char)*t;
-        if (c < 0x21 || c > 0x7e) {
+        if (c < 0x21 || c > 0x7e || c == '"' || c == '\\') {
             return false;
         }
     }

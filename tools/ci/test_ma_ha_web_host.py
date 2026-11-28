@@ -153,7 +153,9 @@ class PostValidation(HostCase):
         valid = {"url": BASE, "token": "abc", "pipeline": "p1", "sensitivity": "quick"}
         cases = [("url", {"url": "ftp" + ":" + "//x"}), ("sensitivity", {"sensitivity": "relaxed"}),
                  ("pipeline", {"pipeline": "p" * 300}), ("token", {"token": "t" * 401}),
-                 ("token", {"token": "ab cd"}), ("url", {"url": 5}), ("token", {"token": ["a"]})]
+                 ("token", {"token": "ab cd"}), ("url", {"url": 5}), ("token", {"token": ["a"]}),
+                 # WR-05: escaped characters could outgrow the auth buffer
+                 ("token", {"token": 'ab"cd'}), ("token", {"token": "ab\\cd"}), ("token", {"token": '"' * 300})]
         for field, patch in cases:
             row = self.bad({**valid, **patch})
             self.assertEqual((row["rc"], row["err"]), (-2, field), patch)
@@ -298,6 +300,7 @@ class TestPostBody(HostCase):
         cases = [("url", {"token": "abc"}), ("url", {"url": ""}), ("url", {"url": 5}),
                  ("url", {"url": "ftp" + ":" + "//x"}), ("url", {"url": "http" + ":" + "//u:p@ha.test"}),
                  ("token", {"url": BASE, "token": "ab cd"}), ("token", {"url": BASE, "token": "t" * 401}),
+                 ("token", {"url": BASE, "token": 'a"b'}), ("token", {"url": BASE, "token": "a\\b"}),
                  ("token", {"url": BASE, "token": 7})]
         for field, body in cases:
             row, = self.tpost([body])

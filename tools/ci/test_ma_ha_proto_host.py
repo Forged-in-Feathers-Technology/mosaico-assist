@@ -194,6 +194,12 @@ class DesignBTurn(HostCase):
         done = subprocess.run([str(self.binary), "build", "auth", "256", token], capture_output=True)
         self.assertEqual(done.stderr, b"")
         self.assertEqual(self.build("auth", 256, "")[0], -1)
+        # WR-05: the longest token the web layer accepts (400 plain characters) fits the link's
+        # 512-byte auth buffer; one made of escaped characters would not, which is why they are refused.
+        rc, body = self.build("auth", 512, "t" * 400)
+        self.assertEqual((rc, len(body)), (len(body), rc))
+        self.assertGreater(rc, 0)
+        self.assertEqual(self.build("auth", 512, '"' * 400)[0], -1)
 
 
 class Builders(HostCase):

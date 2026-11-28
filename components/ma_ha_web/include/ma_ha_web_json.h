@@ -53,7 +53,8 @@ int ma_ha_web_build_error(const char *field, char *out, size_t cap);
 /*
  * Parse a POST /api/ha/test body {"url":"...","token":"..."} (len bytes, no NUL needed). The url is
  * required and must pass ma_ha_url_validate; the token is optional (absent or "" means the stored
- * one) and is printable ASCII without spaces, at most MA_HA_CFG_TOKEN_MAX bytes. Nothing is
+ * one) and is printable ASCII without spaces, quotes or backslashes, at most
+ * MA_HA_CFG_TOKEN_MAX bytes. Nothing is
  * stored. Returns 0 and fills url and token (token "" when absent), or a negative
  * MA_HA_WEB_ERR_*; on error both buffers are zeroed and, for MA_HA_WEB_ERR_FIELD, *err_field
  * names "url" or "token". Unknown keys are ignored.

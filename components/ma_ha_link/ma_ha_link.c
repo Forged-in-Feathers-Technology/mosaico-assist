@@ -329,6 +329,10 @@ static void tls_post_once(void)
     }
 }
 
+/* The token is stored but cannot be sent: it is held like a rejected token, with a log line,
+ * not retried (WR-05). Set by send_core_text, consumed by feed(). */
+static bool s_auth_unusable;
+
 /* Build and send one of the core's own texts. */
 static bool send_core_text(const ma_ha_link_out_t *o)
 {
@@ -341,6 +345,15 @@ static bool send_core_text(const ma_ha_link_out_t *o)
         char token[MA_HA_CFG_TOKEN_CAP];
         if (ma_ha_cfg_copy_token(token, sizeof(token)) == ESP_OK) {
             n = ma_ha_build_auth(msg, sizeof(msg), token);
+            if (n <= 0) {
+                /* The auth message does not fit AUTH_MSG_CAP (escapable characters). A retry
+                 * would fail the same way forever, so end the session as an auth failure. */
+                ESP_LOGE(TAG, "auth message does not fit: token unusable");
+                s_auth_unusable = true;
+                scrub(token, sizeof(token));
+                scrub(msg, sizeof(msg));
+                return true;   /* not a transport failure: feed() holds the link */
+            }
         }
         scrub(token, sizeof(token));
     } else {
@@ -397,16 +410,26 @@ static bool execute(const ma_ha_link_outs_t *outs)
  * closed transport (a few times at most: the core schedules the retry). */
 static void feed(const ma_ha_link_in_t *first)
 {
+    static const char k_auth_invalid[] = "{\"type\":\"auth_invalid\"}";
     ma_ha_link_in_t in = *first;
     for (int guard = 0; guard < 4; guard++) {
         ma_ha_link_outs_t outs;
         ma_ha_link_core_step(s_core, &in, &outs);
-        if (!execute(&outs)) {
+        const bool failed = execute(&outs);
+        memset(&in, 0, sizeof(in));
+        in.now_ms = now_ms();
+        if (s_auth_unusable) {
+            /* WR-05: the core's own auth_invalid path: status AUTH_FAILED, held until the
+             * settings change, no backoff retry. */
+            s_auth_unusable = false;
+            in.kind = MA_LINK_IN_TEXT;
+            in.text = k_auth_invalid;
+            in.len = sizeof(k_auth_invalid) - 1;
+        } else if (failed) {
+            in.kind = MA_LINK_IN_TRANSPORT_CLOSED;
+        } else {
             return;
         }
-        memset(&in, 0, sizeof(in));
-        in.kind = MA_LINK_IN_TRANSPORT_CLOSED;
-        in.now_ms = now_ms();
     }
 }
 

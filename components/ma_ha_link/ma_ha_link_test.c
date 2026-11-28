@@ -293,13 +293,15 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
-/* Build and send one message. The auth text is scrubbed right after the send. */
-static bool send_kind(session_t *s, const ma_ha_test_output_t *o, uint32_t budget_left_ms)
+/* Build and send one message. The auth text is scrubbed right after the send. Returns 1 when sent,
+ * 0 when the transport failed, -1 when the message could not be built (WR-05: a token whose auth
+ * message does not fit; reported as auth_invalid, not as a transport error). */
+static int send_kind(session_t *s, const ma_ha_test_output_t *o, uint32_t budget_left_ms)
 {
     char msg[AUTH_MSG_CAP];
     int n = -1;
     if (s->redirected) {
-        return false;   /* WR-02: never speak to a host the client was redirected to */
+        return 0;   /* WR-02: never speak to a host the client was redirected to */
     }
     switch (o->send_kind) {
     case MA_HA_TEST_SEND_AUTH:
@@ -318,7 +320,11 @@ static bool send_kind(session_t *s, const ma_ha_test_output_t *o, uint32_t budge
         sent = esp_websocket_client_send_text(s->ws, msg, n, to);
     }
     scrub(msg, sizeof(msg));
-    return sent > 0;
+    if (n <= 0) {
+        ESP_LOGE(TAG, "message does not fit: not sent");
+        return -1;
+    }
+    return sent > 0 ? 1 : 0;
 }
 
 static uint32_t budget_left(const session_t *s)
@@ -399,7 +405,19 @@ static void run_ws(session_t *s)
         if (done) {
             return;
         }
-        if (out.act == MA_HA_TEST_ACT_SEND && !send_kind(s, &out, budget_left(s))) {
+        const int sr = (out.act == MA_HA_TEST_ACT_SEND) ? send_kind(s, &out, budget_left(s)) : 1;
+        if (sr < 0) {
+            /* WR-05: the machine reads this as Home Assistant refusing the token. */
+            static const char k_auth_invalid[] = "{\"type\":\"auth_invalid\"}";
+            memset(&in, 0, sizeof(in));
+            in.kind = MA_HA_TEST_IN_WS_TEXT;
+            in.now_ms = now_ms();
+            in.text = k_auth_invalid;
+            in.len = sizeof(k_auth_invalid) - 1;
+            if (feed(s, &in, &out)) {
+                return;
+            }
+        } else if (sr == 0) {
             ma_ha_cause_in_t none;
             memset(&none, 0, sizeof(none));
             memset(&in, 0, sizeof(in));
