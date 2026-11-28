@@ -74,10 +74,20 @@ export const en = {
   haDesc: 'Connect this device to Home Assistant so you can talk to your home.',
   haConnection: 'Connection',
   haVoice: 'Voice',
-  haUrlLabel: 'Home Assistant URL',
-  haUrlPlaceholder: 'http://homeassistant.local:8123',
-  haUrlHint:
+  haLocalLabel: 'Local address',
+  haLocalPlaceholder: 'http://homeassistant.local:8123',
+  haLocalHint:
     'Use http:// on your home network, or https:// with a publicly trusted certificate. Self-signed certificates are not supported.',
+  haRemoteLabel: 'Remote address',
+  haRemotePlaceholder: 'https://your-name.ui.nabu.casa',
+  haRemoteHint:
+    'For use away from home, for example your Home Assistant Cloud address. It uses the same token as the local address.',
+  haActiveLabel: 'Address to use',
+  haActiveLocal: 'Local address',
+  haActiveRemote: 'Remote address',
+  haActiveHint:
+    'Which saved address the device connects to. Switching between the two keeps the token.',
+  haActiveEmpty: 'The selected address is empty, so the device cannot connect. Enter it above.',
   haTokenLabel: 'Long-lived access token',
   haTokenPlaceholderNew: 'Paste a token from your Home Assistant profile page',
   haTokenPlaceholderSet: 'Saved. Paste a new token to replace it.',
@@ -86,13 +96,13 @@ export const en = {
   haTokenHint:
     'Create it on your Home Assistant profile page, using a dedicated non-admin user. It is stored on this device and never shown again.',
   haTokenNeededForUrl:
-    'The saved token is only kept for the saved URL. Paste the token again to use this new URL.',
+    'The saved token is only kept for the addresses it was saved with. Paste the token again to use this new address.',
   haSaveBtn: 'Save Home Assistant settings',
   haSaveNote: 'Reconnecting to Home Assistant with the new settings.',
   haSavedToast: 'Home Assistant settings saved',
   haEmptyTitle: 'Not connected yet',
   haEmptyBody:
-    'Enter your Home Assistant URL and a long-lived access token, then press Test connection. Press Save Home Assistant settings when it works.',
+    'Enter your Home Assistant address and a long-lived access token, then press Test connection. Press Save Home Assistant settings when it works.',
   haPipelineLabel: 'Assist pipeline',
   haPipelineDisabled: 'Test the connection to load pipelines',
   haPipelineHint:
@@ -102,7 +112,9 @@ export const en = {
   haSensitivityQuick: 'Quick (ends sooner after you stop talking)',
   haSensitivityHint: 'How long a pause ends your request. Quick answers faster but may cut you off.',
   haTestBtn: 'Test connection',
-  haTestHint: 'Tests the values above, even if you have not saved them.',
+  haTestHint: 'Tests the address you last edited ({which}), even if you have not saved it.',
+  haTestWhichLocal: 'local',
+  haTestWhichRemote: 'remote',
   haTesting: 'Testing...',
   haTestContacting: 'Contacting Home Assistant...',
   haPipelineLoading: 'Loading pipelines...',

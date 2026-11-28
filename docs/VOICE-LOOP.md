@@ -23,6 +23,13 @@ unless you press the button.
 The token is stored on the device and never shown again: the page and `GET /api/ha` only say
 that a token is set.
 
+The page keeps two addresses, Local and Remote (for example your home address and a Home
+Assistant Cloud address), and one token for both. "Address to use" picks the one the device
+connects to; switching between the two keeps the token, and the device never switches on its
+own. Test connection tests the address you last edited. Saving an address of a place you have not
+saved before asks for the token again, so the token is only ever sent to addresses it was saved
+with. A device that saved a single address before this change moves it into Local on first boot.
+
 ## Use
 
 - A short press of the AI button (under one and a half seconds) starts a turn: it plays a chime and

@@ -2,6 +2,7 @@
 #include "ma_ha_cfg.h"
 
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -13,7 +14,10 @@
 static const char *TAG = "ma_ha_cfg";
 
 #define NS "ma_ha"
-#define KEY_URL "url"
+#define KEY_URL_OLD "url"   /* the single address before the two slots; migrated once */
+#define KEY_URL_LOCAL "url_local"
+#define KEY_URL_REMOTE "url_remote"
+#define KEY_ACTIVE "active"
 #define KEY_TOKEN "token"
 #define KEY_PIPELINE "pipeline"
 #define KEY_EOS "eos"
@@ -30,16 +34,68 @@ static int nvs_used_entries(void)
     return nvs_get_stats(NULL, &st) == ESP_OK ? (int)st.used_entries : -1;
 }
 
+/* Read one string key into out; an absent key gives "" and ESP_OK. */
+static esp_err_t read_str(nvs_handle_t h, const char *key, char *out, size_t cap);
+
+/* Move a stored single "url" into url_local once, then erase it. Idempotent and crash safe: the
+ * new key is written before the old one is erased, and a boot that finds both just erases the old
+ * one. The active slot stays local (the default); the token is untouched. Called under s_lock. */
+static void migrate_old_url(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
+        return;   /* no namespace yet: nothing to migrate */
+    }
+    size_t len = 0;
+    const bool has_old = nvs_get_str(h, KEY_URL_OLD, NULL, &len) == ESP_OK;
+    nvs_close(h);
+    if (!has_old) {
+        return;
+    }
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "url migration: open failed: %s", esp_err_to_name(err));
+        return;
+    }
+    size_t ll = 0;
+    if (nvs_get_str(h, KEY_URL_LOCAL, NULL, &ll) == ESP_ERR_NVS_NOT_FOUND) {
+        char old[MA_HA_CFG_URL_CAP];
+        err = read_str(h, KEY_URL_OLD, old, sizeof(old));
+        if (err == ESP_OK) {
+            err = nvs_set_str(h, KEY_URL_LOCAL, old);
+        }
+        memset(old, 0, sizeof(old));
+    }
+    if (err == ESP_OK) {
+        err = nvs_erase_key(h, KEY_URL_OLD);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "moved the saved address into the local slot");
+    } else {
+        ESP_LOGW(TAG, "url migration failed: %s", esp_err_to_name(err));
+    }
+}
+
 esp_err_t ma_ha_cfg_init(void)
 {
     if (s_lock != NULL) {
         return ESP_OK;
     }
-    s_lock = xSemaphoreCreateMutex();
-    return s_lock != NULL ? ESP_OK : ESP_ERR_NO_MEM;
+    SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    if (lock == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    xSemaphoreTake(lock, portMAX_DELAY);
+    s_lock = lock;   /* readers that see it wait on the lock until the migration is done */
+    migrate_old_url();
+    xSemaphoreGive(lock);
+    return ESP_OK;
 }
 
-/* Read one string key into out; an absent key gives "" and ESP_OK. */
 static esp_err_t read_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 {
     size_t len = cap;
@@ -50,6 +106,47 @@ static esp_err_t read_str(nvs_handle_t h, const char *key, char *out, size_t cap
     }
     if (err != ESP_OK) {
         out[0] = '\0';
+    }
+    return err;
+}
+
+/* Read every field of an open namespace into *out (zeroed first). */
+static esp_err_t read_view(nvs_handle_t h, ma_ha_cfg_view_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    esp_err_t err = read_str(h, KEY_URL_LOCAL, out->url_local, sizeof(out->url_local));
+    if (err == ESP_OK) {
+        err = read_str(h, KEY_URL_REMOTE, out->url_remote, sizeof(out->url_remote));
+    }
+    if (err == ESP_OK) {
+        err = read_str(h, KEY_PIPELINE, out->pipeline, sizeof(out->pipeline));
+    }
+    if (err == ESP_OK) {
+        size_t len = 0;
+        esp_err_t terr = nvs_get_str(h, KEY_TOKEN, NULL, &len);
+        out->token_set = (terr == ESP_OK && len > 1);
+        if (terr != ESP_OK && terr != ESP_ERR_NVS_NOT_FOUND) {
+            err = terr;
+        }
+    }
+    if (err == ESP_OK) {
+        uint8_t eos = 0;
+        esp_err_t eerr = nvs_get_u8(h, KEY_EOS, &eos);
+        if (eerr != ESP_OK && eerr != ESP_ERR_NVS_NOT_FOUND) {
+            err = eerr;
+        }
+        out->eos = (eerr == ESP_OK) ? ma_ha_eos_from_stored(eos) : MA_HA_EOS_DEFAULT;
+    }
+    if (err == ESP_OK) {
+        uint8_t act = 0;
+        esp_err_t aerr = nvs_get_u8(h, KEY_ACTIVE, &act);
+        if (aerr != ESP_OK && aerr != ESP_ERR_NVS_NOT_FOUND) {
+            err = aerr;
+        }
+        out->active = (aerr == ESP_OK) ? ma_ha_slot_from_stored(act) : MA_HA_SLOT_LOCAL;
+    }
+    if (err != ESP_OK) {
+        memset(out, 0, sizeof(*out));
     }
     return err;
 }
@@ -69,26 +166,7 @@ esp_err_t ma_ha_cfg_get(ma_ha_cfg_view_t *out)
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         err = ESP_OK;   /* namespace not created yet: every field is at its default */
     } else if (err == ESP_OK) {
-        err = read_str(h, KEY_URL, out->url, sizeof(out->url));
-        if (err == ESP_OK) {
-            err = read_str(h, KEY_PIPELINE, out->pipeline, sizeof(out->pipeline));
-        }
-        if (err == ESP_OK) {
-            size_t len = 0;
-            esp_err_t terr = nvs_get_str(h, KEY_TOKEN, NULL, &len);
-            out->token_set = (terr == ESP_OK && len > 1);
-            if (terr != ESP_OK && terr != ESP_ERR_NVS_NOT_FOUND) {
-                err = terr;
-            }
-        }
-        if (err == ESP_OK) {
-            uint8_t eos = 0;
-            esp_err_t eerr = nvs_get_u8(h, KEY_EOS, &eos);
-            if (eerr != ESP_OK && eerr != ESP_ERR_NVS_NOT_FOUND) {
-                err = eerr;
-            }
-            out->eos = (eerr == ESP_OK) ? ma_ha_eos_from_stored(eos) : MA_HA_EOS_DEFAULT;
-        }
+        err = read_view(h, out);
         nvs_close(h);
     }
     xSemaphoreGive(s_lock);
@@ -141,35 +219,38 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
-        const bool new_token = u->has_token && u->token[0] != '\0';
-        if (u->has_url) {
-            /* CR-01: the stored token belongs to the stored origin. A save that names another
-             * origin without a new token drops the token, so it can never follow the URL to a
-             * host the user did not paste it for. The same origin (case, default port, trailing
-             * slash aside) keeps it. */
-            if (!new_token) {
-                char old_url[MA_HA_CFG_URL_CAP];
-                if (read_str(h, KEY_URL, old_url, sizeof(old_url)) != ESP_OK ||
-                    !ma_ha_url_same(old_url, u->url)) {
-                    err = nvs_erase_key(h, KEY_TOKEN);
-                    if (err == ESP_ERR_NVS_NOT_FOUND) {
-                        err = ESP_OK;
-                    }
+        /* The decision (including CR-01: a new origin without a new token drops the token, a
+         * switch of the active slot never does) is ma_ha_cfg_core_apply's; this only persists it. */
+        ma_ha_cfg_view_t *st = calloc(1, sizeof(*st));
+        err = st != NULL ? read_view(h, st) : ESP_ERR_NO_MEM;
+        if (err == ESP_OK) {
+            const ma_ha_cfg_effect_t fx = ma_ha_cfg_core_apply(st, u);
+            if (fx.erase_token) {
+                err = nvs_erase_key(h, KEY_TOKEN);
+                if (err == ESP_ERR_NVS_NOT_FOUND) {
+                    err = ESP_OK;
                 }
             }
-            if (err == ESP_OK) {
-                err = nvs_set_str(h, KEY_URL, u->url);
+            if (err == ESP_OK && u->has_url_local) {
+                err = nvs_set_str(h, KEY_URL_LOCAL, u->url_local);
+            }
+            if (err == ESP_OK && u->has_url_remote) {
+                err = nvs_set_str(h, KEY_URL_REMOTE, u->url_remote);
+            }
+            if (err == ESP_OK && u->has_active) {
+                err = nvs_set_u8(h, KEY_ACTIVE, st->active == MA_HA_SLOT_REMOTE ? 1 : 0);
+            }
+            if (err == ESP_OK && fx.set_token) {
+                err = nvs_set_str(h, KEY_TOKEN, u->token);
+            }
+            if (err == ESP_OK && u->has_pipeline) {
+                err = nvs_set_str(h, KEY_PIPELINE, u->pipeline);
+            }
+            if (err == ESP_OK && u->has_eos) {
+                err = nvs_set_u8(h, KEY_EOS, u->eos == MA_HA_EOS_QUICK ? 1 : 0);
             }
         }
-        if (err == ESP_OK && new_token) {
-            err = nvs_set_str(h, KEY_TOKEN, u->token);
-        }
-        if (err == ESP_OK && u->has_pipeline) {
-            err = nvs_set_str(h, KEY_PIPELINE, u->pipeline);
-        }
-        if (err == ESP_OK && u->has_eos) {
-            err = nvs_set_u8(h, KEY_EOS, u->eos == MA_HA_EOS_QUICK ? 1 : 0);
-        }
+        free(st);
         if (err == ESP_OK) {
             err = nvs_commit(h);
         }

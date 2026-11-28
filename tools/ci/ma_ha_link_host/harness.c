@@ -11,6 +11,9 @@
  *     the built text (the auth text is shown as type and length only: the token is never printed),
  *     and for done the whole result.
  *   precheck URL GIVEN STORED     -> cause name
+ *   precheck-slots URL GIVEN LOCAL REMOTE
+ *        the Test-connection pre-check as ma_ha_link_test_start composes it, with a token stored:
+ *        the stored token counts only when URL is the origin of LOCAL or REMOTE (- is empty)
  *   apiurl URL                    -> the pre-flight URL or "-"
  *   apiroot BODY                  -> 1 or 0
  */
@@ -136,6 +139,15 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "precheck") == 0 && argc == 5) {
         printf("%s\n", ma_ha_cause_name(ma_ha_test_precheck(strcmp(argv[2], "-") ? argv[2] : "",
                                                             atoi(argv[3]) != 0, atoi(argv[4]) != 0)));
+        return 0;
+    }
+    if (strcmp(argv[1], "precheck-slots") == 0 && argc == 6) {
+        const char *url = strcmp(argv[2], "-") ? argv[2] : "";
+        const char *local = strcmp(argv[4], "-") ? argv[4] : "";
+        const char *remote = strcmp(argv[5], "-") ? argv[5] : "";
+        const bool given = atoi(argv[3]) != 0;
+        const bool stored = ma_ha_token_usable_for(url, local, remote);
+        printf("%s\n", ma_ha_cause_name(ma_ha_test_precheck(url, given, stored)));
         return 0;
     }
     if (strcmp(argv[1], "apiurl") == 0 && argc == 3) {

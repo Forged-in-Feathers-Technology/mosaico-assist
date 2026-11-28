@@ -11,8 +11,8 @@
 
 static const char *TAG = "ma_ha_web";
 
-/* url and pipeline escaped to \uXXXX in the worst case, plus the fixed keys. */
-#define GET_BODY_CAP 2048
+/* Two urls and the pipeline escaped to \uXXXX in the worst case, plus the fixed keys. */
+#define GET_BODY_CAP 4096
 #define ERR_BODY_CAP 64
 /* Eight keys, up to 16 pipelines of two 63-byte fields (escaped worst case does not fit; the
  * builder then leaves trailing entries out). */
@@ -168,8 +168,8 @@ static esp_err_t ha_post_handler(httpd_req_t *req)
 /* POST: start one Test connection. 202 started, 400 url_invalid / no_token / token_invalid /
  * invalid_json, 409 busy (a test is running; nothing starts), 413 too_large, 415 when the body is
  * not application/json. The pasted token is used for this test only and never stored (a test
- * never writes NVS). With no token the stored one is used only when the url names the stored
- * origin; any other url answers no_token (CR-01). */
+ * never writes NVS). With no token the stored one is used only when the url names the origin of
+ * one of the two saved addresses; any other url answers no_token (CR-01). */
 static esp_err_t ha_test_post_handler(httpd_req_t *req)
 {
     if (!request_is_json(req)) {

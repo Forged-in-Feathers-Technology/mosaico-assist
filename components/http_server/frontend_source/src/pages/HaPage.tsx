@@ -8,6 +8,7 @@ import {
   type HaPatch,
   type HaPipeline,
   type HaSensitivity,
+  type HaSlot,
   type HaSettings,
   type HaTestResult,
 } from '../api/ha';
@@ -24,7 +25,9 @@ import { useDirtyTracker } from '../state/dirty';
 import { pushToast } from '../state/toast';
 
 type HaForm = {
-  url: string;
+  url_local: string;
+  url_remote: string;
+  active: HaSlot;
   token: string;
   pipeline: string;
   sensitivity: HaSensitivity;
@@ -65,10 +68,12 @@ function fill(template: string, values: Record<string, string>): string {
 }
 
 /* The same origin the device compares (ma_ha_url_same): scheme and host in any case, default port,
- * trailing slash. A URL the browser cannot parse falls back to the trimmed text. */
+ * trailing slash. A URL the browser cannot parse falls back to the trimmed text. An empty address
+ * is not an origin. */
 function sameOrigin(a: string, b: string): boolean {
   const x = a.trim();
   const y = b.trim();
+  if (x === '' || y === '') return false;
   if (x === y) return true;
   try {
     return new URL(x).origin === new URL(y).origin;
@@ -79,12 +84,21 @@ function sameOrigin(a: string, b: string): boolean {
 
 type TestBanner = { kind: 'success' | 'warning' | 'error'; message: string };
 
-const BLANK: HaSettings = { url: '', token_set: false, pipeline: '', sensitivity: 'default' };
+const BLANK: HaSettings = {
+  url_local: '',
+  url_remote: '',
+  active: 'local',
+  token_set: false,
+  pipeline: '',
+  sensitivity: 'default',
+};
 
 export const HaPage: Component = () => {
   const [base, setBase] = createSignal<HaSettings>(BLANK);
   const [form, setForm] = createStore<HaForm>({
-    url: '',
+    url_local: '',
+    url_remote: '',
+    active: 'local',
     token: '',
     pipeline: '',
     sensitivity: 'default',
@@ -92,11 +106,16 @@ export const HaPage: Component = () => {
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // Which address Test connection tests: the one last edited or selected.
+  const [testTarget, setTestTarget] = createSignal<HaSlot>('local');
 
   const applyBase = (settings: HaSettings) => {
     setBase(settings);
+    setTestTarget(settings.active);
     setForm({
-      url: settings.url,
+      url_local: settings.url_local,
+      url_remote: settings.url_remote,
+      active: settings.active,
       token: '',
       pipeline: settings.pipeline,
       sensitivity: settings.sensitivity,
@@ -121,7 +140,9 @@ export const HaPage: Component = () => {
 
   const dirty = createMemo(
     () =>
-      form.url !== base().url ||
+      form.url_local !== base().url_local ||
+      form.url_remote !== base().url_remote ||
+      form.active !== base().active ||
       form.token !== '' ||
       form.pipeline !== base().pipeline ||
       form.sensitivity !== base().sensitivity,
@@ -130,13 +151,19 @@ export const HaPage: Component = () => {
 
   const discard = () => applyBase(base());
 
-  /* CR-01: the device keeps the saved token only for the saved origin. A save that moves the URL
-   * to another origin without a new token would clear it, so ask for the token first. */
+  /* CR-01: the device keeps the saved token only for the origins of the two saved addresses. A
+   * save that sets an address of any other origin without a new token would clear it, so ask for
+   * the token first. Switching which address is active never asks: no address changes. */
+  const isNewOrigin = (address: string) =>
+    address.trim() !== '' &&
+    !sameOrigin(address, base().url_local) &&
+    !sameOrigin(address, base().url_remote);
   const needsToken = () =>
     !loading() &&
     base().token_set &&
     form.token.trim() === '' &&
-    !sameOrigin(form.url, base().url);
+    ((form.url_local !== base().url_local && isNewOrigin(form.url_local)) ||
+      (form.url_remote !== base().url_remote && isNewOrigin(form.url_remote)));
 
   const handleSave = async () => {
     if (saving() || loading()) return;
@@ -145,7 +172,9 @@ export const HaPage: Component = () => {
       return;
     }
     const patch: HaPatch = {};
-    if (form.url !== base().url) patch.url = form.url.trim();
+    if (form.url_local !== base().url_local) patch.url_local = form.url_local.trim();
+    if (form.url_remote !== base().url_remote) patch.url_remote = form.url_remote.trim();
+    if (form.active !== base().active) patch.active = form.active;
     if (form.token !== '') patch.token = form.token.trim();
     if (form.pipeline !== base().pipeline) patch.pipeline = form.pipeline;
     if (form.sensitivity !== base().sensitivity) patch.sensitivity = form.sensitivity;
@@ -176,10 +205,12 @@ export const HaPage: Component = () => {
     if (pollTimer !== undefined) window.clearTimeout(pollTimer);
   });
 
+  const testUrl = () => (testTarget() === 'remote' ? form.url_remote : form.url_local);
+
   const causeMessage = (cause: string, status: number): string => {
     const key = CAUSE_KEYS[cause] ?? 'haCauseUnknown';
     return fill(t(key as keyof Dict) as string, {
-      host: hostOf(form.url),
+      host: hostOf(testUrl()),
       status: String(status),
     });
   };
@@ -220,7 +251,7 @@ export const HaPage: Component = () => {
     setAdminWarn(false);
     setPipelines(null);
     try {
-      const started = await startHaTest({ url: form.url.trim(), token: form.token.trim() });
+      const started = await startHaTest({ url: testUrl().trim(), token: form.token.trim() });
       if (run !== testRun) return;
       if (started === 'busy') {
         finishTest(null, 'busy');
@@ -262,7 +293,12 @@ export const HaPage: Component = () => {
   // after the options are rendered.
   const pipelineValue = () => (pipelines() === null ? '' : form.pipeline);
 
-  const notConfigured = () => !loading() && base().url === '' && !base().token_set;
+  const notConfigured = () =>
+    !loading() && base().url_local === '' && base().url_remote === '' && !base().token_set;
+  const activeEmpty = () =>
+    !loading() && (form.active === 'remote' ? form.url_remote : form.url_local).trim() === '';
+  const testWhich = () =>
+    (testTarget() === 'remote' ? t('haTestWhichRemote') : t('haTestWhichLocal')) as string;
 
   return (
     <TabShell>
@@ -287,14 +323,49 @@ export const HaPage: Component = () => {
           <div class="grid gap-3 pt-2">
             <TextInput
               type="url"
-              label={t('haUrlLabel')}
-              placeholder={t('haUrlPlaceholder') as string}
-              hint={t('haUrlHint')}
+              label={t('haLocalLabel')}
+              placeholder={t('haLocalPlaceholder') as string}
+              hint={t('haLocalHint')}
               inputClass="overflow-x-auto text-ellipsis"
-              value={form.url}
+              value={form.url_local}
               disabled={loading()}
-              onInput={(event) => setForm('url', event.currentTarget.value)}
+              onFocus={() => setTestTarget('local')}
+              onInput={(event) => {
+                setTestTarget('local');
+                setForm('url_local', event.currentTarget.value);
+              }}
             />
+            <TextInput
+              type="url"
+              label={t('haRemoteLabel')}
+              placeholder={t('haRemotePlaceholder') as string}
+              hint={t('haRemoteHint')}
+              inputClass="overflow-x-auto text-ellipsis"
+              value={form.url_remote}
+              disabled={loading()}
+              onFocus={() => setTestTarget('remote')}
+              onInput={(event) => {
+                setTestTarget('remote');
+                setForm('url_remote', event.currentTarget.value);
+              }}
+            />
+            <SelectInput
+              label={t('haActiveLabel')}
+              hint={t('haActiveHint')}
+              value={form.active}
+              disabled={loading()}
+              onChange={(event) => {
+                const next: HaSlot = event.currentTarget.value === 'remote' ? 'remote' : 'local';
+                setForm('active', next);
+                setTestTarget(next);
+              }}
+            >
+              <option value="local">{t('haActiveLocal')}</option>
+              <option value="remote">{t('haActiveRemote')}</option>
+            </SelectInput>
+            <Show when={activeEmpty()}>
+              <Banner kind="warning" message={t('haActiveEmpty') as string} />
+            </Show>
             <TextInput
               type="password"
               label={t('haTokenLabel')}
@@ -333,7 +404,7 @@ export const HaPage: Component = () => {
                   {testing() ? t('haTesting') : t('haTestBtn')}
                 </Button>
                 <small class="text-[0.72rem] leading-snug text-[var(--color-text-secondary)]/85">
-                  {t('haTestHint')}
+                  {fill(t('haTestHint') as string, { which: testWhich() })}
                 </small>
               </div>
               <Show when={testing()}>

@@ -1,15 +1,19 @@
 /*
  * ma_ha_web: the Home Assistant settings endpoints of the device web server.
  *
- *   GET  /api/ha  {"url":"..","token_set":true,"pipeline":"","sensitivity":"default"}
- *   POST /api/ha  any subset of url, token, pipeline, sensitivity (body at most 1024 bytes)
+ *   GET  /api/ha  {"url_local":"..","url_remote":"..","active":"local","token_set":true,
+ *                  "pipeline":"","sensitivity":"default"}
+ *   POST /api/ha  any subset of url_local, url_remote, active ("local"|"remote"), token, pipeline,
+ *                 sensitivity (body at most 1024 bytes)
  *   POST /api/ha/test {"url":"..","token":""}  start one Test connection: 202, 400, 409 or 413
  *   GET  /api/ha/test {"state","ok","cause","http_status","ha_version","admin","pipelines","preferred"}
  *
  * Both POST routes answer 415 {"error":"unsupported_media_type"} unless the request is
- * Content-Type: application/json (CR-01: no cross-origin simple POST). A POST /api/ha that sets a
- * url of another origin without a token also clears the stored token (token_set false), and
- * POST /api/ha/test with no token uses the stored token only for the stored origin.
+ * Content-Type: application/json (CR-01: no cross-origin simple POST). There is one token bound to
+ * both saved addresses. A POST /api/ha that sets an address of an origin matching neither saved
+ * address, without a token, clears the token (token_set false); switching "active" never does.
+ * POST /api/ha/test with no token uses the stored token only for the origin of one of the two
+ * saved addresses, else it answers no_token.
  *
  * The token is write-only: no response body, error string or log line carries it. A POST is all
  * or nothing: one invalid field gives 400 with {"error":"<field>_invalid"} and stores nothing.

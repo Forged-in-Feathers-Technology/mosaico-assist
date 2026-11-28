@@ -6,6 +6,9 @@
  *   pipelines              stdin: one pipeline/list result per line -> count, dropped, preferred, entries
  *   url URL                ma_ha_url_validate and ma_ha_ws_url
  *   url-same A B           ma_ha_url_same (1 or 0)
+ *   token-usable URL LOCAL REMOTE   ma_ha_token_usable_for (- is empty)
+ *   token-clear OLD_LOCAL OLD_REMOTE NEW_LOCAL NEW_REMOTE NEW_TOKEN
+ *                          ma_ha_token_must_clear (- is empty, + is "slot not set": NULL)
  *   mime MIME PATH         ma_ha_mime_matches_ext
  *   cause STAGE TLS_ERR TLS_STACK CERT HTTP ERRNO AUTH ROOT   cause name
  *   backoff ATTEMPT RAND   ma_backoff_next_ms
@@ -225,6 +228,15 @@ static int cmd_rebase(const char *speech, const char *base)
     return 0;
 }
 
+/* "-" is an empty address, "+" is a slot the save does not set (NULL). */
+static const char *slot_arg(const char *v)
+{
+    if (strcmp(v, "+") == 0) {
+        return NULL;
+    }
+    return strcmp(v, "-") == 0 ? "" : v;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -242,6 +254,15 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "url-same") == 0 && argc >= 4) {
         printf("%d\n", ma_ha_url_same(argv[2], argv[3]));
+        return 0;
+    }
+    if (strcmp(cmd, "token-usable") == 0 && argc >= 5) {
+        printf("%d\n", ma_ha_token_usable_for(slot_arg(argv[2]), slot_arg(argv[3]), slot_arg(argv[4])));
+        return 0;
+    }
+    if (strcmp(cmd, "token-clear") == 0 && argc >= 7) {
+        printf("%d\n", ma_ha_token_must_clear(slot_arg(argv[2]), slot_arg(argv[3]), slot_arg(argv[4]),
+                                              slot_arg(argv[5]), atoi(argv[6]) != 0));
         return 0;
     }
     if (strcmp(cmd, "mime") == 0 && argc >= 4) {

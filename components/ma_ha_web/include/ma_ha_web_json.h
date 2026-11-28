@@ -30,16 +30,18 @@ extern "C" {
 bool ma_ha_web_is_json_content_type(const char *value);
 
 /*
- * The GET body: exactly url, token_set, pipeline and sensitivity, in that order. Returns the
- * length, or -1 when it does not fit in cap (out is then empty).
+ * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline
+ * and sensitivity, in that order. Returns the length, or -1 when it does not fit in cap (out is
+ * then empty).
  */
 int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap);
 
 /*
  * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative
  * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
- * *err_field points to a static name: "url", "token", "pipeline" or "sensitivity". Keys
- * other than those four are ignored.
+ * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline"
+ * or "sensitivity". Any subset may be present; keys other than those (including the old "url")
+ * are ignored.
  */
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field);

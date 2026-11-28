@@ -281,7 +281,7 @@ static bool open_session(void)
     ma_ha_cfg_view_t v;
     ma_ha_url_t parts;
     char ws_url[WS_URL_CAP];
-    if (ma_ha_cfg_get(&v) != ESP_OK || !ma_ha_url_validate(v.url, &parts) ||
+    if (ma_ha_cfg_get(&v) != ESP_OK || !ma_ha_url_validate(ma_ha_cfg_active_url(&v), &parts) ||
         ma_ha_ws_url(&parts, ws_url, sizeof(ws_url)) < 0) {
         return false;
     }
@@ -458,7 +458,8 @@ static void feed_settings(void)
     in.now_ms = now_ms();
     in.text = "";
     if (ma_ha_cfg_get(&v) == ESP_OK) {
-        in.flag = v.url[0] != '\0' && ma_ha_url_validate(v.url, &parts) && v.token_set;
+        const char *url = ma_ha_cfg_active_url(&v);
+        in.flag = url[0] != '\0' && ma_ha_url_validate(url, &parts) && v.token_set;
         in.text = v.pipeline;
     }
     feed(&in);
@@ -739,9 +740,13 @@ bool ma_ha_link_get_base_url(char *out, size_t cap)
         return false;
     }
     out[0] = '\0';
-    if (ma_ha_cfg_get(&v) != ESP_OK || v.url[0] == '\0' || strlen(v.url) >= cap) {
+    const char *url = NULL;
+    if (ma_ha_cfg_get(&v) == ESP_OK) {
+        url = ma_ha_cfg_active_url(&v);
+    }
+    if (url == NULL || url[0] == '\0' || strlen(url) >= cap) {
         return false;
     }
-    memcpy(out, v.url, strlen(v.url) + 1);
+    memcpy(out, url, strlen(url) + 1);
     return true;
 }

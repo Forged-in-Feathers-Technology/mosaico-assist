@@ -22,11 +22,13 @@ PROTO = ROOT / "components" / "ma_ha_proto"
 WEB = ROOT / "components" / "ma_ha_web"
 CFG = ROOT / "components" / "ma_ha_cfg"
 LINK = ROOT / "components" / "ma_ha_link"
-SOURCES = [WEB / "ma_ha_web_json.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
+SOURCES = [WEB / "ma_ha_web_json.c", CFG / "ma_ha_cfg_core.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
 
 # A token-shaped marker built at run time: the secret gate reads source files.
 MARKER = "eyJ" + "PLANTED" + "x" * 20
 BASE = "http" + ":" + "//ha.test:8123"
+CLOUD = "https" + ":" + "//cloud.test"
+OTHER = "https" + ":" + "//other.test"
 
 
 def compile_harness(out):
@@ -65,10 +67,20 @@ class HostCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode("utf-8")
 
-    def get(self, url, token_set, pipeline, sens, cap=2048):
-        rc, _, body = self.run_bin("get", url or "-", "1" if token_set else "0", pipeline or "-", sens,
-                                   cap).rstrip("\n").partition("\t")
+    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local"):
+        rc, _, body = self.run_bin("get", local or "-", remote or "-", active, "1" if token_set else "0",
+                                   pipeline or "-", sens, cap).rstrip("\n").partition("\t")
         return int(rc), body
+
+    def apply(self, local, remote, active, token_set, body):
+        """The stored state after one POST body, through the real parser and ma_ha_cfg_core_apply."""
+        raw = body if isinstance(body, str) else json.dumps(body)
+        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw)
+        row = dict(kv.partition("=")[::2] for kv in line.rstrip("\n").split("\t"))
+        row["rc"] = int(row["rc"])
+        for k in ("token_set", "erase", "set"):
+            row[k] = row[k] == "1"
+        return row
 
     def post(self, bodies):
         raw = "".join((b if isinstance(b, str) else json.dumps(b, ensure_ascii=False)) + "\n" for b in bodies)
@@ -106,42 +118,117 @@ class HostCase(unittest.TestCase):
 
 
 class GetBody(HostCase):
-    def test_get_has_exactly_the_four_keys_in_order(self):
-        rc, body = self.get(BASE, True, "abc123", "quick")
+    def test_get_has_exactly_the_contract_keys_in_order(self):
+        rc, body = self.get(BASE, True, "abc123", "quick", remote=CLOUD, active="remote")
         self.assertEqual(rc, len(body))
-        self.assertEqual(list(json.loads(body)), ["url", "token_set", "pipeline", "sensitivity"])
-        self.assertEqual(json.loads(body), {"url": BASE, "token_set": True, "pipeline": "abc123",
-                                            "sensitivity": "quick"})
+        self.assertEqual(list(json.loads(body)),
+                         ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity"])
+        self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
+                                            "token_set": True, "pipeline": "abc123", "sensitivity": "quick"})
 
     def test_get_never_has_a_token_key_or_the_planted_value(self):
         # The store fixture holds MARKER as the token; the view carries only token_set.
-        _, body = self.get(BASE, True, "", "default")
+        _, body = self.get(BASE, True, "", "default", remote=CLOUD)
         self.assertNotIn("token\"", body.replace("token_set", ""))
         self.assertNotIn(MARKER, body)
         self.assertNotIn("PLANTED", body)
 
     def test_get_of_an_empty_store_is_defaults(self):
         _, body = self.get("", False, "", "default")
-        self.assertEqual(json.loads(body), {"url": "", "token_set": False, "pipeline": "", "sensitivity": "default"})
+        self.assertEqual(json.loads(body), {"url_local": "", "url_remote": "", "active": "local",
+                                            "token_set": False, "pipeline": "", "sensitivity": "default"})
 
     def test_a_buffer_that_is_too_small_gives_minus_one(self):
         self.assertEqual(self.get(BASE, True, "", "default", cap=20), (-1, ""))
 
+    def test_two_longest_addresses_fit_the_device_buffer(self):
+        # GET_BODY_CAP in ma_ha_web.c is 4096; two 200-byte addresses plus a 63-byte pipeline.
+        long = "http" + ":" + "//" + "h" * 180 + ".test"
+        rc, body = self.get(long, True, "p" * 63, "default", cap=4096, remote=long)
+        self.assertGreater(rc, 0)
+        self.assertEqual(json.loads(body)["url_remote"], long)
+
 
 class PostHappyPath(HostCase):
-    def test_post_with_url_token_and_quick_parses_to_an_update(self):
-        row, = self.post([{"url": BASE, "token": "abc", "sensitivity": "quick"}])
+    def test_post_with_both_addresses_active_token_and_quick_parses_to_an_update(self):
+        row, = self.post([{"url_local": BASE, "url_remote": CLOUD, "active": "remote", "token": "abc",
+                           "sensitivity": "quick"}])
         self.assertEqual(row["rc"], 0)
-        self.assertEqual(row["url"], "1:" + BASE)
+        self.assertEqual(row["local"], "1:" + BASE)
+        self.assertEqual(row["remote"], "1:" + CLOUD)
+        self.assertEqual(row["active"], "1:1")
         self.assertEqual(row["token"], "1:abc")
         self.assertEqual(row["eos"], "1:1")
         self.assertEqual(row["pipeline"], "0:")
 
+    def test_any_subset_is_accepted_and_only_flags_what_was_sent(self):
+        row, = self.post([{"active": "local"}])
+        self.assertEqual((row["rc"], row["active"], row["local"], row["remote"], row["token"]),
+                         (0, "1:0", "0:", "0:", "0:"))
+        row, = self.post([{"url_remote": CLOUD}])
+        self.assertEqual((row["rc"], row["remote"], row["local"], row["active"]), (0, "1:" + CLOUD, "0:", "0:0"))
+
     def test_an_empty_token_leaves_has_token_false(self):
-        row, = self.post([{"url": BASE, "token": ""}])
+        row, = self.post([{"url_local": BASE, "token": ""}])
         self.assertEqual(row["rc"], 0)
         self.assertEqual(row["token"], "0:")
-        self.assertEqual(row["url"], "1:" + BASE)
+        self.assertEqual(row["local"], "1:" + BASE)
+
+    def test_the_old_single_url_key_is_ignored(self):
+        row, = self.post([{"url": BASE}])
+        self.assertEqual((row["rc"], row["local"], row["remote"]), (0, "0:", "0:"))
+
+
+class TokenBoundToTwoAddresses(HostCase):
+    """CR-01 follow-up: one token, two saved addresses. The decision is ma_ha_cfg_core_apply's."""
+
+    def test_a_slot_origin_change_without_a_token_clears_it(self):
+        # (a) local moves to a new origin, no token in the request
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": OTHER})
+        self.assertEqual((row["rc"], row["erase"], row["token_set"], row["local"]), (0, True, False, OTHER))
+        # same for the remote slot, and for a first-time remote of a new origin
+        row = self.apply(BASE, CLOUD, "remote", True, {"url_remote": OTHER})
+        self.assertEqual((row["erase"], row["token_set"]), (True, False))
+        row = self.apply(BASE, "", "local", True, {"url_remote": OTHER})
+        self.assertEqual((row["erase"], row["token_set"]), (True, False))
+        # one slot unchanged does not save the other that moved
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": BASE, "url_remote": OTHER})
+        self.assertEqual((row["erase"], row["token_set"]), (True, False))
+
+    def test_a_new_origin_with_a_token_replaces_it_and_clears_nothing(self):
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": OTHER, "token": "newtoken"})
+        self.assertEqual((row["erase"], row["set"], row["token_set"]), (False, True, True))
+        row = self.apply(BASE, "", "local", False, {"url_remote": OTHER, "token": "newtoken"})
+        self.assertEqual((row["erase"], row["set"], row["token_set"]), (False, True, True))
+
+    def test_an_active_switch_keeps_it(self):
+        # (b) switching between the two stored slots never clears the token
+        for start, want in (("local", "remote"), ("remote", "local")):
+            row = self.apply(BASE, CLOUD, start, True, {"active": want})
+            self.assertEqual((row["rc"], row["erase"], row["token_set"], row["active"]), (0, False, True, want))
+            self.assertEqual((row["local"], row["remote"]), (BASE, CLOUD))
+        # even when the remote slot is empty: nothing is sent anywhere new
+        row = self.apply(BASE, "", "local", True, {"active": "remote"})
+        self.assertEqual((row["erase"], row["token_set"], row["active"]), (False, True, "remote"))
+
+    def test_the_same_origin_or_a_stored_one_keeps_it(self):
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": BASE.upper().replace("HTTP", "http") + "/"})
+        self.assertEqual((row["erase"], row["token_set"]), (False, True))
+        # swapping the two addresses introduces no new origin
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": CLOUD, "url_remote": BASE})
+        self.assertEqual((row["erase"], row["token_set"]), (False, True))
+        # clearing a slot adds no origin
+        row = self.apply(BASE, CLOUD, "local", True, {"url_remote": ""})
+        self.assertEqual((row["erase"], row["token_set"], row["remote"]), (False, True, ""))
+        # pipeline and sensitivity are not addresses
+        row = self.apply(BASE, CLOUD, "local", True, {"pipeline": "p1", "sensitivity": "quick"})
+        self.assertEqual((row["erase"], row["token_set"]), (False, True))
+
+    def test_no_token_stored_stays_unset_and_an_invalid_post_changes_nothing(self):
+        row = self.apply(BASE, "", "local", False, {"url_remote": OTHER})
+        self.assertEqual((row["erase"], row["set"], row["token_set"]), (True, False, False))
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": OTHER, "active": "sideways"})
+        self.assertEqual((row["rc"], row["erase"], row["token_set"], row["local"]), (-2, False, True, BASE))
 
 
 class PostValidation(HostCase):
@@ -150,28 +237,32 @@ class PostValidation(HostCase):
         return row
 
     def test_each_invalid_field_names_itself_and_marks_nothing_to_save(self):
-        valid = {"url": BASE, "token": "abc", "pipeline": "p1", "sensitivity": "quick"}
-        cases = [("url", {"url": "ftp" + ":" + "//x"}), ("sensitivity", {"sensitivity": "relaxed"}),
+        valid = {"url_local": BASE, "url_remote": CLOUD, "active": "remote", "token": "abc", "pipeline": "p1",
+                 "sensitivity": "quick"}
+        cases = [("url_local", {"url_local": "ftp" + ":" + "//x"}), ("url_remote", {"url_remote": "ftp" + ":" + "//x"}),
+                 ("url_local", {"url_local": 5}), ("url_remote", {"url_remote": "http" + ":" + "//u:p@ha.test"}),
+                 ("active", {"active": "sideways"}), ("active", {"active": "Remote"}), ("active", {"active": 1}),
+                 ("sensitivity", {"sensitivity": "relaxed"}),
                  ("pipeline", {"pipeline": "p" * 300}), ("token", {"token": "t" * 401}),
-                 ("token", {"token": "ab cd"}), ("url", {"url": 5}), ("token", {"token": ["a"]}),
+                 ("token", {"token": "ab cd"}), ("token", {"token": ["a"]}),
                  # WR-05: escaped characters could outgrow the auth buffer
                  ("token", {"token": 'ab"cd'}), ("token", {"token": "ab\\cd"}), ("token", {"token": '"' * 300})]
         for field, patch in cases:
             row = self.bad({**valid, **patch})
             self.assertEqual((row["rc"], row["err"]), (-2, field), patch)
             # all or nothing: the valid fields beside the bad one are not marked either
-            self.assertEqual((row["url"], row["token"], row["pipeline"], row["eos"]),
-                             ("0:", "0:", "0:", "0:0"), patch)
+            self.assertEqual((row["local"], row["remote"], row["active"], row["token"], row["pipeline"], row["eos"]),
+                             ("0:", "0:", "0:0", "0:", "0:", "0:0"), patch)
 
     def test_a_non_object_is_invalid_json(self):
         for body in ('[1]', '"x"', 'not json', '{"url":', '5'):
             row = self.bad(body)
             self.assertEqual((row["rc"], row["err"]), (-1, ""), body)
-            self.assertEqual(row["url"], "0:")
+            self.assertEqual(row["local"], "0:")
 
     def test_an_empty_url_is_accepted_as_unset(self):
-        row = self.bad({"url": ""})
-        self.assertEqual((row["rc"], row["url"]), (0, "1:"))
+        row = self.bad({"url_local": "", "url_remote": ""})
+        self.assertEqual((row["rc"], row["local"], row["remote"]), (0, "1:", "1:"))
 
     def test_limits_are_inclusive(self):
         row = self.bad({"token": "t" * 400, "pipeline": "p" * 63})
@@ -201,7 +292,7 @@ class StoredEos(HostCase):
 
 class ErrorBodies(HostCase):
     def test_error_bodies_name_the_field_only(self):
-        for field in ("url", "token", "pipeline", "sensitivity"):
+        for field in ("url", "url_local", "url_remote", "active", "token", "pipeline", "sensitivity"):
             rc, body = self.error(field)
             self.assertEqual(rc, len(body))
             self.assertEqual(json.loads(body), {"error": field + "_invalid"})
@@ -214,7 +305,7 @@ class ErrorBodies(HostCase):
         _, body = self.error(row["err"])
         self.assertNotIn(MARKER, body)
         self.assertNotIn("PLANTED", body)
-        # a field name that is not one of the four is never echoed
+        # a field name that is not a known one is never echoed
         _, body = self.error(MARKER)
         self.assertNotIn("PLANTED", body)
         self.assertEqual(json.loads(body), {"error": "invalid_request"})

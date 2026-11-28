@@ -3,15 +3,22 @@
 
 export type HaSensitivity = 'default' | 'quick';
 
+export type HaSlot = 'local' | 'remote';
+
+/* Two saved addresses and one token bound to both. `active` is the address the device uses. */
 export type HaSettings = {
-  url: string;
+  url_local: string;
+  url_remote: string;
+  active: HaSlot;
   token_set: boolean;
   pipeline: string;
   sensitivity: HaSensitivity;
 };
 
 export type HaPatch = {
-  url?: string;
+  url_local?: string;
+  url_remote?: string;
+  active?: HaSlot;
   token?: string;
   pipeline?: string;
   sensitivity?: HaSensitivity;
@@ -57,7 +64,9 @@ export async function fetchHa(): Promise<HaSettings> {
   if (!response.ok) throw await errorFrom(response, 'Failed to load Home Assistant settings');
   const data = (await response.json()) as Partial<HaSettings>;
   return {
-    url: typeof data.url === 'string' ? data.url : '',
+    url_local: typeof data.url_local === 'string' ? data.url_local : '',
+    url_remote: typeof data.url_remote === 'string' ? data.url_remote : '',
+    active: data.active === 'remote' ? 'remote' : 'local',
     token_set: data.token_set === true,
     pipeline: typeof data.pipeline === 'string' ? data.pipeline : '',
     sensitivity: data.sensitivity === 'quick' ? 'quick' : 'default',

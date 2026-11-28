@@ -268,6 +268,21 @@ class Prechecks(HostCase):
         for url, given, stored, want in cases:
             self.assertEqual(self.run_bin("precheck", url, given, stored).strip(), want, (url, given, stored))
 
+    def test_the_stored_token_counts_only_for_a_saved_origin(self):
+        # CR-01 follow-up (c): a stored token, two saved addresses; the test URL decides.
+        local, cloud = "http" + ":" + "//ha.test:8123", "https" + ":" + "//cloud.test"
+        third = "https" + ":" + "//other.test"
+
+        def pre(url, given):
+            return self.run_bin("precheck-slots", url, given, local, cloud).strip()
+
+        self.assertEqual(pre(third, 0), "no_token")             # third origin, no token: refused
+        self.assertEqual(pre(third + "/", 0), "no_token")
+        self.assertEqual(pre(local, 0), "ok")
+        self.assertEqual(pre(cloud + "/", 0), "ok")
+        self.assertEqual(pre(third, 1), "ok")                   # a pasted token is always allowed
+        self.assertEqual(self.run_bin("precheck-slots", third, 0, "-", "-").strip(), "no_token")
+
     def test_an_invalid_url_wins_over_a_missing_token(self):
         self.assertEqual(self.run_bin("precheck", "nope", 0, 0).strip(), "url_invalid")
 

@@ -184,6 +184,25 @@ bool ma_ha_url_validate(const char *url, ma_ha_url_t *parts);
 bool ma_ha_url_same(const char *a, const char *b);
 
 /*
+ * May the stored token go to url? Only when url names the same origin (ma_ha_url_same) as one of
+ * the two stored addresses, local or remote. NULL or "" slots never match. Used by Test
+ * connection when the request carries no token (CR-01 follow-up: one token bound to two slots).
+ */
+bool ma_ha_token_usable_for(const char *url, const char *local, const char *remote);
+
+/*
+ * Must a save erase the stored token? old_local and old_remote are the stored addresses;
+ * new_local and new_remote are the addresses the save sets, NULL for a slot it does not touch;
+ * new_token says the save carries a new token (then nothing is erased: the token is replaced).
+ * A slot set to an origin that matches neither stored address, without a new token, erases the
+ * token (CR-01: it is never kept for an origin the user did not paste it for). Setting a slot to
+ * "" adds no origin and keeps it. Switching the active slot touches no address, so it never
+ * erases.
+ */
+bool ma_ha_token_must_clear(const char *old_local, const char *old_remote, const char *new_local,
+                            const char *new_remote, bool new_token);
+
+/*
  * Rebase a TTS URL onto the configured base (port of spike 03 fetch_target). Only the path and
  * query of the speech URL are used, always on base_url's scheme and authority; a URL that names
  * another host or port is rewritten and *rebased is set. Returns false (out untouched or

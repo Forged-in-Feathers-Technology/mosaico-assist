@@ -210,6 +210,27 @@ bool ma_ha_url_same(const char *a, const char *b)
     return true;
 }
 
+bool ma_ha_token_usable_for(const char *url, const char *local, const char *remote)
+{
+    return ma_ha_url_same(url, local) || ma_ha_url_same(url, remote);
+}
+
+bool ma_ha_token_must_clear(const char *old_local, const char *old_remote, const char *new_local,
+                            const char *new_remote, bool new_token)
+{
+    if (new_token) {
+        return false;
+    }
+    const char *const set[2] = {new_local, new_remote};
+    for (int i = 0; i < 2; i++) {
+        if (set[i] != NULL && set[i][0] != '\0' &&
+            !ma_ha_token_usable_for(set[i], old_local, old_remote)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool put(char *out, size_t cap, size_t *pos, const char *s, size_t len)
 {
     if (len >= cap - *pos) {   /* keep room for the NUL */

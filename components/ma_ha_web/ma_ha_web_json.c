@@ -40,7 +40,10 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
     }
     cJSON *root = cJSON_CreateObject();
     if (root == NULL ||
-        cJSON_AddStringToObject(root, "url", view->url) == NULL ||
+        cJSON_AddStringToObject(root, "url_local", view->url_local) == NULL ||
+        cJSON_AddStringToObject(root, "url_remote", view->url_remote) == NULL ||
+        cJSON_AddStringToObject(root, "active",
+                                view->active == MA_HA_SLOT_REMOTE ? "remote" : "local") == NULL ||
         cJSON_AddBoolToObject(root, "token_set", view->token_set) == NULL ||
         cJSON_AddStringToObject(root, "pipeline", view->pipeline) == NULL ||
         cJSON_AddStringToObject(root, "sensitivity",
@@ -106,7 +109,9 @@ bool ma_ha_web_is_json_content_type(const char *value)
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field)
 {
-    static const char *const f_url = "url";
+    static const char *const f_url_local = "url_local";
+    static const char *const f_url_remote = "url_remote";
+    static const char *const f_active = "active";
     static const char *const f_token = "token";
     static const char *const f_pipeline = "pipeline";
     static const char *const f_sens = "sensitivity";
@@ -128,13 +133,33 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
     const char *bad = NULL;
     const cJSON *item;
 
-    if ((item = cJSON_GetObjectItemCaseSensitive(root, f_url)) != NULL) {
-        /* An empty url is accepted: it clears the setting. */
-        if (!copy_str(item, out->url, sizeof(out->url)) ||
-            (out->url[0] != '\0' && !ma_ha_url_validate(out->url, NULL))) {
-            bad = f_url;
+    if ((item = cJSON_GetObjectItemCaseSensitive(root, f_url_local)) != NULL) {
+        /* An empty address is accepted: it clears the slot. */
+        if (!copy_str(item, out->url_local, sizeof(out->url_local)) ||
+            (out->url_local[0] != '\0' && !ma_ha_url_validate(out->url_local, NULL))) {
+            bad = f_url_local;
         }
-        out->has_url = true;
+        out->has_url_local = true;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_url_remote)) != NULL) {
+        if (!copy_str(item, out->url_remote, sizeof(out->url_remote)) ||
+            (out->url_remote[0] != '\0' && !ma_ha_url_validate(out->url_remote, NULL))) {
+            bad = f_url_remote;
+        }
+        out->has_url_remote = true;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_active)) != NULL) {
+        if (cJSON_IsString(item) && item->valuestring != NULL &&
+            strcmp(item->valuestring, "local") == 0) {
+            out->active = MA_HA_SLOT_LOCAL;
+            out->has_active = true;
+        } else if (cJSON_IsString(item) && item->valuestring != NULL &&
+                   strcmp(item->valuestring, "remote") == 0) {
+            out->active = MA_HA_SLOT_REMOTE;
+            out->has_active = true;
+        } else {
+            bad = f_active;
+        }
     }
     if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_token)) != NULL) {
         if (!copy_str(item, out->token, sizeof(out->token)) || !token_chars_ok(out->token)) {
@@ -174,12 +199,14 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
 
 int ma_ha_web_build_error(const char *field, char *out, size_t cap)
 {
-    char code[32];
+    char code[40];
     if (field == NULL) {
         snprintf(code, sizeof(code), "invalid_json");
-    } else if (strcmp(field, "url") == 0 || strcmp(field, "token") == 0 ||
-               strcmp(field, "pipeline") == 0 || strcmp(field, "sensitivity") == 0) {
-        /* Only the four known field names are ever written; anything else is not echoed. */
+    } else if (strcmp(field, "url") == 0 || strcmp(field, "url_local") == 0 ||
+               strcmp(field, "url_remote") == 0 || strcmp(field, "active") == 0 ||
+               strcmp(field, "token") == 0 || strcmp(field, "pipeline") == 0 ||
+               strcmp(field, "sensitivity") == 0) {
+        /* Only the known field names are ever written; anything else is not echoed. */
         snprintf(code, sizeof(code), "%s_invalid", field);
     } else {
         snprintf(code, sizeof(code), "invalid_request");

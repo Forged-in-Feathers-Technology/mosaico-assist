@@ -93,8 +93,8 @@ bool ma_ha_link_get_base_url(char *out, size_t cap);
 
 /*
  * Start one Test connection against url (a base URL). token_or_NULL: a pasted token; NULL or ""
- * means the stored one, which is used only when url names the same origin as the stored URL
- * (ma_ha_url_same); for any other url it reads as "none stored" (CR-01). Returns:
+ * means the stored one, which is used only when url names the same origin as one of the two saved
+ * addresses (ma_ha_token_usable_for); for any other url it reads as "none stored" (CR-01). Returns:
  *   ESP_OK                 started (the result is state RUNNING until it finishes)
  *   ESP_ERR_INVALID_STATE  a test is already running (the route answers 409); nothing started
  *   ESP_ERR_INVALID_ARG    the URL is not a valid base URL

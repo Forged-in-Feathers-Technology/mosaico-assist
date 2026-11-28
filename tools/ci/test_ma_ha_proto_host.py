@@ -408,6 +408,30 @@ class UrlRules(HostCase):
         for a, b in diff:
             self.assertEqual(self.run_bin("url-same", a, b).strip(), "0", (a, b))
 
+    def test_the_stored_token_is_usable_only_for_the_two_saved_origins(self):
+        # CR-01 follow-up: one token, two saved addresses (local and remote)
+        local, cloud, other = mkurl("ha.test:8123"), mkurl("cloud.test", "https"), mkurl("other.test", "https")
+        use = lambda url, a, b: self.run_bin("token-usable", url or "-", a or "-", b or "-").strip()
+        self.assertEqual(use(local, local, cloud), "1")
+        self.assertEqual(use(cloud + "/", local, cloud), "1")
+        self.assertEqual(use(mkurl("CLOUD.test:443", "https"), local, cloud), "1")
+        self.assertEqual(use(other, local, cloud), "0")
+        self.assertEqual(use(mkurl("cloud.test"), local, cloud), "0")   # scheme differs
+        self.assertEqual(use(local, "", ""), "0")
+        self.assertEqual(use("", local, cloud), "0")
+
+    def test_the_token_is_cleared_only_by_a_new_origin_without_a_token(self):
+        local, cloud, other = mkurl("ha.test:8123"), mkurl("cloud.test", "https"), mkurl("other.test", "https")
+        clear = lambda nl, nr, tok: self.run_bin("token-clear", local, cloud, nl, nr, tok).strip()
+        self.assertEqual(clear(other, "+", 0), "1")
+        self.assertEqual(clear("+", other, 0), "1")
+        self.assertEqual(clear(local, other, 0), "1")
+        self.assertEqual(clear(other, "+", 1), "0")          # a new token replaces it
+        self.assertEqual(clear("+", "+", 0), "0")            # an active switch sets no address
+        self.assertEqual(clear(cloud, local, 0), "0")        # swapped, no new origin
+        self.assertEqual(clear(local + "/", "-", 0), "0")    # same origin; emptying a slot adds none
+        self.assertEqual(self.run_bin("token-clear", "-", "-", local, "+", 0).strip(), "1")   # nothing stored: all new
+
     def test_mime_must_agree_with_the_extension(self):
         yes = (("audio/mpeg", "/api/tts_proxy/a.mp3"), ("audio/mpeg", "/a.MP3"), ("audio/x-wav", "/a.wav"),
                ("audio/wav", "/a.wav"), ("audio/wav", "/a.WAV?x=1"), ("audio/mpeg; charset=x", "/a.mp3#f"))
