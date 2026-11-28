@@ -51,6 +51,7 @@ static const char *TAG = "ma_ha_link";
 #define AUDIO_SAMPLES_MAX 4096                   /* one audio frame: 256 ms at 16 kHz */
 #define AUDIO_FRAME_CAP   (1 + 2 * AUDIO_SAMPLES_MAX)
 #define SEND_TIMEOUT_MS   2000
+#define PAUSE_WAIT_MS     3000
 #define AUTH_MSG_CAP      512
 #define WS_URL_CAP        (MA_HA_BASE_URL_MAX + 40)
 
@@ -60,6 +61,8 @@ typedef enum {
     Q_WS_OPEN,
     Q_WS_CLOSED,
     Q_TEXT,        /* slot, len */
+    Q_PAUSE,
+    Q_RESUME,
 } q_kind_t;
 
 typedef struct {
@@ -80,6 +83,7 @@ typedef struct {
 static ma_ha_link_core_t *s_core;
 static SemaphoreHandle_t s_lock;               /* recursive */
 static QueueHandle_t s_q;
+static SemaphoreHandle_t s_pause_done;         /* binary: the link task closed the session for a pause */
 static ma_ha_link_cbs_t s_cbs;
 static volatile bool s_wifi_up;
 static volatile bool s_started;
@@ -445,6 +449,13 @@ static void handle(const q_item_t *it)
         }
         rx_release(it->slot);
         break;
+    case Q_PAUSE:
+        feed_simple(MA_LINK_IN_PAUSE, false);
+        xSemaphoreGive(s_pause_done);
+        break;
+    case Q_RESUME:
+        feed_simple(MA_LINK_IN_RESUME, false);
+        break;
     }
 }
 
@@ -500,7 +511,9 @@ esp_err_t ma_ha_link_start(const ma_ha_link_cbs_t *cbs)
     }
     s_lock = xSemaphoreCreateRecursiveMutex();
     s_q = xQueueCreate(LINK_QUEUE_LEN, sizeof(q_item_t));
-    bool ok = s_core != NULL && s_tx != NULL && s_frame != NULL && s_lock != NULL && s_q != NULL;
+    s_pause_done = xSemaphoreCreateBinary();
+    bool ok = s_core != NULL && s_tx != NULL && s_frame != NULL && s_lock != NULL && s_q != NULL &&
+              s_pause_done != NULL;
     for (int i = 0; ok && i < RX_SLOTS; i++) {
         ok = s_rx[i] != NULL;
     }
@@ -547,6 +560,28 @@ ma_ha_link_status_t ma_ha_link_status(void)
         xSemaphoreGiveRecursive(s_lock);
     }
     return st;
+}
+
+esp_err_t ma_ha_link_pause(void)
+{
+    if (!s_started) {
+        return ESP_OK;
+    }
+    (void)xSemaphoreTake(s_pause_done, 0);   /* forget an old, unclaimed give */
+    q_item_t it = {.kind = Q_PAUSE};
+    if (xQueueSend(s_q, &it, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    return xSemaphoreTake(s_pause_done, pdMS_TO_TICKS(PAUSE_WAIT_MS)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+void ma_ha_link_resume(void)
+{
+    if (!s_started) {
+        return;
+    }
+    q_item_t it = {.kind = Q_RESUME};
+    (void)xQueueSend(s_q, &it, pdMS_TO_TICKS(500));
 }
 
 /* Reserve an id, build the text with the resolved pipeline, send it. */

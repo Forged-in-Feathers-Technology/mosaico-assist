@@ -447,9 +447,15 @@ static void test_task(void *arg)
         memcpy(s_result, &s->t.result, sizeof(*s_result));
         s_result->state = MA_HA_TEST_DONE;
     }
+    xSemaphoreGive(lk);
+    /* The test session is closed first, then the live link may reconnect (it was paused for the
+     * run), and only then can another test start: a second test's pause is never undone by this
+     * one's resume. */
+    session_free(s);
+    ma_ha_link_resume();
+    xSemaphoreTake(lk, portMAX_DELAY);
     s_running = false;
     xSemaphoreGive(lk);
-    session_free(s);
 #if CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
     vTaskDeleteWithCaps(NULL);
 #else
@@ -474,6 +480,7 @@ esp_err_t ma_ha_link_test_start(const char *url, const char *token_or_NULL)
     esp_err_t rc = ESP_ERR_NO_MEM;
     bool given = false;
     bool stored = false;
+    bool paused = false;
     session_t *s = alloc_big(sizeof(*s));
     if (s == NULL) {
         goto fail;
@@ -520,6 +527,11 @@ esp_err_t ma_ha_link_test_start(const char *url, const char *token_or_NULL)
         goto fail;
     }
 
+    /* CFG-02: the live link steps aside while the test session runs (one connection slot, and no
+     * reconnect storm against a server being tested). Resumed by test_task, or below on failure. */
+    (void)ma_ha_link_pause();
+    paused = true;
+
     BaseType_t ok;
 #if CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
     ok = xTaskCreatePinnedToCoreWithCaps(test_task, "ha_test", TASK_STACK, s, TASK_PRIO, NULL,
@@ -539,6 +551,9 @@ esp_err_t ma_ha_link_test_start(const char *url, const char *token_or_NULL)
 
 fail:
     session_free(s);
+    if (paused) {
+        ma_ha_link_resume();
+    }
     xSemaphoreTake(lk, portMAX_DELAY);
     s_running = false;
     xSemaphoreGive(lk);

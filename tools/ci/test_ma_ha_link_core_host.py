@@ -8,6 +8,7 @@ tools/ci/ma_ha_link_core_host/harness.c one input per line on a fake clock. The 
 socket is opened and no token exists in this process: the core never sees it.
 """
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -104,6 +105,50 @@ class HostCase(unittest.TestCase):
     def info(row):
         return dict(kv.split("=", 1) for kv in row.split("\t"))
 
+    def live(self):
+        """The harness driven line by line, for a script that depends on an earlier answer."""
+        proc = subprocess.Popen([str(self.binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                text=True, bufsize=1)
+
+        def send(line):
+            proc.stdin.write(line + "\n")
+            proc.stdin.flush()
+            return proc.stdout.readline().rstrip("\n")
+
+        def close():
+            proc.stdin.close()
+            proc.wait(timeout=10)
+            proc.stdout.close()
+
+        self.addCleanup(close)
+        return send
+
+    def bring_up(self, send, t0=0, stored="p2"):
+        """Drive a live harness to UP; returns the time UP was reached."""
+        send("init 7 %d" % t0)
+        send("cfg %d 1 %s" % (t0, stored))
+        send("wifi %d 1" % t0)
+        return self.handshake(send, t0 + 10)
+
+    def handshake(self, send, t):
+        """Transport open at t, then auth and the pipeline list: UP at t + 30."""
+        send("open %d" % t)
+        self.assertEqual(send("text %d %s" % (t + 10, AUTH_REQUIRED)), "send:auth")
+        listed = re.fullmatch(r"send:list:(\d+)", send("text %d %s" % (t + 20, AUTH_OK)))
+        self.assertIsNotNone(listed)
+        self.assertEqual(send("text %d %s" % (t + 30, list_result(int(listed.group(1))))), "status:UP")
+        return t + 30
+
+    def delay_to_open(self, send, t, base):
+        """Tick from t until the next open; returns the time it came, within base +/- 20%."""
+        out = send("until %d %d 10" % (t, t + 2 * base))
+        found = re.fullmatch(r"open\tat=(\d+)", out)
+        self.assertIsNotNone(found, out)
+        at = int(found.group(1))
+        self.assertGreaterEqual(at - t, int(base * 0.8) - 10, out)
+        self.assertLessEqual(at - t, int(base * 1.2) + 10, out)
+        return at
+
 
 class SessionTracer(HostCase):
     def test_wifi_up_and_configured_opens_one_session_and_reaches_up(self):
@@ -193,6 +238,107 @@ class SessionTracer(HostCase):
                             "text 30 " + AUTH_OK, "text 40 " + bad, "info"])
         self.assertEqual(fields(rows[6]), ["close", "status:HA_DOWN"])
         self.assertEqual(self.info(rows[7])["phase"], "idle")
+
+
+class Reconnect(HostCase):
+    def test_a_drop_reports_ha_down_once_clears_pending_and_reconnects_after_the_first_delay(self):
+        rows = self.script(script_up() + ["cmd stt", "closed 100", "closed 101", "info"])
+        self.assertEqual(rows[8], "close\tstatus:HA_DOWN")
+        self.assertEqual(rows[9], "none")                     # a second close in the same down period
+        info = self.info(rows[10])
+        self.assertEqual((info["phase"], info["pending"], info["status"]), ("idle", "0", "HA_DOWN"))
+
+    def test_reconnect_delays_are_1_2_4_8_16_then_30_seconds_with_jitter(self):
+        send = self.live()
+        t = self.bring_up(send)
+        self.assertEqual(send("closed %d" % t), "close\tstatus:HA_DOWN")
+        for base in (1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000):
+            t = self.delay_to_open(send, t, base)
+            self.assertEqual(send("open %d" % t), "none")
+            self.assertEqual(send("closed %d" % t), "close")   # a failed attempt: still HA_DOWN, no repeat
+
+    def test_the_attempt_counter_resets_after_60_s_connected(self):
+        for stable, base in ((60000, 1000), (59000, 4000)):
+            with self.subTest(connected_ms=stable):
+                send = self.live()
+                t = self.bring_up(send)
+                send("closed %d" % t)
+                t = self.delay_to_open(send, t, 1000)
+                send("open %d" % t)
+                send("closed %d" % t)
+                t = self.delay_to_open(send, t, 2000)
+                up = self.handshake(send, t)
+                self.assertEqual(send("closed %d" % (up + stable)), "close\tstatus:HA_DOWN")
+                self.delay_to_open(send, up + stable, base)
+
+    def test_wifi_down_closes_reports_wifi_down_and_makes_no_attempt_until_it_is_back(self):
+        rows = self.script(script_up() + ["wifi 100 0", "until 100 100000 1000", "wifi 100000 1", "info"])
+        self.assertEqual(rows[7], "close\tstatus:WIFI_DOWN")
+        self.assertEqual(rows[8], "none")
+        self.assertEqual(rows[9], "open\tstatus:CONNECTING")   # at once, no backoff
+        self.assertEqual(self.info(rows[10])["attempt"], "0")
+
+    def test_wifi_coming_back_during_a_backoff_connects_at_once_with_attempt_0(self):
+        rows = self.script(script_up() + ["closed 100", "wifi 200 0", "wifi 300 1", "info", "wifi 301 1"])
+        self.assertEqual((rows[8], rows[9]), ("status:WIFI_DOWN", "open\tstatus:CONNECTING"))
+        self.assertEqual(self.info(rows[10])["attempt"], "0")
+        self.assertEqual(rows[11], "none")                     # the same Wi-Fi state again changes nothing
+
+    def test_no_url_or_token_reports_unconfigured_and_makes_no_attempt(self):
+        rows = self.script(["init 7 0", "cfg 0 0", "wifi 0 1", "until 0 100000 1000", "cfg 100000 1"])
+        self.assertEqual(rows[1], "status:UNCONFIGURED")
+        self.assertEqual((rows[2], rows[3]), ("none", "none"))
+        self.assertEqual(rows[4], "open\tstatus:CONNECTING")
+
+    def test_auth_invalid_holds_with_no_retry_until_the_settings_change(self):
+        rows = self.script(["init 7 0", "cfg 0 1", "wifi 0 1", "open 10", "text 20 " + AUTH_REQUIRED,
+                            "text 30 " + AUTH_INVALID, "closed 31", "until 100 700000 1000",
+                            "wifi 700001 0", "wifi 700002 1", "until 700003 1400000 1000", "info",
+                            "cfg 1400001 1 p1"])
+        self.assertEqual(rows[5], "close\tstatus:AUTH_FAILED")
+        self.assertEqual((rows[6], rows[7]), ("none", "none"))     # 10 minutes of ticks: nothing
+        self.assertEqual(rows[8], "status:WIFI_DOWN")
+        self.assertEqual(rows[9], "status:AUTH_FAILED")             # Wi-Fi back: still held
+        self.assertEqual(rows[10], "none")
+        self.assertEqual(self.info(rows[11])["status"], "AUTH_FAILED")
+        self.assertEqual(rows[12], "open\tstatus:CONNECTING")      # a settings change retries at once
+
+    def test_a_settings_change_closes_the_session_and_reconnects_at_attempt_0(self):
+        rows = self.script(script_up() + ["closed 100", "cfg 200 1 p1", "info"])
+        self.assertEqual(rows[8], "open")                       # during a backoff: at once, still HA_DOWN
+        self.assertEqual(self.info(rows[9])["attempt"], "0")
+        rows = self.script(script_up() + ["cfg 100 1 p1", "info"])
+        self.assertEqual(rows[7], "status:HA_DOWN\tclose\topen")
+        self.assertEqual((self.info(rows[8])["phase"], self.info(rows[8])["attempt"]), ("connecting", "0"))
+
+    def test_pause_closes_the_session_blocks_every_attempt_and_resume_reconnects_at_attempt_0(self):
+        rows = self.script(script_up() + ["pause 100", "until 100 200000 1000", "resume 200000", "info"])
+        self.assertEqual(rows[7], "close\tstatus:HA_DOWN")
+        self.assertEqual(rows[8], "none")
+        self.assertEqual(rows[9], "open")
+        self.assertEqual(self.info(rows[10])["attempt"], "0")
+        rows = self.script(script_up() + ["closed 100", "pause 150", "until 150 100000 500", "resume 100000"])
+        self.assertEqual((rows[8], rows[9], rows[10]), ("none", "none", "open"))
+
+    def test_a_result_for_an_id_of_the_old_session_is_dropped_after_a_reconnect(self):
+        send = self.live()
+        t = self.bring_up(send)
+        self.assertTrue(send("cmd stt").startswith("id=2"))
+        send("closed %d" % t)
+        t = self.delay_to_open(send, t, 1000)
+        self.handshake(send, t)
+        self.assertEqual(send("text %d %s" % (t + 100, ok_result(2))), "none")
+        self.assertEqual(send("text %d %s" % (t + 101, event(2, "stt-start"))), "none")
+        self.assertEqual(self.info(send("info"))["dropped"], "2")
+
+    def test_no_second_open_while_a_connect_is_in_progress_and_a_stuck_connect_ends_as_a_drop(self):
+        rows = self.script(["init 7 0", "cfg 0 1", "wifi 0 1", "until 1 19000 500", "wifi 19001 1",
+                            "tick 20000", "info", "until 20001 40000 100"])
+        self.assertEqual(rows[2], "open\tstatus:CONNECTING")
+        self.assertEqual((rows[3], rows[4]), ("none", "none"))
+        self.assertEqual(rows[5], "close\tstatus:HA_DOWN")      # nothing finished within 20 s
+        self.assertEqual(self.info(rows[6])["phase"], "idle")
+        self.assertTrue(rows[7].startswith("open\tat="), rows[7])
 
 
 if __name__ == "__main__":

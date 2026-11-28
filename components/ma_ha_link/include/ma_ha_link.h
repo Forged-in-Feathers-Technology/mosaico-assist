@@ -75,6 +75,16 @@ esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id);
 esp_err_t ma_ha_link_send_audio(uint8_t handler, const int16_t *pcm, size_t samples);
 esp_err_t ma_ha_link_send_end(uint8_t handler);
 
+/*
+ * Step aside for a Test connection (CFG-02): close the live session, report HA_DOWN once and make
+ * no connect attempt until ma_ha_link_resume(). ma_ha_link_pause() returns once the link task has
+ * closed the session (ESP_ERR_TIMEOUT if it did not within 3 s; the pause still takes effect),
+ * ESP_OK at once when the link was never started. Not for a link callback (it would wait on
+ * itself). ma_ha_link_resume() reconnects at attempt 0. Both are safe before start.
+ */
+esp_err_t ma_ha_link_pause(void);
+void ma_ha_link_resume(void);
+
 /* Copy the configured base URL (for the TTS rebase). False when none is stored or it does not
  * fit in cap; out is then "". */
 bool ma_ha_link_get_base_url(char *out, size_t cap);

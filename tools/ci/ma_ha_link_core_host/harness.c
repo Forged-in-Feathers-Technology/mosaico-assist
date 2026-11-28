@@ -105,6 +105,7 @@ int main(void)
 {
     static char line[20000];
     ma_ha_link_outs_t outs;
+    setvbuf(stdout, NULL, _IOLBF, 0);   /* the test drives some scripts line by line */
     while (fgets(line, sizeof line, stdin) != NULL) {
         size_t n = strlen(line);
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
