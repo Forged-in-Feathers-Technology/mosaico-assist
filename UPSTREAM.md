@@ -68,7 +68,7 @@ did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not be
 | tools/upload_firmware.py | deleted: the script that job ran | 01-02 |
 | main/main.c | FND-05 memory probe, single inserted lines only (nothing upstream is changed or removed): `#include "ma_memprobe.h"`; `ma_mem_mark("boot")` first in `app_main`; `.pre`/`.post` marks around `esp_board_manager_init` (board), `app_fs_init` (fs), the UI start `#if` block (ui), `wifi_manager_init` (wifi.pre, wifi.init.post), `wifi_manager_start` (wifi.start.pre, wifi.post), the two audio device inits (audio), `app_claw_start` (claw); `ma_mem_mark("healthy")` after each of the two `app_recovery_mark_healthy` calls; `ma_mem_replay()` once on each of the two paths that reach the end of the healthy check. Plan 02-04, single inserted lines: `#include "ma_face.h"`; `#if !CONFIG_MA_FACE_SKIP_VENDOR_UI` / `#endif` around the unchanged `ESP_ERROR_CHECK(mosaic_ui_start());` (D-07, D-08 is the Kconfig flip) followed by `ESP_ERROR_CHECK_WITHOUT_ABORT(ma_face_start());` inside the GSP branch, before the `ui.post` mark; `#if !CONFIG_MA_FACE_OWN_AI_BUTTON` / `#endif` around each of the two `mosaic_button_platform_init` blocks (D-05) Plan 02-10, single inserted lines: `#include "ma_voice.h"`; `ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));` right after the `app_settings_service_restore_audio` block (after `wifi_manager_init` and `ma_face_start`) | 01-21, 02-04, 02-10 |
 | main/CMakeLists.txt | `ma_memprobe` added to PRIV_REQUIRES of `main`; `ma_face` added to PRIV_REQUIRES of `main`; `ma_voice` added to PRIV_REQUIRES of `main` (plan 02-10) | 01-21, 02-04, 02-10 |
-| sdkconfig.defaults | `CONFIG_LV_FONT_MONTSERRAT_20`, `_24` and `_32` set to y (face captions and error lines, UI-SPEC type scale), appended at the end; `CONFIG_AUDIO_DECODER_PCM_SUPPORT` changed from n to y so WAV from Piper decodes (plan 02-10, Research Pitfall 2), with one comment line above it | 02-04, 02-10 |
+| sdkconfig.defaults | `CONFIG_LV_FONT_MONTSERRAT_20`, `_24` and `_32` set to y (face captions and error lines, UI-SPEC type scale), appended at the end; `CONFIG_AUDIO_DECODER_PCM_SUPPORT` changed from n to y so WAV from Piper decodes (plan 02-10, Research Pitfall 2), with one comment line above it; `CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY` changed from n to y with a three-line comment above it (review WR-02; the symbol does not exist in the pinned esp_websocket_client 1.8.0, so the line is a no-op today and the redirect guard in `ma_ha_link.c` and `ma_ha_link_test.c` is the real protection) | 02-04, 02-10, 02-review |
 | components/http_server/http_server_core.c | one inserted include, `#include "ma_ha_web.h"`, and one inserted line after the log routes, `ESP_RETURN_ON_ERROR(ma_ha_web_register(s_ctx.server), TAG, "Failed to register HA routes");` (a direct call, not a weak symbol: GNU ld does not pull an archive member to satisfy a weak reference). Nothing upstream is changed or removed | 02-06 |
 | components/http_server/CMakeLists.txt | `ma_ha_web` appended to `http_server_requires` | 02-06 |
 | components/http_server/frontend_source/src/App.tsx | `HaPage` lazy import and a `<Show when={currentTab() === 'ha'}>` block, inserted lines only | 02-07 |
@@ -116,9 +116,12 @@ Recorded now so they are not forgotten; none is changed in Phase 1.
   `https://as.esp-claw.com` and `https://mosaico-asr.espressif.com.cn`
   (`CONFIG_TRIAL_SERVER_URL_INTL`, `CONFIG_TRIAL_SERVER_URL_CN`) to obtain trial
   credentials.
-- `sdkconfig.defaults:152`: `CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=n` lets the
+- `sdkconfig.defaults`: `CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=n` was meant to let the
   WebSocket client follow a redirect to another host. A client that sends a bearer token
-  must not do that.
+  must not do that. Resolved in the Phase 2 review fix (WR-02): the line is now `=y`, but
+  the pinned esp_websocket_client 1.8.0 has no such symbol and follows any 3xx upgrade
+  answer on its own, so the device code ends the session on a second BEFORE_CONNECT before
+  it sends the token.
 
 ## Facts found while planning
 

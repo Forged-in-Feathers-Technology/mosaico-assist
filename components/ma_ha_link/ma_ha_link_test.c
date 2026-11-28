@@ -94,6 +94,8 @@ typedef struct {
     bool rx_bad;                         /* the current message is over MA_HA_JSON_MAX */
     ma_ha_cause_in_t err;                /* codes of the last error event */
     bool ws_marked;                      /* tls.ws.post was recorded */
+    unsigned connects;                   /* BEFORE_CONNECT events seen: more than one is a redirect */
+    volatile bool redirected;            /* the client followed a 3xx upgrade answer (WR-02) */
     char body[BODY_KEEP];                /* pre-flight body */
     size_t body_len;
 } session_t;
@@ -220,7 +222,22 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     session_t *s = (session_t *)arg;
     esp_websocket_event_data_t *d = (esp_websocket_event_data_t *)data;
     switch (id) {
+    case WEBSOCKET_EVENT_BEFORE_CONNECT:
+        /* WR-02: the pinned client follows a 3xx upgrade answer to any host and raises
+         * BEFORE_CONNECT again; auto reconnect is off, so a second one is a redirect. The test
+         * ends as cause redirect (a 3xx handshake status) and the token is never sent: no message
+         * from the new host reaches the machine. */
+        if (++s->connects > 1) {
+            s->redirected = true;
+            memset(&s->err, 0, sizeof(s->err));
+            s->err.http_status = 307;
+            xEventGroupSetBits(s->ev, EV_ERR);
+        }
+        break;
     case WEBSOCKET_EVENT_DATA:
+        if (s->redirected) {
+            break;
+        }
         if (d == NULL || d->op_code != WS_OP_TEXT || d->data_len < 0 || d->payload_len < 0 ||
             d->payload_offset < 0) {
             break;
@@ -249,9 +266,14 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         }
         break;
     case WEBSOCKET_EVENT_CONNECTED:
-        xEventGroupSetBits(s->ev, EV_CONN);
+        if (!s->redirected) {
+            xEventGroupSetBits(s->ev, EV_CONN);
+        }
         break;
     case WEBSOCKET_EVENT_ERROR:
+        if (s->redirected) {
+            break;   /* keep the redirect result */
+        }
         memset(&s->err, 0, sizeof(s->err));
         if (d != NULL) {
             s->err.tls_err = (int32_t)d->error_handle.esp_tls_last_esp_err;
@@ -276,6 +298,9 @@ static bool send_kind(session_t *s, const ma_ha_test_output_t *o, uint32_t budge
 {
     char msg[AUTH_MSG_CAP];
     int n = -1;
+    if (s->redirected) {
+        return false;   /* WR-02: never speak to a host the client was redirected to */
+    }
     switch (o->send_kind) {
     case MA_HA_TEST_SEND_AUTH:
         n = ma_ha_build_auth(msg, sizeof(msg), s->token);

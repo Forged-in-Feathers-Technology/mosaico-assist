@@ -78,6 +78,8 @@ typedef struct {
     int asm_slot;          /* slot being filled by the WebSocket task, -1 when none */
     bool asm_bad;          /* the message in progress is dropped */
     bool closed_posted;    /* Q_WS_CLOSED was queued: once per session */
+    unsigned connects;     /* BEFORE_CONNECT events seen: more than one is a followed redirect */
+    bool redirected;       /* the client followed a 3xx upgrade answer: nothing more is passed on */
 } session_t;
 
 static ma_ha_link_core_t *s_core;
@@ -172,10 +174,29 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     session_t *s = (session_t *)arg;
     esp_websocket_event_data_t *d = (esp_websocket_event_data_t *)data;
     switch (id) {
+    case WEBSOCKET_EVENT_BEFORE_CONNECT:
+        /* WR-02: esp_websocket_client 1.8.0 follows a 3xx upgrade answer to any host (it has no
+         * same-host option; CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY does not exist in it)
+         * and dispatches BEFORE_CONNECT once more. With auto reconnect off, a second
+         * BEFORE_CONNECT in one session can only be a redirect. The session ends here as a
+         * closed transport, before auth_required can make the link send the token. */
+        if (++s->connects > 1) {
+            s->redirected = true;
+            if (!s->closed_posted) {
+                s->closed_posted = true;
+                (void)post(Q_WS_CLOSED, s->gen, 0, 0);
+            }
+        }
+        break;
     case WEBSOCKET_EVENT_CONNECTED:
-        (void)post(Q_WS_OPEN, s->gen, 0, 0);
+        if (!s->redirected) {
+            (void)post(Q_WS_OPEN, s->gen, 0, 0);
+        }
         break;
     case WEBSOCKET_EVENT_DATA:
+        if (s->redirected) {
+            break;
+        }
         if (d == NULL || d->op_code != WS_OP_TEXT || d->data_len < 0 || d->payload_len < 0 ||
             d->payload_offset < 0) {
             break;   /* binary and control frames carry nothing the core needs */
@@ -311,8 +332,8 @@ static void tls_post_once(void)
 /* Build and send one of the core's own texts. */
 static bool send_core_text(const ma_ha_link_out_t *o)
 {
-    if (s_sess == NULL || s_sess->ws == NULL) {
-        return false;
+    if (s_sess == NULL || s_sess->ws == NULL || s_sess->redirected) {
+        return false;   /* WR-02: nothing is sent to a host the client was redirected to */
     }
     char msg[AUTH_MSG_CAP];
     int n = -1;
