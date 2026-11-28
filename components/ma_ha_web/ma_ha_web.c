@@ -57,6 +57,40 @@ static esp_err_t send_unsupported_media_type(httpd_req_t *req)
     return send_json(req, "415 Unsupported Media Type", body, sizeof(body) - 1);
 }
 
+/* WR-01: a client that announces a body and then stalls must not pin an httpd worker. Each
+ * httpd_req_recv waits up to the server's recv_wait_timeout; give up after this many in a row. */
+#define RECV_TIMEOUTS_MAX 3
+
+typedef enum { BODY_OK, BODY_TIMEOUT, BODY_ERROR } body_rc_t;
+
+/* Read exactly total bytes into body. A recv that makes progress resets the timeout count. */
+static body_rc_t read_body(httpd_req_t *req, char *body, size_t total)
+{
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < total) {
+        int r = httpd_req_recv(req, body + got, total - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts >= RECV_TIMEOUTS_MAX) {
+                return BODY_TIMEOUT;
+            }
+            continue;
+        }
+        if (r <= 0) {
+            return BODY_ERROR;
+        }
+        timeouts = 0;
+        got += (size_t)r;
+    }
+    return BODY_OK;
+}
+
+static esp_err_t send_request_timeout(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    return httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, NULL);
+}
+
 static esp_err_t ha_get_handler(httpd_req_t *req)
 {
     ma_ha_cfg_view_t *view = calloc(1, sizeof(*view));
@@ -101,18 +135,12 @@ static esp_err_t ha_post_handler(httpd_req_t *req)
         free(upd);
         return httpd_resp_send_500(req);
     }
-    size_t got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, body + got, total - got);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
-        }
-        if (r <= 0) {
-            free(body);
-            free(upd);
-            return ESP_FAIL;
-        }
-        got += (size_t)r;
+    body_rc_t brc = read_body(req, body, total);
+    if (brc != BODY_OK) {
+        memset(body, 0, total);   /* a partial body may hold the start of the token */
+        free(body);
+        free(upd);
+        return brc == BODY_TIMEOUT ? send_request_timeout(req) : ESP_FAIL;
     }
     body[total] = '\0';
 
@@ -165,16 +193,13 @@ static esp_err_t ha_test_post_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     esp_err_t rc = ESP_FAIL;
-    size_t got = 0;
-    while (got < total) {
-        int r = httpd_req_recv(req, body + got, total - got);
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
+    body_rc_t brc = read_body(req, body, total);
+    if (brc != BODY_OK) {
+        memset(body, 0, total);
+        if (brc == BODY_TIMEOUT) {
+            rc = send_request_timeout(req);
         }
-        if (r <= 0) {
-            goto out;
-        }
-        got += (size_t)r;
+        goto out;
     }
     body[total] = '\0';
 
