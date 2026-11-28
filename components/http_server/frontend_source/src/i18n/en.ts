@@ -99,6 +99,38 @@ export const en = {
   haSensitivityDefault: 'Default (Home Assistant decides when you stop)',
   haSensitivityQuick: 'Quick (ends sooner after you stop talking)',
   haSensitivityHint: 'How long a pause ends your request. Quick answers faster but may cut you off.',
+  haTestBtn: 'Test connection',
+  haTestHint: 'Tests the values above, even if you have not saved them.',
+  haTesting: 'Testing...',
+  haTestContacting: 'Contacting Home Assistant...',
+  haPipelineLoading: 'Loading pipelines...',
+  haPipelinePreferred: 'Home Assistant preferred',
+  haTestOkMany: 'Connected to Home Assistant {version}. Found {n} Assist pipelines.',
+  haTestOkOne: 'Connected to Home Assistant {version}. Found 1 Assist pipeline.',
+  haAdminWarning:
+    'This token belongs to an admin user. Create a dedicated non-admin Home Assistant user for this device and use its token instead. It limits what a lost device or token can do.',
+  haCauseUrlInvalid:
+    'That does not look like a Home Assistant URL. Use http://host:8123 or https://host.',
+  haCauseNoToken: 'Paste a long-lived access token to test the connection.',
+  haCauseDns: 'Could not find {host} on your network. Check the spelling, or use the IP address.',
+  haCauseTcp:
+    'Could not reach {host}. Check that Home Assistant is running and that this device is on the same network.',
+  haCauseTlsUntrusted:
+    "This device does not trust the certificate for {host}. Only publicly trusted certificates work. Use http:// on your home network, or a Nabu Casa or Let's Encrypt address.",
+  haCauseTlsNoMem:
+    'Secure connections are not available right now because the device is low on memory. Use http:// for now.',
+  haCauseTlsFailed:
+    'Could not set up a secure connection to {host}. Check the address and the certificate, or use http:// on your home network.',
+  haCauseRedirect: 'Home Assistant redirected the connection. Use the final address.',
+  haCauseNotHa:
+    '{host} answered, but it does not look like Home Assistant (HTTP {status}). Check the URL and port.',
+  haCauseAuthInvalid:
+    'Home Assistant rejected this token. Create a new long-lived token on your profile page and paste it here.',
+  haCauseNoPipeline:
+    'Connected, but Home Assistant has no Assist pipeline. Add one under Settings > Voice assistants.',
+  haCauseTimeout: 'Home Assistant did not answer within 10 seconds.',
+  haCauseBusy: 'Another connection test is already running. Try again in a few seconds.',
+  haCauseUnknown: 'The connection test failed. Check the URL and token, then try again.',
 
   logsDesc: 'View new device logs while this page is open. Older logs are not available.',
   logsConnecting: 'Connecting…',

@@ -1,13 +1,25 @@
-import { createMemo, createSignal, onMount, Show, type Component } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { fetchHa, saveHa, type HaPatch, type HaSensitivity, type HaSettings } from '../api/ha';
+import {
+  fetchHa,
+  fetchHaTest,
+  saveHa,
+  startHaTest,
+  type HaPatch,
+  type HaPipeline,
+  type HaSensitivity,
+  type HaSettings,
+  type HaTestResult,
+} from '../api/ha';
 import { TabShell } from '../components/layout/TabShell';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StaticConfigBlock } from '../components/ui/ConfigBlocks';
 import { SelectInput, TextInput } from '../components/ui/FormField';
+import { Button } from '../components/ui/Button';
 import { SavePanel } from '../components/ui/SavePanel';
 import { Banner } from '../components/ui/Banner';
 import { t } from '../i18n';
+import type { Dict } from '../i18n/en';
 import { useDirtyTracker } from '../state/dirty';
 import { pushToast } from '../state/toast';
 
@@ -17,6 +29,42 @@ type HaForm = {
   pipeline: string;
   sensitivity: HaSensitivity;
 };
+
+const POLL_MS = 500;
+const TEST_DEADLINE_MS = 12000;
+
+/* Wire cause name (ma_ha_cause_name) to the copy key. Anything else uses haCauseUnknown. */
+const CAUSE_KEYS: Record<string, string> = {
+  url_invalid: 'haCauseUrlInvalid',
+  no_token: 'haCauseNoToken',
+  dns: 'haCauseDns',
+  tcp: 'haCauseTcp',
+  tls_untrusted: 'haCauseTlsUntrusted',
+  tls_no_mem: 'haCauseTlsNoMem',
+  tls_failed: 'haCauseTlsFailed',
+  redirect: 'haCauseRedirect',
+  not_ha: 'haCauseNotHa',
+  auth_invalid: 'haCauseAuthInvalid',
+  no_pipeline: 'haCauseNoPipeline',
+  timeout: 'haCauseTimeout',
+  busy: 'haCauseBusy',
+};
+
+/* The host shown in a failure comes from the URL field in this browser, never from the device. */
+function hostOf(raw: string): string {
+  const text = raw.trim();
+  try {
+    return new URL(text).host || text;
+  } catch {
+    return text;
+  }
+}
+
+function fill(template: string, values: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
+}
+
+type TestBanner = { kind: 'success' | 'warning' | 'error'; message: string };
 
 const BLANK: HaSettings = { url: '', token_set: false, pipeline: '', sensitivity: 'default' };
 
@@ -90,6 +138,105 @@ export const HaPage: Component = () => {
     }
   };
 
+  /* Test connection (CFG-02) and the pipeline picker (CFG-03, D-15). */
+  const [testing, setTesting] = createSignal(false);
+  const [banner, setBanner] = createSignal<TestBanner | null>(null);
+  const [adminWarn, setAdminWarn] = createSignal(false);
+  const [pipelines, setPipelines] = createSignal<HaPipeline[] | null>(null);
+  let pollTimer: number | undefined;
+  let testRun = 0;
+
+  onCleanup(() => {
+    testRun += 1;
+    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+  });
+
+  const causeMessage = (cause: string, status: number): string => {
+    const key = CAUSE_KEYS[cause] ?? 'haCauseUnknown';
+    return fill(t(key as keyof Dict) as string, {
+      host: hostOf(form.url),
+      status: String(status),
+    });
+  };
+
+  const finishTest = (result: HaTestResult | null, cause: string) => {
+    setTesting(false);
+    if (result && result.ok && cause === 'ok') {
+      const n = result.pipelines.length;
+      const key = n === 1 ? 'haTestOkOne' : 'haTestOkMany';
+      setBanner({
+        kind: 'success',
+        message: fill(t(key as keyof Dict) as string, {
+          version: result.ha_version,
+          n: String(n),
+        }),
+      });
+      setAdminWarn(result.admin);
+      setPipelines(result.pipelines);
+      // Keep the stored pipeline selected when it is still listed, else fall back to preferred.
+      if (form.pipeline !== '' && !result.pipelines.some((p) => p.id === form.pipeline)) {
+        setForm('pipeline', '');
+      }
+      return;
+    }
+    setPipelines(null);
+    setAdminWarn(result?.admin === true && cause === 'no_pipeline');
+    setBanner({
+      kind: cause === 'no_pipeline' ? 'warning' : 'error',
+      message: causeMessage(cause, result?.http_status ?? 0),
+    });
+  };
+
+  const handleTest = async () => {
+    if (testing()) return;
+    const run = ++testRun;
+    setTesting(true);
+    setBanner(null);
+    setAdminWarn(false);
+    setPipelines(null);
+    try {
+      const started = await startHaTest({ url: form.url.trim(), token: form.token.trim() });
+      if (run !== testRun) return;
+      if (started === 'busy') {
+        finishTest(null, 'busy');
+        return;
+      }
+    } catch (err) {
+      if (run !== testRun) return;
+      // The device answers 400 with {"error":"url_invalid"} or {"error":"no_token"}.
+      const name = (err as Error).message;
+      finishTest(null, name in CAUSE_KEYS ? name : 'unknown');
+      return;
+    }
+    const deadline = Date.now() + TEST_DEADLINE_MS;
+    const poll = async () => {
+      if (run !== testRun) return;
+      let result: HaTestResult | null = null;
+      try {
+        result = await fetchHaTest();
+      } catch {
+        result = null; // transient: keep polling until the deadline
+      }
+      if (run !== testRun) return;
+      if (result && result.state === 'done') {
+        finishTest(result, result.ok ? 'ok' : result.cause);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        finishTest(null, 'timeout');
+        return;
+      }
+      pollTimer = window.setTimeout(() => void poll(), POLL_MS);
+    };
+    pollTimer = window.setTimeout(() => void poll(), POLL_MS);
+  };
+
+  const pipelineChoices = () => pipelines() ?? [];
+  const pipelineReady = () => !testing() && pipelines() !== null;
+  // The select only re-applies `value` when it changes; reading the list here re-applies it
+  // after the options are rendered.
+  const pipelineValue = () => (pipelines() === null ? '' : form.pipeline);
+
   const notConfigured = () => !loading() && base().url === '' && !base().token_set;
 
   return (
@@ -148,6 +295,29 @@ export const HaPage: Component = () => {
               disabled={loading()}
               onInput={(event) => setForm('token', event.currentTarget.value)}
             />
+            <div class="flex flex-col gap-2">
+              <div class="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="secondary"
+                  disabled={testing() || loading()}
+                  onClick={() => void handleTest()}
+                >
+                  {testing() ? t('haTesting') : t('haTestBtn')}
+                </Button>
+                <small class="text-[0.72rem] leading-snug text-[var(--color-text-secondary)]/85">
+                  {t('haTestHint')}
+                </small>
+              </div>
+              <Show when={testing()}>
+                <Banner kind="info" message={t('haTestContacting') as string} />
+              </Show>
+              <Show when={banner()}>
+                {(b) => <Banner kind={b().kind} message={b().message} />}
+              </Show>
+              <Show when={adminWarn()}>
+                <Banner kind="warning" message={t('haAdminWarning') as string} />
+              </Show>
+            </div>
           </div>
         </StaticConfigBlock>
         <StaticConfigBlock title={t('haVoice') as string}>
@@ -156,10 +326,32 @@ export const HaPage: Component = () => {
               label={t('haPipelineLabel')}
               hint={t('haPipelineHint')}
               inputClass="truncate"
-              value=""
-              disabled
+              value={pipelineValue()}
+              disabled={!pipelineReady()}
+              title={
+                form.pipeline
+                  ? pipelineChoices().find((p) => p.id === form.pipeline)?.name
+                  : undefined
+              }
+              onChange={(event) => setForm('pipeline', event.currentTarget.value)}
             >
-              <option value="">{t('haPipelineDisabled')}</option>
+              <Show
+                when={pipelineReady()}
+                fallback={
+                  <option value="">
+                    {testing() ? t('haPipelineLoading') : t('haPipelineDisabled')}
+                  </option>
+                }
+              >
+                <option value="">{t('haPipelinePreferred')}</option>
+                <For each={pipelineChoices()}>
+                  {(p) => (
+                    <option value={p.id} title={p.name}>
+                      {p.name}
+                    </option>
+                  )}
+                </For>
+              </Show>
             </SelectInput>
             <SelectInput
               label={t('haSensitivityLabel')}
