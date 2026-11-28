@@ -236,7 +236,7 @@ static void priv_timer_cb(void *arg)
 static void button_up_cb(void *button_handle, void *user_data)
 {
     (void)user_data;
-    if (iot_button_get_ticks_time((button_handle_t)button_handle) < PRESS_MAX_MS) {
+    if (iot_button_get_pressed_time((button_handle_t)button_handle) < PRESS_MAX_MS) {
         in_t in = {.kind = IN_PRESS};
         (void)post(&in, 0);
     }
