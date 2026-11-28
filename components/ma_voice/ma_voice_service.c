@@ -99,7 +99,13 @@ static ma_voice_action_t s_acts[MA_VOICE_ACTIONS_MAX];
 static pend_t s_pend[PEND_MAX];
 static size_t s_npend;
 
-static ma_ha_link_status_t s_link_status = MA_LINK_UNCONFIGURED;
+static ma_ha_link_status_t s_link_status = MA_LINK_UNCONFIGURED;   /* last applied, service task only */
+/* The newest status the link reported, written by the link task. The link reports on change only,
+ * so a post that was dropped would lose the edge for good; the service task compares this with
+ * s_link_status on every pass and applies the difference (WR-04). */
+static volatile ma_ha_link_status_t s_link_latest = MA_LINK_UNCONFIGURED;
+static volatile bool s_link_reported;   /* the link has reported at least once */
+static bool s_link_applied;             /* s_link_status holds a reported value */
 static uint32_t s_stt_id, s_conv_id, s_tts_id, s_run_cmd;
 static char s_mime[MA_HA_MIME_MAX];
 
@@ -127,6 +133,7 @@ static uint32_t s_last_tick_ms;
 static int s_vol_latest = 80;
 static int s_last_persisted = -1;
 static uint32_t s_dropped_in;
+static uint32_t s_dropped_logged;
 
 static uint32_t now_ms(void)
 {
@@ -177,6 +184,8 @@ static void slot_release(msg_slot_t *slot)
 static void on_status(ma_ha_link_status_t status, void *ctx)
 {
     (void)ctx;
+    s_link_latest = status;   /* before the post: a dropped post is healed by sync_link() */
+    s_link_reported = true;
     in_t in = {.kind = IN_STATUS, .val = (int)status};
     (void)post(&in, pdMS_TO_TICKS(50));
 }
@@ -185,8 +194,10 @@ static void on_message(const ma_ha_msg_t *m, const char *json, size_t len, void 
 {
     (void)ctx;
     msg_slot_t *slot = NULL;
-    if (m == NULL || xQueueReceive(s_free, &slot, 0) != pdTRUE) {
-        s_dropped_in++;  /* a burst of four messages the service has not consumed yet */
+    /* A short wait lets the service task free a slot after a burst of four messages; a message is
+     * dropped only when it stays busy (counted, and logged at the turn end). */
+    if (m == NULL || xQueueReceive(s_free, &slot, pdMS_TO_TICKS(50)) != pdTRUE) {
+        s_dropped_in++;
         return;
     }
     memset(slot, 0, offsetof(msg_slot_t, conv));
@@ -306,6 +317,18 @@ static void after_core(void)
     }
     if (s_prev_state != MA_VOICE_IDLE && st == MA_VOICE_IDLE) {
         ma_mem_mark("turn.end");
+        /* WR-03: no audio is kept after a turn. A turn that ends between END_OF_AUDIO and the
+         * run-start leaves the sink with end_pending and up to 1 s in its ring, while s_sink_active
+         * is already false, so the capture-closed cancel in pump() never runs. Cancel on every
+         * return to IDLE, whatever the path. */
+        const ma_voice_sink_t *sink = ma_voice_sink_ha();
+        (void)sink->cancel(sink->ctx);
+        s_sink_active = false;
+        if (s_dropped_in != s_dropped_logged) {
+            /* WR-04: a dropped status or message can leave a turn to its timeout; say so. */
+            ESP_LOGW(TAG, "turn ended with %lu dropped inputs so far", (unsigned long)s_dropped_in);
+            s_dropped_logged = s_dropped_in;
+        }
     }
     s_prev_state = st;
     ma_voice_malat_t m;
@@ -601,6 +624,24 @@ static ma_voice_glue_link_t glue_link(ma_ha_link_status_t s)
     }
 }
 
+/* Apply the newest link status if it differs from the one the core has (WR-04). Idempotent. */
+static void sync_link(void)
+{
+    if (!s_link_reported) {
+        return;   /* nothing known yet: keep the core's and the face's boot defaults */
+    }
+    const ma_ha_link_status_t latest = s_link_latest;
+    if (s_link_applied && latest == s_link_status) {
+        return;
+    }
+    s_link_applied = true;
+    s_link_status = latest;
+    ma_voice_core_set_link(s_core, s_link_status == MA_LINK_UP, now_ms());
+    pump();
+    ma_voice_glue_set_link(glue_link(s_link_status), ma_voice_core_turn_id(s_core));
+    refresh_eos();
+}
+
 static void handle(const in_t *in)
 {
     const uint32_t now = now_ms();
@@ -627,11 +668,7 @@ static void handle(const in_t *in)
         handle_volume(in);
         break;
     case IN_STATUS:
-        s_link_status = (ma_ha_link_status_t)in->val;
-        ma_voice_core_set_link(s_core, s_link_status == MA_LINK_UP, now);
-        pump();
-        ma_voice_glue_set_link(glue_link(s_link_status), ma_voice_core_turn_id(s_core));
-        refresh_eos();
+        sync_link();
         break;
     case IN_MSG:
         if (in->slot != NULL) {
@@ -667,6 +704,7 @@ static void handle(const in_t *in)
 
 static void periodic(void)
 {
+    sync_link();
     uint32_t now = now_ms();
 
     for (int i = 0; i < 8 && s_capturing; i++) {
