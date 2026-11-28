@@ -4,6 +4,9 @@
  *   harness resolve L T M E U N   link turn muted error_id error_until_ms now_ms; stdout: state
  *   harness touch            stdin lines "D x y t strip" or "U t strip"; stdout: one event name per line
  *   harness copy ID          stdout: the error copy, or "(null)"
+ *   harness link CONN CONF AP EVER HA   Wi-Fi flags and the HA link value; stdout: "EFFECTIVE LINE|(null)"
+ *   harness prov SSID IP     stdout: the two provisioning lines, one per row (SSID/IP read as raw bytes
+ *                            from stdin, SSID first line, IP second line)
  *   harness view             stdin lines "M id turn clear blink REQUEST|RESPONSE" or "C" (consume the
  *                            one-shot flags); stdout per M: "ACCEPT|DROP id clear blink REQUEST|RESPONSE"
  *                            as held after the merge
@@ -129,6 +132,30 @@ int main(int argc, char **argv)
                    latest.clear_caption, latest.blink_mic_icon, latest.request_text,
                    latest.response_text);
         }
+        return 0;
+    }
+    if (strcmp(argv[1], "link") == 0 && argc == 7) {
+        ma_face_net_t net = {
+            .sta_connected = atoi(argv[2]) != 0,
+            .sta_configured = atoi(argv[3]) != 0,
+            .ap_active = atoi(argv[4]) != 0,
+            .ever_connected = atoi(argv[5]) != 0,
+        };
+        ma_link_t eff = ma_face_effective_link(&net, (ma_link_t)atoi(argv[6]));
+        const char *c = ma_face_link_copy(eff, net.ever_connected);
+        printf("%d %s\n", (int)eff, c ? c : "(null)");
+        return 0;
+    }
+    if (strcmp(argv[1], "prov") == 0) {
+        char ssid[256] = "", ip[256] = "";
+        if (fgets(ssid, sizeof(ssid), stdin) == NULL || fgets(ip, sizeof(ip), stdin) == NULL) {
+            return 5;
+        }
+        ssid[strcspn(ssid, "\n")] = '\0';
+        ip[strcspn(ip, "\n")] = '\0';
+        char l1[96], l2[96];
+        ma_face_provision_lines(ssid, ip, l1, sizeof(l1), l2, sizeof(l2));
+        printf("%s\n%s\n", l1, l2);
         return 0;
     }
     return 2;

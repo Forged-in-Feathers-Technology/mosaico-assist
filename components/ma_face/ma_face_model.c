@@ -1,5 +1,6 @@
 #include "ma_face_model.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* ---- precedence ---- */
@@ -293,5 +294,54 @@ const char *ma_face_error_copy(int error_id)
         return "Home Assistant token rejected";
     default:
         return NULL;
+    }
+}
+
+/* ---- link wording ---- */
+
+ma_link_t ma_face_effective_link(const ma_face_net_t *net, ma_link_t ha_link)
+{
+    if (net == NULL || !net->sta_connected) {
+        if (net != NULL && !net->sta_configured && net->ap_active) {
+            return MA_LINK_PROVISIONING;
+        }
+        return MA_LINK_WIFI_DOWN;
+    }
+    if (ha_link == MA_LINK_WIFI_DOWN || ha_link == MA_LINK_PROVISIONING) {
+        return MA_LINK_HA_DOWN;
+    }
+    return ha_link;
+}
+
+const char *ma_face_link_copy(ma_link_t link, bool ever_connected)
+{
+    switch (link) {
+    case MA_LINK_UNCONFIGURED:
+        return "Set up Home Assistant in the device web page";
+    case MA_LINK_WIFI_DOWN:
+        return ever_connected ? "Reconnecting to Wi-Fi..." : "Connecting to Wi-Fi...";
+    case MA_LINK_HA_DOWN:
+        return "Reconnecting to Home Assistant...";
+    case MA_LINK_AUTH_FAILED:
+        return "Home Assistant token rejected";
+    case MA_LINK_PROVISIONING:
+    case MA_LINK_UP:
+    default:
+        return NULL;
+    }
+}
+
+void ma_face_provision_lines(const char *ap_ssid, const char *ap_ip, char *line1, size_t cap1,
+                             char *line2, size_t cap2)
+{
+    char ssid[68];
+    char ip[40];
+    (void)ma_face_sanitize(ap_ssid != NULL ? ap_ssid : "", ssid, sizeof(ssid));
+    (void)ma_face_sanitize(ap_ip != NULL ? ap_ip : "", ip, sizeof(ip));
+    if (line1 != NULL && cap1 > 0) {
+        (void)snprintf(line1, cap1, "Join Wi-Fi \"%s\"", ssid);
+    }
+    if (line2 != NULL && cap2 > 0) {
+        (void)snprintf(line2, cap2, "Then open http://%s/ to set up", ip);
     }
 }

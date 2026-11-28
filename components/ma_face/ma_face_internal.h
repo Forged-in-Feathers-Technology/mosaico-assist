@@ -1,6 +1,53 @@
+/* Shared between the ma_face source files. Not a public header. */
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include "esp_err.h"
+#include "lvgl.h"
+
+#include "ma_face_model.h"
 
 /** Skip mode: start the stub baseline producer. D-08 mode: no-op. */
 esp_err_t ma_face_baseline_start(void);
+
+/* ---- ma_face_anim.c: eye geometry and per-state animation (LVGL task only) ---- */
+
+#define MA_FACE_EYE_W 96
+#define MA_FACE_EYE_X_LEFT 96
+#define MA_FACE_EYE_X_RIGHT 288
+
+/* Create the two brows on `screen` (hidden) and remember the eyes. The eyes are already built
+ * at the idle shape. */
+bool ma_face_anim_build(lv_obj_t *screen, lv_obj_t *eye_left, lv_obj_t *eye_right);
+/* Stop the previous state's animations, morph to the new state's shape and start its motion.
+ * At most one loop animation plus the morph (and in idle a blink and a gaze drift) run. */
+void ma_face_anim_enter(ma_face_state_t state, uint32_t now_ms);
+/* Idle blink and gaze scheduling; call from the 16 ms tick. */
+void ma_face_anim_tick(uint32_t now_ms);
+/* One blink now (cancel: "eyes return to idle with one 200 ms blink"); idle only. */
+void ma_face_anim_blink_now(void);
+
+/* ---- ma_face_icons.c: the microphone, drawn from primitives ---- */
+
+typedef struct {
+    lv_obj_t *box;
+    lv_obj_t *parts[4]; /* capsule, cradle arc, stem, base */
+    lv_obj_t *slash;
+    lv_point_precise_t slash_pts[2]; /* lv_line keeps the pointer */
+    int32_t size;
+    lv_color_t glyph;
+    lv_color_t slash_color;
+    lv_color_t backdrop;
+} ma_face_icon_t;
+
+/* A square `size` px icon at (x, y) on `parent`: capsule 16 x 28 radius 8, cradle arc with a 4 px
+ * stroke, stem 4 x 8, base 16 x 4 and a 4 px slash corner to corner, all scaled from a 40 px box.
+ * `backdrop` is what the icon fades into. Returns false when an object could not be created. */
+bool ma_face_icon_create(ma_face_icon_t *icon, lv_obj_t *parent, int32_t x, int32_t y,
+                         int32_t size, uint32_t glyph_rgb, uint32_t slash_rgb,
+                         uint32_t backdrop_rgb);
+void ma_face_icon_show_slash(ma_face_icon_t *icon, bool shown);
+/* Fade by mixing the colours towards the backdrop: no opacity layer is allocated. 0..255. */
+void ma_face_icon_set_level(ma_face_icon_t *icon, int32_t level);

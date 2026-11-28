@@ -232,6 +232,43 @@ class FaceModelCases(unittest.TestCase):
         req, resp = out.split(" ", 4)[4].split("|")
         self.assertEqual((len(req), len(resp)), (1023, 1023))
 
+    # ---- link wording (plan 02-09) ----
+    def link(self, conn, conf, ap, ever, ha):
+        out = self.run_h(["link", conn, conf, ap, ever, ha]).rstrip("\n").split(" ", 1)
+        return int(out[0]), out[1]
+
+    def test_link_wifi_down_wording_depends_on_whether_it_was_ever_up(self):
+        self.assertEqual(self.link(0, 1, 0, 0, UP), (WIFI_DOWN, "Connecting to Wi-Fi..."))
+        self.assertEqual(self.link(0, 1, 0, 1, UP), (WIFI_DOWN, "Reconnecting to Wi-Fi..."))
+
+    def test_link_provisioning_only_when_unconfigured_and_ap_active(self):
+        self.assertEqual(self.link(0, 0, 1, 0, UP), (PROVISIONING, "(null)"))
+        self.assertEqual(self.link(0, 1, 1, 0, UP)[0], WIFI_DOWN)
+        self.assertEqual(self.link(0, 0, 0, 0, UP)[0], WIFI_DOWN)
+
+    def test_link_with_wifi_up_follows_the_ha_value(self):
+        self.assertEqual(self.link(1, 1, 0, 1, HA_DOWN), (HA_DOWN, "Reconnecting to Home Assistant..."))
+        self.assertEqual(self.link(1, 1, 0, 1, UNCONFIGURED),
+                         (UNCONFIGURED, "Set up Home Assistant in the device web page"))
+        self.assertEqual(self.link(1, 1, 0, 1, AUTH_FAILED), (AUTH_FAILED, "Home Assistant token rejected"))
+        self.assertEqual(self.link(1, 1, 0, 1, UP), (UP, "(null)"))
+        # the sender has no Wi-Fi opinion: with the station up that means Home Assistant is down
+        self.assertEqual(self.link(1, 1, 0, 1, WIFI_DOWN)[0], HA_DOWN)
+        self.assertEqual(self.link(1, 1, 0, 1, PROVISIONING)[0], HA_DOWN)
+
+    def test_link_wifi_down_outranks_a_ha_up(self):
+        self.assertEqual(self.link(0, 1, 0, 1, UP)[0], WIFI_DOWN)
+
+    def test_provisioning_lines_are_ascii_and_in_the_spec_wording(self):
+        out = self.run_h(["prov"], b"Mosaico-AB12\n192.168.4.1\n").splitlines()
+        self.assertEqual(out, ['Join Wi-Fi "Mosaico-AB12"', "Then open http://192.168.4.1/ to set up"])
+        odd = self.run_h(["prov"], "Caf\u00e9 \u65e5\n10.0.0.1\n".encode()).splitlines()
+        self.assertEqual(odd[0], 'Join Wi-Fi "Cafe ?"')
+
+    def test_provisioning_lines_fit_their_buffers(self):
+        out = self.run_h(["prov"], (b"A" * 200 + b"\n" + b"1" * 200 + b"\n")).splitlines()
+        self.assertTrue(all(len(l) < 96 and l.isascii() for l in out))
+
     # ---- error copy ----
     def test_error_copy_matches_the_ui_spec(self):
         for ident, text in COPY.items():

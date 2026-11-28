@@ -137,6 +137,30 @@ void ma_touch_rec_init(ma_touch_rec_t *rec);
 ma_touch_evt_t ma_touch_rec_feed(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
                                  uint32_t now_ms, bool strip_visible);
 
+/* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
+
+typedef struct {
+    bool sta_connected;
+    bool sta_configured;
+    bool ap_active;
+    bool ever_connected;  /* the station has been up at least once since boot */
+} ma_face_net_t;
+
+/* The Wi-Fi state outranks the Home Assistant state: a down station is WIFI_DOWN, or
+ * PROVISIONING when no network is configured and the provisioning AP is active. With the station
+ * up, the Home Assistant link value is used, except that WIFI_DOWN or PROVISIONING from the
+ * sender (it has no Wi-Fi opinion of its own) become HA_DOWN. */
+ma_link_t ma_face_effective_link(const ma_face_net_t *net, ma_link_t ha_link);
+
+/* The state line of the disconnected face; NULL for UP and for PROVISIONING (see
+ * ma_face_provision_lines). ASCII, at most 50 characters. */
+const char *ma_face_link_copy(ma_link_t link, bool ever_connected);
+
+/* PR-02: `Join Wi-Fi "{ssid}"` and `Then open http://{ip}/ to set up`, both sanitised to ASCII
+ * and always NUL terminated within their buffers (a too long value is cut). */
+void ma_face_provision_lines(const char *ap_ssid, const char *ap_ip, char *line1, size_t cap1,
+                             char *line2, size_t cap2);
+
 /* ---- device error copy ---- */
 
 /* The UI-SPEC line for an error id, ASCII, at most 50 characters; NULL for NONE or an unknown id. */
