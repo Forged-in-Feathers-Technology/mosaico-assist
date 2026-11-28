@@ -77,6 +77,29 @@ static bool token_chars_ok(const char *t)
     return true;
 }
 
+bool ma_ha_web_is_json_content_type(const char *value)
+{
+    static const char want[] = "application/json";
+    if (value == NULL) {
+        return false;
+    }
+    while (*value == ' ' || *value == '\t') {
+        value++;
+    }
+    const size_t n = sizeof(want) - 1;
+    for (size_t i = 0; i < n; i++) {
+        char c = value[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if (c != want[i]) {
+            return false;
+        }
+    }
+    const char end = value[n];
+    return end == '\0' || end == ';' || end == ' ' || end == '\t';
+}
+
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field)
 {

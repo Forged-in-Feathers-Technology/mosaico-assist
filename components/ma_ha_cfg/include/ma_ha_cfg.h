@@ -70,7 +70,10 @@ esp_err_t ma_ha_cfg_get(ma_ha_cfg_view_t *out);
  * is stored; ESP_ERR_INVALID_SIZE when cap is too small. */
 esp_err_t ma_ha_cfg_copy_token(char *out, size_t cap);
 
-/* Store the flagged fields and commit once. */
+/* Store the flagged fields and commit once. A save that sets a url of another origin
+ * (ma_ha_url_same false against the stored one, including an empty url) and carries no new token
+ * erases the stored token, so token_set becomes false: the token is never kept for an origin the
+ * user did not paste it for (CR-01). The same origin keeps it. */
 esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u);
 
 /* Called once after each successful save, after the NVS commit and outside the lock, from the

@@ -85,6 +85,8 @@ export const en = {
   haNoToken: 'No token',
   haTokenHint:
     'Create it on your Home Assistant profile page, using a dedicated non-admin user. It is stored on this device and never shown again.',
+  haTokenNeededForUrl:
+    'The saved token is only kept for the saved URL. Paste the token again to use this new URL.',
   haSaveBtn: 'Save Home Assistant settings',
   haSaveNote: 'Reconnecting to Home Assistant with the new settings.',
   haSavedToast: 'Home Assistant settings saved',

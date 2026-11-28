@@ -498,7 +498,14 @@ esp_err_t ma_ha_link_test_start(const char *url, const char *token_or_NULL)
         }
         memcpy(s->token, token_or_NULL, strlen(token_or_NULL) + 1);
     } else {
-        stored = ma_ha_cfg_copy_token(s->token, sizeof(s->token)) == ESP_OK;
+        /* CR-01: the stored token goes to the stored origin only. Any other URL reads as "no
+         * token": the user must paste one, so the stored token never reaches a host chosen by a
+         * request. */
+        ma_ha_cfg_view_t *view = calloc(1, sizeof(*view));
+        const bool same_origin = view != NULL && ma_ha_cfg_get(view) == ESP_OK &&
+                                 ma_ha_url_same(view->url, url);
+        free(view);
+        stored = same_origin && ma_ha_cfg_copy_token(s->token, sizeof(s->token)) == ESP_OK;
     }
     ma_ha_cause_t pre = ma_ha_test_precheck(url, given, stored);
     if (pre != MA_HA_CAUSE_OK) {

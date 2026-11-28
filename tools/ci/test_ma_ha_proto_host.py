@@ -387,6 +387,21 @@ class UrlRules(HostCase):
     def test_ws_url_that_does_not_fit_is_minus_one(self):
         self.assertEqual(self.url(mkurl("ha.test:8123"))[1]["tiny"], "-1")
 
+    def test_same_origin_decides_whether_the_stored_token_may_go_to_a_url(self):
+        # CR-01: the stored token may only follow the stored origin.
+        same = (("ha.test:8123", "HA.Test:8123"), ("ha.test:8123", "ha.test:8123/"),
+                ("ha.test", "ha.test:80"))
+        for a, b in same:
+            self.assertEqual(self.run_bin("url-same", mkurl(a), mkurl(b)).strip(), "1", (a, b))
+        self.assertEqual(self.run_bin("url-same", mkurl("ha.test", "https"), mkurl("HA.test:443", "HTTPS")).strip(), "1")
+        diff = (mkurl("ha.test:8123"), mkurl("evil.test:8123")), (mkurl("ha.test:8123"), mkurl("ha.test:8124")), \
+            (mkurl("ha.test:8123"), mkurl("ha.test:8123", "https")), (mkurl("ha.test"), mkurl("ha.test", "https")), \
+            (mkurl("ha.test:8123"), mkurl("ha.test:81")), (mkurl("ha.test:443"), mkurl("ha.test")), (mkurl("ha.test:8123"), mkurl("ha.test.evil.test:8123")), \
+            (mkurl("ha.test:8123"), ""), ("", mkurl("ha.test:8123")), ("", ""), \
+            (mkurl("ha.test:8123"), mkurl("u:p" + "@ha.test:8123"))
+        for a, b in diff:
+            self.assertEqual(self.run_bin("url-same", a, b).strip(), "0", (a, b))
+
     def test_mime_must_agree_with_the_extension(self):
         yes = (("audio/mpeg", "/api/tts_proxy/a.mp3"), ("audio/mpeg", "/a.MP3"), ("audio/x-wav", "/a.wav"),
                ("audio/wav", "/a.wav"), ("audio/wav", "/a.WAV?x=1"), ("audio/mpeg; charset=x", "/a.mp3#f"))

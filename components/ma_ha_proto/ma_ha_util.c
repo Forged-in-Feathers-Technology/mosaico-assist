@@ -182,6 +182,34 @@ bool ma_ha_url_validate(const char *url, ma_ha_url_t *parts)
     return true;
 }
 
+bool ma_ha_url_same(const char *a, const char *b)
+{
+    ma_ha_url_t pa;
+    ma_ha_url_t pb;
+    if (!ma_ha_url_validate(a, &pa) || !ma_ha_url_validate(b, &pb)) {
+        return false;
+    }
+    if (pa.tls != pb.tls) {
+        return false;
+    }
+    const uint16_t dflt = pa.tls ? 443 : 80;
+    const uint16_t porta = pa.port != 0 ? pa.port : dflt;
+    const uint16_t portb = pb.port != 0 ? pb.port : dflt;
+    if (porta != portb) {
+        return false;
+    }
+    const size_t n = strlen(pa.host);
+    if (n != strlen(pb.host)) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (lower(pa.host[i]) != lower(pb.host[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool put(char *out, size_t cap, size_t *pos, const char *s, size_t len)
 {
     if (len >= cap - *pos) {   /* keep room for the NUL */

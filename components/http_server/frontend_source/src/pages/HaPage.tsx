@@ -64,6 +64,19 @@ function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
 }
 
+/* The same origin the device compares (ma_ha_url_same): scheme and host in any case, default port,
+ * trailing slash. A URL the browser cannot parse falls back to the trimmed text. */
+function sameOrigin(a: string, b: string): boolean {
+  const x = a.trim();
+  const y = b.trim();
+  if (x === y) return true;
+  try {
+    return new URL(x).origin === new URL(y).origin;
+  } catch {
+    return false;
+  }
+}
+
 type TestBanner = { kind: 'success' | 'warning' | 'error'; message: string };
 
 const BLANK: HaSettings = { url: '', token_set: false, pipeline: '', sensitivity: 'default' };
@@ -117,8 +130,20 @@ export const HaPage: Component = () => {
 
   const discard = () => applyBase(base());
 
+  /* CR-01: the device keeps the saved token only for the saved origin. A save that moves the URL
+   * to another origin without a new token would clear it, so ask for the token first. */
+  const needsToken = () =>
+    !loading() &&
+    base().token_set &&
+    form.token.trim() === '' &&
+    !sameOrigin(form.url, base().url);
+
   const handleSave = async () => {
     if (saving() || loading()) return;
+    if (needsToken()) {
+      setError(t('haTokenNeededForUrl') as string);
+      return;
+    }
     const patch: HaPatch = {};
     if (form.url !== base().url) patch.url = form.url.trim();
     if (form.token !== '') patch.token = form.token.trim();
@@ -295,6 +320,9 @@ export const HaPage: Component = () => {
               disabled={loading()}
               onInput={(event) => setForm('token', event.currentTarget.value)}
             />
+            <Show when={needsToken()}>
+              <Banner kind="warning" message={t('haTokenNeededForUrl') as string} />
+            </Show>
             <div class="flex flex-col gap-2">
               <div class="flex flex-wrap items-center gap-3">
                 <Button

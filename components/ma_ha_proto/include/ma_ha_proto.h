@@ -176,6 +176,14 @@ typedef struct {
 bool ma_ha_url_validate(const char *url, ma_ha_url_t *parts);
 
 /*
+ * Do two base URLs name the same origin? Both must pass ma_ha_url_validate. Scheme and host are
+ * compared case-insensitively, a missing port is the scheme default (80 or 443) and a trailing
+ * "/" does not matter. False when either URL is NULL, empty or invalid. Used to decide whether
+ * the stored token may be sent to a URL (CR-01): only to the stored origin.
+ */
+bool ma_ha_url_same(const char *a, const char *b);
+
+/*
  * Rebase a TTS URL onto the configured base (port of spike 03 fetch_target). Only the path and
  * query of the speech URL are used, always on base_url's scheme and authority; a URL that names
  * another host or port is rewritten and *rebased is set. Returns false (out untouched or

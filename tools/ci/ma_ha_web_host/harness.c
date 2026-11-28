@@ -6,6 +6,7 @@
  *   post                  stdin: one POST body per line -> rc, err_field, then the update fields
  *   eos STORED|-          ma_ha_eos_from_stored (- is a missing key) -> default or quick
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
+ *   ctype VALUE|-         ma_ha_web_is_json_content_type (- is NULL) -> 1 or 0
  *   tpost                 stdin: one POST /api/ha/test body per line -> rc, err, url, token
  *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...]
  *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name
@@ -157,6 +158,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "error") == 0) {
         return cmd_error(argc, argv);
+    }
+    if (strcmp(argv[1], "ctype") == 0 && argc == 3) {
+        printf("%d\n", ma_ha_web_is_json_content_type(strcmp(argv[2], "-") ? argv[2] : NULL));
+        return 0;
     }
     return 2;
 }

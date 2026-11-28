@@ -6,6 +6,11 @@
  *   POST /api/ha/test {"url":"..","token":""}  start one Test connection: 202, 400, 409 or 413
  *   GET  /api/ha/test {"state","ok","cause","http_status","ha_version","admin","pipelines","preferred"}
  *
+ * Both POST routes answer 415 {"error":"unsupported_media_type"} unless the request is
+ * Content-Type: application/json (CR-01: no cross-origin simple POST). A POST /api/ha that sets a
+ * url of another origin without a token also clears the stored token (token_set false), and
+ * POST /api/ha/test with no token uses the stored token only for the stored origin.
+ *
  * The token is write-only: no response body, error string or log line carries it. A POST is all
  * or nothing: one invalid field gives 400 with {"error":"<field>_invalid"} and stores nothing.
  */

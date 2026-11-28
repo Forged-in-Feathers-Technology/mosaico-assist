@@ -36,6 +36,27 @@ static esp_err_t send_error(httpd_req_t *req, const char *status, const char *fi
     return send_json(req, status, body, (size_t)n);
 }
 
+/* CR-01: both POST routes take application/json only. A cross-origin page can send a "simple"
+ * form or text/plain POST without a preflight; it cannot send this. */
+static bool request_is_json(httpd_req_t *req)
+{
+    char ct[48];
+    size_t len = httpd_req_get_hdr_value_len(req, "Content-Type");
+    if (len == 0 || len >= sizeof(ct) ||
+        httpd_req_get_hdr_value_str(req, "Content-Type", ct, sizeof(ct)) != ESP_OK) {
+        return false;
+    }
+    return ma_ha_web_is_json_content_type(ct);
+}
+
+static esp_err_t send_unsupported_media_type(httpd_req_t *req)
+{
+    /* The unread body is dropped with the connection. */
+    httpd_resp_set_hdr(req, "Connection", "close");
+    const char body[] = "{\"error\":\"unsupported_media_type\"}";
+    return send_json(req, "415 Unsupported Media Type", body, sizeof(body) - 1);
+}
+
 static esp_err_t ha_get_handler(httpd_req_t *req)
 {
     ma_ha_cfg_view_t *view = calloc(1, sizeof(*view));
@@ -61,6 +82,9 @@ static esp_err_t ha_get_handler(httpd_req_t *req)
 
 static esp_err_t ha_post_handler(httpd_req_t *req)
 {
+    if (!request_is_json(req)) {
+        return send_unsupported_media_type(req);
+    }
     size_t total = req->content_len;
     if (total > MA_HA_WEB_BODY_MAX) {
         /* Checked before any byte is read; the unread body is dropped with the connection. */
@@ -114,10 +138,15 @@ static esp_err_t ha_post_handler(httpd_req_t *req)
 /* ---- /api/ha/test ---------------------------------------------------------------------- */
 
 /* POST: start one Test connection. 202 started, 400 url_invalid / no_token / token_invalid /
- * invalid_json, 409 busy (a test is running; nothing starts), 413 too_large. The pasted token is
- * used for this test only and never stored (a test never writes NVS). */
+ * invalid_json, 409 busy (a test is running; nothing starts), 413 too_large, 415 when the body is
+ * not application/json. The pasted token is used for this test only and never stored (a test
+ * never writes NVS). With no token the stored one is used only when the url names the stored
+ * origin; any other url answers no_token (CR-01). */
 static esp_err_t ha_test_post_handler(httpd_req_t *req)
 {
+    if (!request_is_json(req)) {
+        return send_unsupported_media_type(req);
+    }
     size_t total = req->content_len;
     if (total > MA_HA_WEB_BODY_MAX) {
         httpd_resp_set_hdr(req, "Connection", "close");

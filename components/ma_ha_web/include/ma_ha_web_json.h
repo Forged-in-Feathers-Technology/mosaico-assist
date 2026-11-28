@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "ma_ha_cfg.h"
@@ -19,6 +20,14 @@ extern "C" {
 /* Negative return codes of ma_ha_web_parse_post. */
 #define MA_HA_WEB_ERR_JSON   (-1)   /* not JSON, or not an object */
 #define MA_HA_WEB_ERR_FIELD  (-2)   /* a field is invalid: *err_field names it */
+
+/*
+ * Is a Content-Type header value application/json, with or without parameters ("; charset=...")?
+ * Case-insensitive. NULL, empty, text/plain, application/x-www-form-urlencoded and a longer
+ * subtype such as application/jsonp are all false. The POST routes require it (CR-01): a page on
+ * another origin cannot send it without a CORS preflight, which the device never answers.
+ */
+bool ma_ha_web_is_json_content_type(const char *value);
 
 /*
  * The GET body: exactly url, token_set, pipeline and sensitivity, in that order. Returns the

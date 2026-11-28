@@ -87,6 +87,7 @@ export const zhCn: Dict = {
   haNoToken: '没有令牌',
   haTokenHint:
     '请在 Home Assistant 个人资料页面中，使用专用的非管理员用户创建。令牌仅保存在此设备上，不会再次显示。',
+  haTokenNeededForUrl: '已保存的令牌只对已保存的地址有效。要使用新地址，请重新粘贴令牌。',
   haSaveBtn: '保存 Home Assistant 设置',
   haSaveNote: '正在使用新设置重新连接 Home Assistant。',
   haSavedToast: 'Home Assistant 设置已保存',

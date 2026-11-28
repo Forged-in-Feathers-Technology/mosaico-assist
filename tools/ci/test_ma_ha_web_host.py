@@ -221,6 +221,19 @@ class ErrorBodies(HostCase):
         self.assertEqual(self.error("url", cap=8), (-1, ""))
 
 
+class ContentType(HostCase):
+    def test_only_application_json_is_accepted(self):
+        # CR-01: a cross-origin simple POST (form, text/plain, no header) must not reach the parser.
+        yes = ("application/json", "Application/JSON", "application/json; charset=utf-8",
+               "application/json;charset=utf-8", " application/json", "application/json ")
+        no = ("-", "", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x",
+              "application/jsonp", "application/json5", "application/jso", "xapplication/json", "text/json")
+        for v in yes:
+            self.assertEqual(self.run_bin("ctype", v).strip(), "1", v)
+        for v in no:
+            self.assertEqual(self.run_bin("ctype", v).strip(), "0", v)
+
+
 TEST_KEYS = ["state", "ok", "cause", "http_status", "ha_version", "admin", "pipelines", "preferred"]
 
 

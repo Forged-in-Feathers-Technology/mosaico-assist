@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "ma_ha_proto.h"
 #include "nvs.h"
 
 static const char *TAG = "ma_ha_cfg";
@@ -140,10 +141,27 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
+        const bool new_token = u->has_token && u->token[0] != '\0';
         if (u->has_url) {
-            err = nvs_set_str(h, KEY_URL, u->url);
+            /* CR-01: the stored token belongs to the stored origin. A save that names another
+             * origin without a new token drops the token, so it can never follow the URL to a
+             * host the user did not paste it for. The same origin (case, default port, trailing
+             * slash aside) keeps it. */
+            if (!new_token) {
+                char old_url[MA_HA_CFG_URL_CAP];
+                if (read_str(h, KEY_URL, old_url, sizeof(old_url)) != ESP_OK ||
+                    !ma_ha_url_same(old_url, u->url)) {
+                    err = nvs_erase_key(h, KEY_TOKEN);
+                    if (err == ESP_ERR_NVS_NOT_FOUND) {
+                        err = ESP_OK;
+                    }
+                }
+            }
+            if (err == ESP_OK) {
+                err = nvs_set_str(h, KEY_URL, u->url);
+            }
         }
-        if (err == ESP_OK && u->has_token && u->token[0] != '\0') {
+        if (err == ESP_OK && new_token) {
             err = nvs_set_str(h, KEY_TOKEN, u->token);
         }
         if (err == ESP_OK && u->has_pipeline) {

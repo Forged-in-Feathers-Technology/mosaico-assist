@@ -5,6 +5,7 @@
  *   conv                   stdin: one conversation result per line -> decoded fields per line
  *   pipelines              stdin: one pipeline/list result per line -> count, dropped, preferred, entries
  *   url URL                ma_ha_url_validate and ma_ha_ws_url
+ *   url-same A B           ma_ha_url_same (1 or 0)
  *   mime MIME PATH         ma_ha_mime_matches_ext
  *   cause STAGE TLS_ERR TLS_STACK CERT HTTP ERRNO AUTH ROOT   cause name
  *   backoff ATTEMPT RAND   ma_backoff_next_ms
@@ -238,6 +239,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "url") == 0 && argc >= 3) {
         return cmd_url(argv[2]);
+    }
+    if (strcmp(cmd, "url-same") == 0 && argc >= 4) {
+        printf("%d\n", ma_ha_url_same(argv[2], argv[3]));
+        return 0;
     }
     if (strcmp(cmd, "mime") == 0 && argc >= 4) {
         printf("%d\n", ma_ha_mime_matches_ext(argv[2], argv[3]));
