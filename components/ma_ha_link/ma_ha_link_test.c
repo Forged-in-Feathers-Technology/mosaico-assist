@@ -18,6 +18,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_tls_errors.h"
 #include "esp_websocket_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -25,6 +26,12 @@
 #include "freertos/task.h"
 #include "ma_ha_cfg.h"
 #include "ma_ha_proto.h"
+#include "ma_memprobe.h"
+#include "mbedtls/bignum.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/ssl.h"
+#include "mbedtls/x509.h"
+#include "psa/crypto.h"
 
 static const char *TAG = "ma_ha_test";
 
@@ -42,6 +49,37 @@ static const char *TAG = "ma_ha_test";
 #define EV_RX    (1u << 0)   /* one complete text message waits in rx */
 #define EV_ERR   (1u << 1)   /* an error event; err holds its codes */
 #define EV_DISC  (1u << 2)   /* the WebSocket closed or disconnected */
+#define EV_CONN  (1u << 3)   /* the WebSocket connected (TCP, TLS and upgrade done) */
+
+/* The integers ma_ha_proto mirrors so that it includes no IDF header must equal the symbols they
+ * mirror in the pinned tree. A mismatch fails the build here (Research Pitfall 5; the values were
+ * first copied from a different IDF checkout than the pinned one). */
+_Static_assert(MA_HA_ESP_ERR_ESP_TLS_BASE == ESP_ERR_ESP_TLS_BASE, "esp-tls base");
+_Static_assert(MA_HA_ESP_ERR_TLS_CANNOT_RESOLVE_HOSTNAME == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME,
+               "cannot resolve hostname");
+_Static_assert(MA_HA_ESP_ERR_TLS_CANNOT_CREATE_SOCKET == ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET,
+               "cannot create socket");
+_Static_assert(MA_HA_ESP_ERR_TLS_FAILED_CONNECT_TO_HOST == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST,
+               "failed connect to host");
+_Static_assert(MA_HA_ESP_ERR_TLS_SOCKET_SETOPT_FAILED == ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED,
+               "setopt failed");
+_Static_assert(MA_HA_ESP_ERR_TLS_CONNECTION_TIMEOUT == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT,
+               "connection timeout");
+_Static_assert(MA_HA_ESP_ERR_TLS_TCP_CLOSED_FIN == ESP_ERR_ESP_TLS_TCP_CLOSED_FIN, "tcp closed fin");
+_Static_assert(MA_HA_ESP_ERR_TLS_SERVER_HANDSHAKE_TIMEOUT == ESP_ERR_ESP_TLS_SERVER_HANDSHAKE_TIMEOUT,
+               "handshake timeout");
+_Static_assert(MA_HA_ESP_ERR_MBEDTLS_FIRST == ESP_ERR_MBEDTLS_CERT_PARTLY_OK, "first mbedtls code");
+_Static_assert(MA_HA_ESP_ERR_MBEDTLS_LAST == ESP_ERR_MBEDTLS_SSL_READ_FAILED, "last mbedtls code");
+_Static_assert(MA_HA_ESP_ERR_NO_MEM == ESP_ERR_NO_MEM, "esp no mem");
+_Static_assert(MA_HA_MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+               "x509 verify failed");
+_Static_assert(MA_HA_MBEDTLS_X509_BADCERT_NOT_TRUSTED == MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+               "badcert not trusted");
+_Static_assert(MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY == PSA_ERROR_INSUFFICIENT_MEMORY, "psa no mem");
+_Static_assert(MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY == MBEDTLS_ERR_SSL_ALLOC_FAILED, "ssl alloc");
+_Static_assert(MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY == MBEDTLS_ERR_X509_ALLOC_FAILED, "x509 alloc");
+_Static_assert(MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY == MBEDTLS_ERR_PK_ALLOC_FAILED, "pk alloc");
+_Static_assert(MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY == MBEDTLS_ERR_MPI_ALLOC_FAILED, "mpi alloc");
 
 typedef struct {
     char url[MA_HA_CFG_URL_CAP];
@@ -55,6 +93,7 @@ typedef struct {
     bool rx_collide;                     /* a message began while the task still held the last */
     bool rx_bad;                         /* the current message is over MA_HA_JSON_MAX */
     ma_ha_cause_in_t err;                /* codes of the last error event */
+    bool ws_marked;                      /* tls.ws.post was recorded */
     char body[BODY_KEEP];                /* pre-flight body */
     size_t body_len;
 } session_t;
@@ -145,7 +184,14 @@ static bool preflight(session_t *s, uint32_t budget_left_ms, int32_t *status, ma
     scrub(bearer, sizeof(bearer));
     esp_http_client_set_header(c, "Accept", "application/json");
 
+    /* D-13: the heap cost of one TLS connect, bracketed (https only; plain http has none). */
+    if (s->parts.tls) {
+        ma_mem_mark("tls.pre");
+    }
     esp_err_t err = esp_http_client_perform(c);
+    if (s->parts.tls) {
+        ma_mem_mark("tls.post");
+    }
     bool got = false;
     if (err == ESP_OK) {
         *status = esp_http_client_get_status_code(c);
@@ -201,6 +247,9 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             s->rx_len = s->rx_bad ? (size_t)MA_HA_JSON_MAX + 1 : (size_t)d->payload_len;
             xEventGroupSetBits(s->ev, EV_RX);
         }
+        break;
+    case WEBSOCKET_EVENT_CONNECTED:
+        xEventGroupSetBits(s->ev, EV_CONN);
         break;
     case WEBSOCKET_EVENT_ERROR:
         memset(&s->err, 0, sizeof(s->err));
@@ -281,6 +330,9 @@ static void run_ws(session_t *s)
         .network_timeout_ms = (int)(budget_left(s) > 1000 ? budget_left(s) : 1000),
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
+    if (s->parts.tls) {
+        ma_mem_mark("tls.ws.pre");
+    }
     s->ws = esp_websocket_client_init(&wc);
     scrub(ws_url, sizeof(ws_url));
     if (s->ws == NULL ||
@@ -292,8 +344,12 @@ static void run_ws(session_t *s)
         return;
     }
     for (;;) {
-        EventBits_t bits = xEventGroupWaitBits(s->ev, EV_RX | EV_ERR | EV_DISC, pdFALSE, pdFALSE,
-                                               pdMS_TO_TICKS(100));
+        EventBits_t bits = xEventGroupWaitBits(s->ev, EV_RX | EV_ERR | EV_DISC | EV_CONN, pdFALSE,
+                                               pdFALSE, pdMS_TO_TICKS(100));
+        if (s->parts.tls && !s->ws_marked && (bits & (EV_CONN | EV_ERR | EV_DISC)) != 0) {
+            s->ws_marked = true;
+            ma_mem_mark("tls.ws.post");   /* the second TLS connect, now with the session open */
+        }
         memset(&in, 0, sizeof(in));
         in.now_ms = now_ms();
         if (bits & EV_RX) {

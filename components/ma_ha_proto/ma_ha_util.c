@@ -370,9 +370,7 @@ bool ma_ha_mime_matches_ext(const char *mime, const char *path)
 
 static bool is_alloc_failure(int32_t stack_err, int32_t tls_err)
 {
-    return stack_err == MA_HA_MBEDTLS_ERR_SSL_ALLOC_FAILED || stack_err == MA_HA_MBEDTLS_ERR_X509_ALLOC_FAILED ||
-           stack_err == MA_HA_MBEDTLS_ERR_PK_ALLOC_FAILED || stack_err == MA_HA_MBEDTLS_ERR_MPI_ALLOC_FAILED ||
-           tls_err == MA_HA_ESP_ERR_NO_MEM;
+    return stack_err == MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY || tls_err == MA_HA_ESP_ERR_NO_MEM;
 }
 
 static ma_ha_cause_t cause_from_connect(const ma_ha_cause_in_t *in)

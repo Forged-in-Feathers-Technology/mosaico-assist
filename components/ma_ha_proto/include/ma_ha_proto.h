@@ -216,10 +216,10 @@ bool ma_ha_mime_matches_ext(const char *mime, const char *path);
 /* mbedtls/x509.h, ssl.h, pk.h, bignum.h */
 #define MA_HA_MBEDTLS_ERR_X509_CERT_VERIFY_FAILED     (-0x2700)
 #define MA_HA_MBEDTLS_X509_BADCERT_NOT_TRUSTED        0x08
-#define MA_HA_MBEDTLS_ERR_SSL_ALLOC_FAILED            (-0x7F00)
-#define MA_HA_MBEDTLS_ERR_X509_ALLOC_FAILED           (-0x2880)
-#define MA_HA_MBEDTLS_ERR_PK_ALLOC_FAILED             (-0x3F80)
-#define MA_HA_MBEDTLS_ERR_MPI_ALLOC_FAILED            (-0x0010)
+/* The pinned IDF carries mbedTLS 4 (TF-PSA-Crypto): every allocation failure, whether the SSL, X.509,
+ * PK or bignum layer reports it, is the one PSA status below. The mbedTLS 3 values (-0x7F00 and
+ * three more) are not what the pinned tree returns (plan 02-12 found this with _Static_assert). */
+#define MA_HA_PSA_ERROR_INSUFFICIENT_MEMORY           (-141)
 
 typedef enum {
     MA_HA_CAUSE_OK = 0,

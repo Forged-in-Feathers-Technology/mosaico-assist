@@ -133,6 +133,145 @@ class SuccessfulRun(HostCase):
         self.assertEqual(rows[1]["act"], "open_ws")
 
 
+class PreflightFailures(HostCase):
+    def finish(self, *lines):
+        rows, _ = self.script(["init 0", *lines])
+        return rows[1:]
+
+    def test_401_is_auth_invalid_and_no_websocket_opens(self):
+        row, = self.finish("pre 10 401 0")
+        self.assertEqual((row["act"], row["cause"], row["ok"], row["http"]), ("done", "auth_invalid", "0", "401"))
+
+    def test_302_is_redirect_and_no_websocket_opens(self):
+        for status in (301, 302, 307, 308):
+            row, = self.finish("pre 10 %d 0" % status)
+            self.assertEqual((row["act"], row["cause"], row["http"]), ("done", "redirect", str(status)), status)
+
+    def test_404_is_not_ha_with_the_status(self):
+        row, = self.finish("pre 10 404 0")
+        self.assertEqual((row["act"], row["cause"], row["http"]), ("done", "not_ha", "404"))
+
+    def test_a_200_that_is_not_the_api_root_is_not_ha(self):
+        row, = self.finish("pre 10 200 0")
+        self.assertEqual((row["act"], row["cause"], row["http"]), ("done", "not_ha", "200"))
+
+    def test_nothing_happens_after_the_run_is_done(self):
+        rows = self.finish("pre 10 401 0", "pre 11 200 1", ws(AUTH_REQUIRED), "tick 99999")
+        self.assertEqual([r["act"] for r in rows], ["done", "none", "none", "none"])
+
+
+class WebSocketFailures(HostCase):
+    def run_to(self, *tail):
+        return self.script(["init 0", "pre 10 200 1", *tail])[0][2:]
+
+    def test_auth_invalid_over_the_websocket(self):
+        rows = self.run_to(ws(AUTH_REQUIRED), ws({"type": "auth_invalid", "message": "Invalid access token"}))
+        self.assertEqual((rows[0]["act"], rows[1]["act"], rows[1]["cause"], rows[1]["ok"]),
+                         ("send", "done", "auth_invalid", "0"))
+
+    def test_an_admin_token_is_ok_with_the_warning_and_still_lists_the_pipelines(self):
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(True)), ws(GOOD_LIST))
+        self.assertEqual([r["act"] for r in rows], ["send", "send", "send", "done"])
+        done = rows[-1]
+        self.assertEqual((done["cause"], done["ok"], done["admin"], done["n"], done["preferred"]),
+                         ("ok", "1", "1", "3", "p1"))
+
+    def test_zero_pipelines_is_ok_true_with_cause_no_pipeline(self):
+        done = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(list_result([], "")))[-1]
+        self.assertEqual((done["act"], done["cause"], done["ok"], done["n"]), ("done", "no_pipeline", "1", "0"))
+
+    def test_a_failed_current_user_reads_as_non_admin_and_the_run_goes_on(self):
+        bad = {"id": 1, "type": "result", "success": False, "error": {"code": "unknown_error", "message": "x"}}
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(bad), ws(GOOD_LIST))
+        self.assertEqual((rows[-1]["cause"], rows[-1]["admin"]), ("ok", "0"))
+
+    def test_an_unrelated_message_while_waiting_is_ignored(self):
+        event = {"id": 9, "type": "event", "event": {"type": "other"}}
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(event), ws(user_result(False)))
+        self.assertEqual([r["act"] for r in rows], ["send", "send", "none", "send"])
+
+    def test_a_server_that_does_not_speak_the_protocol_is_not_ha(self):
+        for text in ("<html>hello</html>", "[1]", json.dumps({"type": "auth_ok", "ha_version": "1"})):
+            row = self.run_to(ws(text, 100))[0]
+            self.assertEqual((row["act"], row["cause"]), ("done", "not_ha"), text)
+
+    def test_a_failed_pipeline_list_is_not_ha(self):
+        bad = {"id": 2, "type": "result", "success": False, "error": {"code": "unauthorized", "message": "x"}}
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(bad))
+        self.assertEqual((rows[-1]["act"], rows[-1]["cause"], rows[-1]["ok"]), ("done", "not_ha", "0"))
+
+
+class TransportFailures(HostCase):
+    DNS = 0x8001
+    TCP_FAILED = 0x8004
+    UNTRUSTED = (0, -0x2700, 8)
+    SSL_ALLOC = -141   # PSA_ERROR_INSUFFICIENT_MEMORY (mbedTLS 4)
+
+    def transport(self, tls_err=0, stack=0, flags=0, http=0, sock=0, warm=()):
+        rows, _ = self.script(["init 0", *warm, "tr 50 %d %d %d %d %d" % (tls_err, stack, flags, http, sock)])
+        return rows[-1]
+
+    def test_cannot_resolve_is_dns(self):
+        self.assertEqual(self.transport(tls_err=self.DNS)["cause"], "dns")
+
+    def test_refused_or_unreachable_is_tcp(self):
+        self.assertEqual(self.transport(tls_err=self.TCP_FAILED, sock=111)["cause"], "tcp")
+        self.assertEqual(self.transport()["cause"], "tcp")
+
+    def test_a_stack_verify_failure_with_the_not_trusted_flag_is_tls_untrusted(self):
+        row = self.transport(stack=-0x2700, flags=8)
+        self.assertEqual((row["act"], row["cause"], row["ok"]), ("done", "tls_untrusted", "0"))
+
+    def test_other_handshake_failures_and_allocation_failures_are_told_apart(self):
+        self.assertEqual(self.transport(stack=-0x2700, flags=0x01)["cause"], "tls_failed")
+        self.assertEqual(self.transport(stack=-0x7780)["cause"], "tls_failed")
+        self.assertEqual(self.transport(stack=self.SSL_ALLOC)["cause"], "tls_no_mem")
+
+    def test_a_websocket_handshake_status_is_an_http_answer(self):
+        warm = ("pre 10 200 1", ws(AUTH_REQUIRED))
+        row = self.transport(http=404, warm=warm)
+        self.assertEqual((row["cause"], row["http"]), ("not_ha", "404"))
+        row = self.transport(http=302, warm=("pre 10 200 1",))
+        self.assertEqual(row["cause"], "redirect")
+
+    def test_the_connection_dropping_mid_run_is_tcp(self):
+        row = self.transport(warm=("pre 10 200 1", ws(AUTH_REQUIRED), ws(AUTH_OK)))
+        self.assertEqual((row["act"], row["cause"]), ("done", "tcp"))
+
+
+class Budget(HostCase):
+    def test_the_budget_is_ten_seconds_inclusive(self):
+        rows, _ = self.script(["init 1000", "tick 11000", "tick 11001"])
+        self.assertEqual([r["act"] for r in rows[1:]], ["none", "done"])
+        self.assertEqual(rows[2]["cause"], "timeout")
+        self.assertEqual(rows[2]["ok"], "0")
+
+    def test_a_silent_server_after_auth_times_out(self):
+        rows, _ = self.script(["init 0", "pre 10 200 1", ws(AUTH_REQUIRED), "tick 5000", "tick 10001"])
+        self.assertEqual((rows[-2]["act"], rows[-1]["act"], rows[-1]["cause"]), ("none", "done", "timeout"))
+
+    def test_a_late_answer_is_a_timeout_too(self):
+        rows, _ = self.script(["init 0", "pre 10 200 1", ws(AUTH_REQUIRED, 10500)])
+        self.assertEqual((rows[-1]["act"], rows[-1]["cause"]), ("done", "timeout"))
+
+    def test_the_budget_survives_a_wrapped_clock(self):
+        rows, _ = self.script(["init 4294960000", "tick 4294965000", "tick 5000"])
+        self.assertEqual([r["act"] for r in rows[1:]], ["none", "done"])
+
+
+class Prechecks(HostCase):
+    def test_causes_before_anything_is_opened(self):
+        ok = "http" + ":" + "//ha.test:8123"
+        cases = [(ok, 1, 0, "ok"), (ok, 0, 1, "ok"), (ok, 0, 0, "no_token"), ("-", 1, 1, "url_invalid"),
+                 ("ftp" + ":" + "//x", 1, 1, "url_invalid"), ("http" + ":" + "//u:p@ha.test", 1, 1, "url_invalid"),
+                 (ok + "/path", 1, 1, "url_invalid")]
+        for url, given, stored, want in cases:
+            self.assertEqual(self.run_bin("precheck", url, given, stored).strip(), want, (url, given, stored))
+
+    def test_an_invalid_url_wins_over_a_missing_token(self):
+        self.assertEqual(self.run_bin("precheck", "nope", 0, 0).strip(), "url_invalid")
+
+
 class PreflightHelpers(HostCase):
     def test_the_preflight_url_is_the_api_root_of_the_base(self):
         base = "http" + ":" + "//ha.test"

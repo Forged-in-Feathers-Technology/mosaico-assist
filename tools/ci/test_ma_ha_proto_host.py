@@ -480,8 +480,9 @@ class Causes(HostCase):
         ("tcp", dict(stage="connect")),
         ("tls_untrusted", dict(stage="connect", tls_err=0x801A, stack=-0x2700, flags=0x08)),
         ("tls_untrusted", dict(stage="connect", stack=-0x2700, flags=0x08 | 0x01)),
-        ("tls_no_mem", dict(stage="connect", tls_err=0x8017, stack=-0x7F00)),
-        ("tls_no_mem", dict(stage="connect", stack=-0x2880)),
+        ("tls_no_mem", dict(stage="connect", tls_err=0x8017, stack=-141)),
+        ("tls_no_mem", dict(stage="connect", stack=-141)),
+        ("tls_failed", dict(stage="connect", stack=-0x7F00)),   # the mbedTLS 3 value is not an allocation failure here
         ("tls_no_mem", dict(stage="connect", tls_err=0x101)),
         ("tls_failed", dict(stage="connect", tls_err=0x801A, stack=-0x2700, flags=0x02)),   # name mismatch
         ("tls_failed", dict(stage="connect", tls_err=0x801A, stack=-0x2700, flags=0x01)),   # expired
@@ -525,7 +526,7 @@ class Causes(HostCase):
 
     def test_inputs_of_different_meaning_never_share_a_cause(self):
         self.assertNotEqual(self.cause("connect", tls_err=0x8001), self.cause("connect", tls_err=0x8004))
-        self.assertNotEqual(self.cause("connect", stack=-0x2700, flags=8), self.cause("connect", stack=-0x7F00))
+        self.assertNotEqual(self.cause("connect", stack=-0x2700, flags=8), self.cause("connect", stack=-141))
         self.assertNotEqual(self.cause("http", http=401), self.cause("http", http=404))
         self.assertNotEqual(self.cause("timeout"), self.cause("busy"))
 
