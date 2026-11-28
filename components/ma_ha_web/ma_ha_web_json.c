@@ -165,3 +165,105 @@ int ma_ha_web_build_error(const char *field, char *out, size_t cap)
     }
     return emit(root, out, cap);
 }
+
+int ma_ha_web_parse_test_post(const char *body, size_t len, char *url, size_t url_cap, char *token,
+                              size_t token_cap, const char **err_field)
+{
+    static const char *const f_url = "url";
+    static const char *const f_token = "token";
+    if (url == NULL || url_cap == 0 || token == NULL || token_cap == 0) {
+        return MA_HA_WEB_ERR_JSON;
+    }
+    url[0] = '\0';
+    token[0] = '\0';
+    if (err_field != NULL) {
+        *err_field = NULL;
+    }
+    if (body == NULL || len == 0) {
+        return MA_HA_WEB_ERR_JSON;
+    }
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    if (root == NULL || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return MA_HA_WEB_ERR_JSON;
+    }
+    const char *bad = NULL;
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, f_url);
+    if (item == NULL || !copy_str(item, url, url_cap) || url[0] == '\0' ||
+        !ma_ha_url_validate(url, NULL)) {
+        bad = f_url;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_token)) != NULL) {
+        size_t cap = token_cap < MA_HA_CFG_TOKEN_CAP ? token_cap : MA_HA_CFG_TOKEN_CAP;
+        if (!copy_str(item, token, cap) || !token_chars_ok(token)) {
+            bad = f_token;
+        }
+    }
+    cJSON_Delete(root);
+    if (bad != NULL) {
+        memset(url, 0, url_cap);
+        memset(token, 0, token_cap);
+        if (err_field != NULL) {
+            *err_field = bad;
+        }
+        return MA_HA_WEB_ERR_FIELD;
+    }
+    return 0;
+}
+
+static cJSON *test_result_object(const ma_ha_test_result_t *r, size_t keep)
+{
+    const bool done = r->state == MA_HA_TEST_DONE;
+    const char *state = r->state == MA_HA_TEST_RUNNING ? "running" : done ? "done" : "idle";
+    cJSON *root = cJSON_CreateObject();
+    cJSON *list = cJSON_CreateArray();
+    if (root == NULL || list == NULL) {
+        cJSON_Delete(root);
+        cJSON_Delete(list);
+        return NULL;
+    }
+    if (cJSON_AddStringToObject(root, "state", state) == NULL ||
+        cJSON_AddBoolToObject(root, "ok", done && r->ok) == NULL ||
+        cJSON_AddStringToObject(root, "cause", done ? ma_ha_cause_name(r->cause) : "") == NULL ||
+        cJSON_AddNumberToObject(root, "http_status", done ? (double)r->http_status : 0) == NULL ||
+        cJSON_AddStringToObject(root, "ha_version", done ? r->ha_version : "") == NULL ||
+        cJSON_AddBoolToObject(root, "admin", done && r->admin) == NULL) {
+        cJSON_Delete(root);
+        cJSON_Delete(list);
+        return NULL;
+    }
+    cJSON_AddItemToObject(root, "pipelines", list);   /* owned by root from here */
+    for (size_t i = 0; done && i < keep; i++) {
+        cJSON *p = cJSON_CreateObject();
+        if (p == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddItemToArray(list, p);
+        if (cJSON_AddStringToObject(p, "id", r->list.pipelines[i].id) == NULL ||
+            cJSON_AddStringToObject(p, "name", r->list.pipelines[i].name) == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    if (cJSON_AddStringToObject(root, "preferred", done ? r->list.preferred : "") == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    return root;
+}
+
+int ma_ha_web_build_test_result(const ma_ha_test_result_t *r, char *out, size_t cap)
+{
+    if (r == NULL || out == NULL || cap == 0) {
+        return emit(NULL, out, cap);
+    }
+    size_t keep = r->list.count < MA_HA_PIPELINES_MAX ? r->list.count : MA_HA_PIPELINES_MAX;
+    for (;;) {
+        int n = emit(test_result_object(r, keep), out, cap);
+        if (n >= 0 || keep == 0) {
+            return n;
+        }
+        keep--;   /* the escaped names did not fit: leave the last pipeline out and retry */
+    }
+}

@@ -21,6 +21,7 @@ STUB = HERE / "ma_ha_web_host" / "stub"
 PROTO = ROOT / "components" / "ma_ha_proto"
 WEB = ROOT / "components" / "ma_ha_web"
 CFG = ROOT / "components" / "ma_ha_cfg"
+LINK = ROOT / "components" / "ma_ha_link"
 SOURCES = [WEB / "ma_ha_web_json.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
 
 # A token-shaped marker built at run time: the secret gate reads source files.
@@ -40,7 +41,7 @@ def compile_harness(out):
     if done.returncode != 0:
         raise AssertionError("cJSON compile failed:\n%s%s" % (done.stdout, done.stderr))
     cmd = [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-Wshadow",
-           "-I", str(STUB), "-I", str(CJSON), "-I", str(CFG / "include"), "-I", str(WEB / "include"),
+           "-I", str(STUB), "-I", str(CJSON), "-I", str(CFG / "include"), "-I", str(LINK / "include"), "-I", str(WEB / "include"),
            "-I", str(PROTO / "include"), *map(str, SOURCES), str(HARNESS), str(cjson_obj), "-lm",
            "-o", str(out)]
     done = subprocess.run(cmd, capture_output=True, text=True)
@@ -82,6 +83,22 @@ class HostCase(unittest.TestCase):
             row["rc"] = int(row["rc"])
             rows.append(row)
         return rows
+
+    def tpost(self, bodies):
+        raw = "".join((b if isinstance(b, str) else json.dumps(b, ensure_ascii=False)) + "\n" for b in bodies)
+        out = self.run_bin("tpost", stdin=raw.encode("utf-8")).splitlines()
+        self.assertEqual(len(out), len(bodies), out)
+        rows = []
+        for line in out:
+            row = dict(kv.partition("=")[::2] for kv in line.split("\t"))
+            row["rc"] = int(row["rc"])
+            rows.append(row)
+        return rows
+
+    def tresult(self, state, cause, ok, admin, http, ver, preferred, entries=(), cap=6144):
+        rc, _, body = self.run_bin("tresult", state, cause, int(ok), int(admin), http, ver or "-",
+                                   preferred or "-", cap, *entries).rstrip("\n").partition("\t")
+        return int(rc), body
 
     def error(self, field, cap=64):
         rc, _, body = self.run_bin("error", field or "-", cap).rstrip("\n").partition("\t")
@@ -202,6 +219,81 @@ class ErrorBodies(HostCase):
 
     def test_error_buffer_too_small_gives_minus_one(self):
         self.assertEqual(self.error("url", cap=8), (-1, ""))
+
+
+TEST_KEYS = ["state", "ok", "cause", "http_status", "ha_version", "admin", "pipelines", "preferred"]
+
+
+class TestResultBody(HostCase):
+    def test_a_done_result_has_the_eight_contract_keys_and_no_token(self):
+        rc, body = self.tresult("done", "ok", True, False, 200, "2026.11.3", "p1",
+                                ["p1|Home Assistant", "p2|Second", "p3|Dritte"])
+        self.assertEqual(rc, len(body))
+        data = json.loads(body)
+        self.assertEqual(list(data), TEST_KEYS)
+        self.assertEqual(data, {"state": "done", "ok": True, "cause": "ok", "http_status": 200,
+                                "ha_version": "2026.11.3", "admin": False, "preferred": "p1",
+                                "pipelines": [{"id": "p1", "name": "Home Assistant"},
+                                              {"id": "p2", "name": "Second"},
+                                              {"id": "p3", "name": "Dritte"}]})
+        self.assertNotIn("token", body)
+        self.assertNotIn(MARKER, body)
+
+    def test_idle_and_running_carry_only_the_state(self):
+        for state in ("idle", "running"):
+            _, body = self.tresult(state, "ok", True, True, 200, "x", "p1", ["p1|One"])
+            data = json.loads(body)
+            self.assertEqual(list(data), TEST_KEYS)
+            self.assertEqual((data["state"], data["ok"], data["cause"], data["http_status"], data["admin"],
+                              data["pipelines"], data["preferred"], data["ha_version"]),
+                             (state, False, "", 0, False, [], "", ""))
+
+    def test_a_failure_and_the_no_pipeline_warning(self):
+        data = json.loads(self.tresult("done", "auth_invalid", False, False, 401, None, None)[1])
+        self.assertEqual((data["ok"], data["cause"], data["http_status"], data["pipelines"]),
+                         (False, "auth_invalid", 401, []))
+        data = json.loads(self.tresult("done", "no_pipeline", True, True, 200, "2026.11.3", None)[1])
+        self.assertEqual((data["ok"], data["cause"], data["admin"], data["pipelines"]),
+                         (True, "no_pipeline", True, []))
+
+    def test_names_that_do_not_fit_leave_trailing_pipelines_out(self):
+        entries = ["id%d|%s" % (i, "\u00fc" * 20) for i in range(16)]
+        rc, body = self.tresult("done", "ok", True, False, 200, "v", "id0", entries, cap=700)
+        self.assertGreater(rc, 0)
+        data = json.loads(body)
+        self.assertEqual(list(data), TEST_KEYS)
+        self.assertGreater(len(data["pipelines"]), 0)
+        self.assertLess(len(data["pipelines"]), 16)
+        self.assertEqual([p["id"] for p in data["pipelines"]],
+                         ["id%d" % i for i in range(len(data["pipelines"]))])
+
+    def test_a_buffer_that_is_too_small_gives_minus_one(self):
+        self.assertEqual(self.tresult("done", "ok", True, False, 200, "v", "p", [], cap=20), (-1, ""))
+
+
+class TestPostBody(HostCase):
+    def test_url_and_token_parse(self):
+        row, = self.tpost([{"url": BASE, "token": "abc"}])
+        self.assertEqual((row["rc"], row["url"], row["token"]), (0, BASE, "abc"))
+
+    def test_an_absent_or_empty_token_means_the_stored_one(self):
+        for body in ({"url": BASE}, {"url": BASE, "token": ""}):
+            row, = self.tpost([body])
+            self.assertEqual((row["rc"], row["token"]), (0, ""), body)
+
+    def test_a_bad_url_or_token_names_its_field_and_returns_nothing(self):
+        cases = [("url", {"token": "abc"}), ("url", {"url": ""}), ("url", {"url": 5}),
+                 ("url", {"url": "ftp" + ":" + "//x"}), ("url", {"url": "http" + ":" + "//u:p@ha.test"}),
+                 ("token", {"url": BASE, "token": "ab cd"}), ("token", {"url": BASE, "token": "t" * 401}),
+                 ("token", {"url": BASE, "token": 7})]
+        for field, body in cases:
+            row, = self.tpost([body])
+            self.assertEqual((row["rc"], row["err"], row["url"], row["token"]), (-2, field, "", ""), body)
+
+    def test_a_non_object_is_invalid_json(self):
+        for body in ("[1]", "not json", "{", "5"):
+            row, = self.tpost([body])
+            self.assertEqual((row["rc"], row["err"]), (-1, ""), body)
 
 
 if __name__ == "__main__":

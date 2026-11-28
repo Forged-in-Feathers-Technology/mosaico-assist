@@ -6,6 +6,9 @@
  *   post                  stdin: one POST body per line -> rc, err_field, then the update fields
  *   eos STORED|-          ma_ha_eos_from_stored (- is a missing key) -> default or quick
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
+ *   tpost                 stdin: one POST /api/ha/test body per line -> rc, err, url, token
+ *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...]
+ *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -77,6 +80,61 @@ static int cmd_eos(int argc, char **argv)
     return 0;
 }
 
+static int cmd_tpost(void)
+{
+    char line[4096];
+    while (fgets(line, sizeof line, stdin) != NULL) {
+        size_t n = strlen(line);
+        if (n > 0 && line[n - 1] == '\n') {
+            line[--n] = '\0';
+        }
+        char url[MA_HA_CFG_URL_CAP];
+        char token[MA_HA_CFG_TOKEN_CAP];
+        const char *bad = NULL;
+        int rc = ma_ha_web_parse_test_post(line, n, url, sizeof url, token, sizeof token, &bad);
+        printf("rc=%d\terr=%s\turl=%s\ttoken=%s\n", rc, bad ? bad : "", url, token);
+    }
+    return 0;
+}
+
+static int cmd_tresult(int argc, char **argv)
+{
+    if (argc < 10) {
+        return 2;
+    }
+    static ma_ha_test_result_t r;
+    memset(&r, 0, sizeof r);
+    r.state = strcmp(argv[2], "done") == 0 ? MA_HA_TEST_DONE
+              : strcmp(argv[2], "running") == 0 ? MA_HA_TEST_RUNNING : MA_HA_TEST_IDLE;
+    r.cause = MA_HA_CAUSE_COUNT;
+    for (int c = 0; c < MA_HA_CAUSE_COUNT; c++) {
+        if (strcmp(ma_ha_cause_name((ma_ha_cause_t)c), argv[3]) == 0) {
+            r.cause = (ma_ha_cause_t)c;
+        }
+    }
+    r.ok = atoi(argv[4]) != 0;
+    r.admin = atoi(argv[5]) != 0;
+    r.http_status = atoi(argv[6]);
+    snprintf(r.ha_version, sizeof r.ha_version, "%s", strcmp(argv[7], "-") ? argv[7] : "");
+    snprintf(r.list.preferred, sizeof r.list.preferred, "%s", strcmp(argv[8], "-") ? argv[8] : "");
+    size_t cap = (size_t)atoi(argv[9]);
+    for (int i = 10; i < argc && r.list.count < MA_HA_PIPELINES_MAX; i++) {
+        char *bar = strchr(argv[i], '|');
+        if (bar == NULL) {
+            return 2;
+        }
+        *bar = '\0';
+        snprintf(r.list.pipelines[r.list.count].id, sizeof r.list.pipelines[0].id, "%s", argv[i]);
+        snprintf(r.list.pipelines[r.list.count].name, sizeof r.list.pipelines[0].name, "%s", bar + 1);
+        r.list.count++;
+    }
+    char *out = malloc(cap + 1);
+    int rc = ma_ha_web_build_test_result(&r, out, cap);
+    printf("%d\t%s\n", rc, rc < 0 ? "" : out);
+    free(out);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -90,6 +148,12 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "eos") == 0) {
         return cmd_eos(argc, argv);
+    }
+    if (strcmp(argv[1], "tpost") == 0) {
+        return cmd_tpost();
+    }
+    if (strcmp(argv[1], "tresult") == 0) {
+        return cmd_tresult(argc, argv);
     }
     if (strcmp(argv[1], "error") == 0) {
         return cmd_error(argc, argv);

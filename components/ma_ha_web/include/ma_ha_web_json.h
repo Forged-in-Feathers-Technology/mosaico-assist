@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "ma_ha_cfg.h"
+#include "ma_ha_test_core.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,25 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
  * It names the field only and never echoes a submitted value. Returns the length, or -1.
  */
 int ma_ha_web_build_error(const char *field, char *out, size_t cap);
+
+/*
+ * Parse a POST /api/ha/test body {"url":"...","token":"..."} (len bytes, no NUL needed). The url is
+ * required and must pass ma_ha_url_validate; the token is optional (absent or "" means the stored
+ * one) and is printable ASCII without spaces, at most MA_HA_CFG_TOKEN_MAX bytes. Nothing is
+ * stored. Returns 0 and fills url and token (token "" when absent), or a negative
+ * MA_HA_WEB_ERR_*; on error both buffers are zeroed and, for MA_HA_WEB_ERR_FIELD, *err_field
+ * names "url" or "token". Unknown keys are ignored.
+ */
+int ma_ha_web_parse_test_post(const char *body, size_t len, char *url, size_t url_cap, char *token,
+                              size_t token_cap, const char **err_field);
+
+/*
+ * The GET /api/ha/test body: state, ok, cause, http_status, ha_version, admin, pipelines (id and
+ * name) and preferred, always all eight keys. Only a DONE result carries values; IDLE and RUNNING
+ * give ok false, cause "", status 0, empty version and list. Pipelines that do not fit in cap are
+ * left out from the end. Never contains the token. Returns the length, or -1.
+ */
+int ma_ha_web_build_test_result(const ma_ha_test_result_t *r, char *out, size_t cap);
 
 #ifdef __cplusplus
 }
