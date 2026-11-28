@@ -37,6 +37,33 @@ bool ma_face_is_ready(void);
  */
 esp_err_t ma_face_set_view(const ma_face_view_t *v);
 
+/**
+ * Gestures reported by the face. The face renders views and reports gestures; it never starts
+ * or cancels a turn itself. All three run on the LVGL task and MUST return fast: post to your
+ * own queue and return. NULL members are skipped.
+ *   on_cancel_tap  a tap outside a visible strip while a turn runs (listening, thinking, speaking).
+ *                  A tap never starts a turn.
+ *   on_mute        the mic toggle was pressed; `muted` is the new value (the icon already
+ *                  follows; ma_face_set_muted() confirms or corrects it).
+ *   on_volume      the slider: (pct, false) while dragging, (pct, true) once on release. pct is a
+ *                  multiple of 5 in 0..100.
+ */
+typedef struct {
+    void (*on_cancel_tap)(void *ctx);
+    void (*on_mute)(bool muted, void *ctx);
+    void (*on_volume)(int pct, bool final, void *ctx);
+    void *ctx;
+} ma_face_cbs_t;
+
+/** Copies *cbs (any task). NULL clears the callbacks. */
+void ma_face_set_callbacks(const ma_face_cbs_t *cbs);
+
+/** Move the strip's slider, percent label and speaker glyph; never calls back (any task). */
+void ma_face_set_volume(int pct);
+
+/** Set the strip's mic toggle and the Mic on / Mic off text; never calls back (any task). */
+void ma_face_set_muted(bool muted);
+
 #ifdef __cplusplus
 }
 #endif

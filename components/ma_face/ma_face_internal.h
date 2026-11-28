@@ -51,3 +51,26 @@ bool ma_face_icon_create(ma_face_icon_t *icon, lv_obj_t *parent, int32_t x, int3
 void ma_face_icon_show_slash(ma_face_icon_t *icon, bool shown);
 /* Fade by mixing the colours towards the backdrop: no opacity layer is allocated. 0..255. */
 void ma_face_icon_set_level(ma_face_icon_t *icon, int32_t level);
+
+/* ---- ma_face_strip.c: the control strip (LVGL task only) ---- */
+
+typedef struct {
+    void (*on_mute)(bool muted, void *ctx);
+    void (*on_volume)(int pct, bool final, void *ctx);
+    void *ctx;
+} ma_face_strip_cbs_t;
+
+/* Build the strip on `screen`, hidden below the screen edge (y 480). */
+bool ma_face_strip_build(lv_obj_t *screen);
+void ma_face_strip_set_cbs(const ma_face_strip_cbs_t *cbs);
+/* Slide in (220 ms ease-out) or out. Showing restarts the 5,000 ms no-touch timer. */
+void ma_face_strip_show(bool show, uint32_t now_ms);
+/* The strip is on screen or sliding in: the touch recogniser uses this. */
+bool ma_face_strip_wanted(void);
+/* A touch began inside the strip: restart the no-touch timer. */
+void ma_face_strip_touched(uint32_t now_ms);
+/* Hides the strip after 5,000 ms without touch. */
+void ma_face_strip_tick(uint32_t now_ms);
+/* Update the widgets without calling back. */
+void ma_face_strip_set_volume(int pct);
+void ma_face_strip_set_muted(bool muted);

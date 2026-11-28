@@ -137,6 +137,17 @@ void ma_touch_rec_init(ma_touch_rec_t *rec);
 ma_touch_evt_t ma_touch_rec_feed(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
                                  uint32_t now_ms, bool strip_visible);
 
+/* The face's recogniser. display_service ends a swipe that starts in its bottom 80 px (y >= 400)
+ * the moment it has risen 72 px: it zeroes the snapshot and requests an exit, so the observer sees
+ * the pointer lost at the last sample BEFORE 72 px. For such a start (and only such a start, not
+ * inside the strip) a pointer lost after at least MA_TOUCH_EDGE_LOST_MIN px of upward travel,
+ * |dx| <= up / 2 and within MA_TOUCH_SWIPE_MAX_MS is a SWIPE_UP. Everything else is
+ * ma_touch_rec_feed(). */
+#define MA_TOUCH_EDGE_START_Y 400
+#define MA_TOUCH_EDGE_LOST_MIN 48
+ma_touch_evt_t ma_touch_rec_feed_face(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
+                                      uint32_t now_ms, bool strip_visible);
+
 /* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
 
 typedef struct {

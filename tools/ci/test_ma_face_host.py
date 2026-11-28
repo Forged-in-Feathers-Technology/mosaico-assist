@@ -269,6 +269,29 @@ class FaceModelCases(unittest.TestCase):
         out = self.run_h(["prov"], (b"A" * 200 + b"\n" + b"1" * 200 + b"\n")).splitlines()
         self.assertTrue(all(len(l) < 96 and l.isascii() for l in out))
 
+    # ---- the face's edge-swipe layer (plan 02-09) ----
+    def touch_face(self, *steps):
+        return self.run_h(["touchface"], "".join(steps).encode()).split()
+
+    def test_edge_swipe_cut_short_by_the_exit_gesture_is_a_swipe_up(self):
+        # display_service zeroes the pointer once 72 px are covered, so the last pressed sample is short
+        steps = ("D 240 470 0 0\n", "D 242 412 120 0\n", "U 130 0\n")
+        self.assertEqual(self.touch(*steps)[-1], "NONE")                    # the plain recogniser
+        self.assertEqual(self.touch_face(*steps), ["NONE", "NONE", "SWIPE_UP"])
+
+    def test_edge_layer_rejects_short_slow_slanted_and_non_edge_starts(self):
+        self.assertEqual(self.touch_face("D 240 470 0 0\n", "D 240 436 120 0\n", "U 130 0\n")[-1], "NONE")
+        self.assertEqual(self.touch_face("D 240 470 0 0\n", "D 240 412 700 0\n", "U 710 0\n")[-1], "NONE")
+        self.assertEqual(self.touch_face("D 240 470 0 0\n", "D 290 412 120 0\n", "U 130 0\n")[-1], "NONE")
+        self.assertEqual(self.touch_face("D 240 399 0 0\n", "D 240 340 120 0\n", "U 130 0\n")[-1], "NONE")
+
+    def test_edge_layer_leaves_strip_touches_and_taps_alone(self):
+        self.assertEqual(self.touch_face("D 240 440 0 1\n", "D 240 390 100 1\n", "U 110 1\n"),
+                         ["STRIP_TOUCH", "NONE", "NONE"])
+        self.assertEqual(self.touch_face("D 240 440 0 0\n", "U 90 0\n"), ["NONE", "TAP"])
+        self.assertEqual(self.touch_face("D 240 400 0 0\n", "D 250 320 300 0\n", "U 310 0\n"),
+                         ["NONE", "NONE", "SWIPE_UP"])
+
     # ---- error copy ----
     def test_error_copy_matches_the_ui_spec(self):
         for ident, text in COPY.items():

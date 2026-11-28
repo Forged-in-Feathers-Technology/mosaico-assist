@@ -2,7 +2,7 @@
  *
  *   harness sanitize CAP     stdin: raw bytes; stdout: "LEN HEX" (HEX = the output bytes, hex)
  *   harness resolve L T M E U N   link turn muted error_id error_until_ms now_ms; stdout: state
- *   harness touch            stdin lines "D x y t strip" or "U t strip"; stdout: one event name per line
+ *   harness touch|touchface  stdin lines "D x y t strip" or "U t strip"; stdout: one event name per line
  *   harness copy ID          stdout: the error copy, or "(null)"
  *   harness link CONN CONF AP EVER HA   Wi-Fi flags and the HA link value; stdout: "EFFECTIVE LINE|(null)"
  *   harness prov SSID IP     stdout: the two provisioning lines, one per row (SSID/IP read as raw bytes
@@ -74,7 +74,8 @@ int main(int argc, char **argv)
         printf("%d\n", (int)ma_face_resolve(&in));
         return 0;
     }
-    if (strcmp(argv[1], "touch") == 0) {
+    if (strcmp(argv[1], "touch") == 0 || strcmp(argv[1], "touchface") == 0) {
+        const bool face = strcmp(argv[1], "touchface") == 0;
         ma_touch_rec_t rec;
         ma_touch_rec_init(&rec);
         char line[128];
@@ -82,10 +83,10 @@ int main(int argc, char **argv)
             int x, y, strip;
             unsigned long t;
             if (line[0] == 'D' && sscanf(line + 1, "%d %d %lu %d", &x, &y, &t, &strip) == 4) {
-                puts(evt_name(ma_touch_rec_feed(&rec, true, (int16_t)x, (int16_t)y, (uint32_t)t, strip != 0)));
+                puts(evt_name((face ? ma_touch_rec_feed_face : ma_touch_rec_feed)(&rec, true, (int16_t)x, (int16_t)y, (uint32_t)t, strip != 0)));
             } else if (line[0] == 'U' && sscanf(line + 1, "%lu %d", &t, &strip) == 2) {
                 /* release coordinates are deliberately wild: they must be ignored */
-                puts(evt_name(ma_touch_rec_feed(&rec, false, 0, 0, (uint32_t)t, strip != 0)));
+                puts(evt_name((face ? ma_touch_rec_feed_face : ma_touch_rec_feed)(&rec, false, 0, 0, (uint32_t)t, strip != 0)));
             } else {
                 return 5;
             }

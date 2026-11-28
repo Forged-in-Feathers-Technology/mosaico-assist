@@ -83,6 +83,15 @@ static ma_face_net_t s_net;
 static char s_ap_ssid[33];
 static char s_ap_ip[16];
 static bool s_dirty;
+static ma_face_cbs_t s_cbs;
+static int s_pend_volume = -1; /* set by ma_face_set_volume, -1 = none */
+static int s_pend_muted = -1;  /* set by ma_face_set_muted, -1 = none */
+
+/* touch events: single producer (the display_service touch observer), single consumer (the tick) */
+static ma_touch_rec_t s_rec;
+static volatile uint8_t s_evq[8];
+static volatile uint8_t s_evq_w;
+static volatile uint8_t s_evq_r;
 
 /* LVGL task only */
 static lv_obj_t *s_eye[2];
@@ -139,6 +148,66 @@ esp_err_t ma_face_set_view(const ma_face_view_t *v)
     return kept ? ESP_OK : ESP_ERR_INVALID_VERSION;
 }
 
+void ma_face_set_callbacks(const ma_face_cbs_t *cbs)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    if (cbs != NULL) {
+        s_cbs = *cbs;
+    } else {
+        memset(&s_cbs, 0, sizeof(s_cbs));
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_volume(int pct)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_volume = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+    xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_muted(bool muted)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_muted = muted ? 1 : 0;
+    xSemaphoreGive(s_mutex);
+}
+
+static ma_face_cbs_t get_cbs(void)
+{
+    ma_face_cbs_t c;
+    memset(&c, 0, sizeof(c));
+    if (s_mutex != NULL && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        c = s_cbs;
+        xSemaphoreGive(s_mutex);
+    }
+    return c;
+}
+
+static void fwd_mute(bool muted, void *ctx)
+{
+    (void)ctx;
+    ma_face_cbs_t c = get_cbs();
+    if (c.on_mute != NULL) {
+        c.on_mute(muted, c.ctx);
+    }
+}
+
+static void fwd_volume(int pct, bool final, void *ctx)
+{
+    (void)ctx;
+    ma_face_cbs_t c = get_cbs();
+    if (c.on_volume != NULL) {
+        c.on_volume(pct, final, c.ctx);
+    }
+}
+
 static void wifi_event_cb(const wifi_manager_event_t *e, void *ctx)
 {
     (void)ctx;
@@ -159,12 +228,18 @@ static void wifi_event_cb(const wifi_manager_event_t *e, void *ctx)
 }
 
 /* Copy the newest view and Wi-Fi snapshot out when either changed; consumes the one-shot flags. */
-static bool take_dirty(apply_t *out)
+static bool take_dirty(apply_t *out, int *volume, int *muted)
 {
     bool had = false;
+    *volume = -1;
+    *muted = -1;
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
         return false;
     }
+    *volume = s_pend_volume;
+    *muted = s_pend_muted;
+    s_pend_volume = -1;
+    s_pend_muted = -1;
     if (s_dirty) {
         out->link = s_latest.link;
         out->turn = s_latest.turn;
@@ -546,6 +621,60 @@ static void note_caption(const apply_t *a)
     }
 }
 
+/* ---- touch: the face's own recogniser fed from the display_service observer ---- */
+
+/* Runs inside the LVGL touch read. The face session registers no exit-request callback, so the bottom-edge
+ * gesture cannot close it; a swipe is recognised here from the snapshots instead. */
+static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void *ctx)
+{
+    (void)ctx;
+    const bool pressed = (snap != NULL && snap->count > 0);
+    const int16_t x = pressed ? (int16_t)snap->points[0].x : 0;
+    const int16_t y = pressed ? (int16_t)snap->points[0].y : 0;
+    ma_touch_evt_t e =
+        ma_touch_rec_feed_face(&s_rec, pressed, x, y, lv_tick_get(), ma_face_strip_wanted());
+    if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) < 8) {
+        s_evq[s_evq_w & 7] = (uint8_t)e;
+        s_evq_w++;
+    }
+}
+
+static bool turn_running(ma_face_state_t st)
+{
+    return st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_SPEAKING;
+}
+
+static void process_touch(uint32_t now)
+{
+    while (s_evq_r != s_evq_w) {
+        ma_touch_evt_t e = (ma_touch_evt_t)s_evq[s_evq_r & 7];
+        s_evq_r++;
+        switch (e) {
+        case MA_TOUCH_SWIPE_UP:
+            ma_face_strip_show(true, now);
+            break;
+        case MA_TOUCH_STRIP_TOUCH:
+            ma_face_strip_touched(now);
+            break;
+        case MA_TOUCH_STRIP_SWIPE_DOWN:
+        case MA_TOUCH_HIDE_STRIP: /* a tap outside the strip hides it and is consumed */
+            ma_face_strip_show(false, now);
+            break;
+        case MA_TOUCH_TAP:
+            if (turn_running(s_state)) {
+                ma_face_cbs_t c = get_cbs();
+                if (c.on_cancel_tap != NULL) {
+                    c.on_cancel_tap(c.ctx);
+                }
+            }
+            break;
+        case MA_TOUCH_NONE:
+        default:
+            break;
+        }
+    }
+}
+
 /* ---- frame counter and object count ---- */
 
 static void render_ready_cb(lv_event_t *e)
@@ -600,7 +729,16 @@ static void tick_cb(lv_timer_t *t)
     (void)t;
     const uint32_t now = lv_tick_get();
     static apply_t in_view;
-    const bool changed = take_dirty(&in_view);
+    int pend_volume;
+    int pend_muted;
+    const bool changed = take_dirty(&in_view, &pend_volume, &pend_muted);
+    if (pend_volume >= 0) {
+        ma_face_strip_set_volume(pend_volume);
+    }
+    if (pend_muted >= 0) {
+        ma_face_strip_set_muted(pend_muted != 0);
+    }
+    process_touch(now);
     if (changed) {
         s_cur = in_view;
         note_error(&s_cur, now);
@@ -617,7 +755,11 @@ static void tick_cb(lv_timer_t *t)
     const ma_face_state_t st = ma_face_resolve(&in);
     const bool state_changed = !s_state_valid || st != s_state;
     if (state_changed) {
+        const bool was_turn = s_state_valid && turn_running(s_state);
         enter_state(st, &s_cur, now);
+        if (turn_running(st) && !was_turn) {
+            ma_face_strip_show(false, now); /* a turn start hides the strip */
+        }
     }
     if (changed) {
         note_caption(&s_cur);
@@ -637,6 +779,7 @@ static void tick_cb(lv_timer_t *t)
         cap_fade(400);
     }
     ma_face_anim_tick(now);
+    ma_face_strip_tick(now);
     fps_tick(now);
 }
 
@@ -659,7 +802,7 @@ static esp_err_t build_screen_locked(void)
     lv_obj_t *line = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, LINE_Y_DISCONNECTED, LINE_H);
     lv_obj_t *hint = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, HINT_Y, HINT_H);
     if (left == NULL || right == NULL || req == NULL || resp == NULL || line == NULL ||
-        hint == NULL || !ma_face_anim_build(screen, left, right) ||
+        hint == NULL || !ma_face_anim_build(screen, left, right) || !ma_face_strip_build(screen) ||
         !ma_face_icon_create(&s_icon, screen, MIC_X, MIC_Y, MIC_SIZE, 0xFF6B6B, 0xFF6B6B,
                              0x000000)) {
         lv_obj_delete(screen);
@@ -677,6 +820,8 @@ static esp_err_t build_screen_locked(void)
     set_shown(s_line, false);
     set_shown(s_hint, false);
 
+    ma_face_strip_set_cbs(&(ma_face_strip_cbs_t){.on_mute = fwd_mute, .on_volume = fwd_volume});
+    ma_touch_rec_init(&s_rec);
     s_cur.link = MA_LINK_HA_DOWN;
     s_cap_allowed = false;
     s_state_valid = false;
@@ -718,7 +863,7 @@ esp_err_t ma_face_start(void)
         return err;
     }
 
-    /* No exit_request_cb: the bottom-edge exit gesture cannot close the face. */
+    /* No exit-request callback is set: the bottom-edge exit gesture cannot close the face. */
     const display_service_session_config_t cfg = {
         .owner_name = "ma_face",
         .mode = DISPLAY_SERVICE_MODE_EXCLUSIVE_LVGL,
@@ -746,6 +891,10 @@ esp_err_t ma_face_start(void)
 
     s_ready = (first_err == ESP_OK);
     if (s_ready) {
+        err = display_service_set_touch_observer(touch_observer_cb, NULL);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "touch observer: %s", esp_err_to_name(err));
+        }
         /* The listener publishes the current Wi-Fi state on registration. */
         err = wifi_manager_register_event_callback(wifi_event_cb, NULL);
         if (err != ESP_OK) {

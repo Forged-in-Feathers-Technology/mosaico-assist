@@ -273,6 +273,26 @@ ma_touch_evt_t ma_touch_rec_feed(ma_touch_rec_t *rec, bool pressed, int16_t x, i
     return MA_TOUCH_NONE;
 }
 
+ma_touch_evt_t ma_touch_rec_feed_face(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
+                                      uint32_t now_ms, bool strip_visible)
+{
+    if (rec == NULL) {
+        return MA_TOUCH_NONE;
+    }
+    const bool was_down = rec->down;
+    ma_touch_evt_t e = ma_touch_rec_feed(rec, pressed, x, y, now_ms, strip_visible);
+    if (e == MA_TOUCH_NONE && !pressed && was_down && !rec->started_in_strip &&
+        rec->start_y >= MA_TOUCH_EDGE_START_Y) {
+        int32_t up = (int32_t)rec->start_y - rec->last_y;
+        int32_t dx = (int32_t)rec->last_x - rec->start_x;
+        if (up >= MA_TOUCH_EDGE_LOST_MIN && abs32(dx) <= up / 2 &&
+            now_ms - rec->start_ms <= MA_TOUCH_SWIPE_MAX_MS) {
+            return MA_TOUCH_SWIPE_UP;
+        }
+    }
+    return e;
+}
+
 /* ---- error copy ---- */
 
 const char *ma_face_error_copy(int error_id)
