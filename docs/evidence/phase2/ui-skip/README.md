@@ -23,7 +23,7 @@ Phase 1 numbers are the unmodified product build with the vendor UI started
 | `healthy` int_free | 92,207 | 111,943 (+19,736) | 111,955 (+19,748) |
 | `healthy` int_largest | 31,744 | 47,104 (+15,360) | 43,008 (+11,264) |
 | `healthy` dma_free | 60,371 | 80,107 (+19,736) | 80,119 (+19,748) |
-| `crash_count` after the boots | 0 | no crash seen in the log (see below) | no crash seen in the log (see below) |
+| `crash_count` after the boots | 0 | 0 (iris-status after boot 2) | 0 (iris-status after boot 2) |
 
 In the skip build the `ui.pre` to `ui.post` span contains the `face.pre` to `face.post` span (the
 face allocates its LVGL screen and display session between those two marks), so the span is the
@@ -61,9 +61,9 @@ the snapshot from the line after the vendor's restart message to its end. Boot 2
 from the second boot's first line (after a `log buffer overflow` marker, timestamps restart) to its
 end; the first boot's tail before it was dropped by position. The firmware replays its last 48
 marks once, so `seq` 0 to 9 of each boot come from that replay; parse_mem.py drops the repeated
-lines (8 each). The `crash_count` row records only that no crash line appears and that the user saw
-one planned restart; `guard.py iris-status` was not run again after the capture, so the value 0 is
-not re-measured here. Boot 2 `healthy` int_largest is 4,096 bytes below boot 1 (one heap block
+lines (8 each). The user saw one planned restart (the post-install one). A read-only `guard.py iris-status`
+after boot 2, at about 3.1 h uptime, reported `crash_count` 0, `crash_loop_triggered` false and
+`firmware_mode` normal. Boot 2 `healthy` int_largest is 4,096 bytes below boot 1 (one heap block
 difference after the Wi-Fi and claw marks); both stay well above Phase 1.
 
 ## Verdict
