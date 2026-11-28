@@ -39,6 +39,15 @@ sdkconfig.defaults
 README.md
 components/http_server/http_server_core.c
 components/http_server/CMakeLists.txt
+components/http_server/frontend_source/src/pages/HaPage.tsx
+components/http_server/frontend_source/src/api/ha.ts
+components/http_server/frontend_source/src/App.tsx
+components/http_server/frontend_source/src/components/layout/Sidebar.tsx
+components/http_server/frontend_source/src/state/dirty.ts
+components/http_server/frontend_source/src/i18n/en.ts
+components/http_server/frontend_source/src/i18n/zh-cn.ts
+components/http_server/frontend_source/src/components/ui/Banner.tsx
+components/http_server/frontend_source/dist/index.html.gz
 
 # Local-only project instructions; kept untracked through .git/info/exclude
 .claude/CLAUDE.md

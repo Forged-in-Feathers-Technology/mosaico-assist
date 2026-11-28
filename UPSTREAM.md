@@ -71,6 +71,13 @@ did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not be
 | sdkconfig.defaults | `CONFIG_LV_FONT_MONTSERRAT_20`, `_24` and `_32` set to y (face captions and error lines, UI-SPEC type scale), appended at the end | 02-04 |
 | components/http_server/http_server_core.c | one inserted include, `#include "ma_ha_web.h"`, and one inserted line after the log routes, `ESP_RETURN_ON_ERROR(ma_ha_web_register(s_ctx.server), TAG, "Failed to register HA routes");` (a direct call, not a weak symbol: GNU ld does not pull an archive member to satisfy a weak reference). Nothing upstream is changed or removed | 02-06 |
 | components/http_server/CMakeLists.txt | `ma_ha_web` appended to `http_server_requires` | 02-06 |
+| components/http_server/frontend_source/src/App.tsx | `HaPage` lazy import and a `<Show when={currentTab() === 'ha'}>` block, inserted lines only | 02-07 |
+| components/http_server/frontend_source/src/components/layout/Sidebar.tsx | `House` icon import, `IconHa`, `'navHa'` in the `LeafNode` label union and one `ha` leaf under System Settings in `NAV_TREE`; inserted lines only | 02-07 |
+| components/http_server/frontend_source/src/state/dirty.ts | `'ha'` added to `TabId` and to the initial dirty map | 02-07 |
+| components/http_server/frontend_source/src/i18n/en.ts | `navHa` and the `ha*` keys for the Home Assistant page, inserted after `navLogs` | 02-07 |
+| components/http_server/frontend_source/src/i18n/zh-cn.ts | the same keys with Chinese translations (the typed `Dict` requires both) | 02-07 |
+| components/http_server/frontend_source/src/components/ui/Banner.tsx | `kind: 'warning'` (orange text and tint) for the admin-token and no-pipeline notices | 02-07 |
+| components/http_server/frontend_source/dist/index.html.gz | rebuilt with `pnpm build` from the sources above; no dependency change | 02-07 |
 
 `.gitlab-ci.yml` and `.gitlab/` are left in place on purpose: GitHub ignores them and
 keeping them reduces merge conflicts. They contain no upload job.
