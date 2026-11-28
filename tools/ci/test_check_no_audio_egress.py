@@ -47,20 +47,63 @@ def udp_ip(src, dst, sport, dport, payload=b""):
     return ipv4_packet(17, src, dst, l4)
 
 
-def ethernet(ip_bytes):
-    return b"\x02\x00\x00\x00\x00\x01" + b"\x02\x00\x00\x00\x00\x02" + b"\x08\x00" + ip_bytes
+def frame_for(link, ip_bytes):
+    """Link-layer framing of one IPv4 packet: Ethernet 1, raw 101, Linux SLL 113, SLL2 276."""
+    if link == 1:
+        return b"\x02\x00\x00\x00\x00\x01" + b"\x02\x00\x00\x00\x00\x02" + b"\x08\x00" + ip_bytes
+    if link == 113:
+        return struct.pack(">HHH8sH", 0, 1, 6, b"\x00" * 8, 0x0800) + ip_bytes
+    if link == 276:
+        return struct.pack(">HHIHBB8s", 0x0800, 0, 1, 1, 0, 6, b"\x00" * 8) + ip_bytes
+    return ip_bytes
 
 
 def pcap_file(packets, link=1, order="<", nano=False):
-    """packets: list of (timestamp, ip_bytes). Ethernet framing is added for link 1."""
+    """packets: list of (timestamp, ip_bytes), framed for the link type."""
     magic = 0xA1B23C4D if nano else 0xA1B2C3D4
     out = struct.pack(order + "IHHiIII", magic, 2, 4, 0, 0, 65535, link)
     for ts, ip in sorted(packets, key=lambda p: p[0]):
-        frame = ethernet(ip) if link == 1 else ip
+        frame = frame_for(link, ip)
         sec = int(ts)
         frac = int(round((ts - sec) * (1_000_000_000 if nano else 1_000_000)))
         out += struct.pack(order + "IIII", sec, frac, len(frame), len(frame)) + frame
     return out
+
+
+def pcapng_file(packets, link=1, order="<", resolution=6, simple_tail=()):
+    """packets: (timestamp, ip_bytes) as enhanced packet blocks. `simple_tail` packets
+    (ip_bytes only) follow as simple packet blocks, which carry no timestamp."""
+    def block(btype, body):
+        body += b"\x00" * (-len(body) % 4)
+        total = len(body) + 12
+        return struct.pack(order + "II", btype, total) + body + struct.pack(order + "I", total)
+    out = block(0x0A0D0D0A, struct.pack(order + "IHHq", 0x1A2B3C4D, 1, 0, -1))
+    options = struct.pack(order + "HH", 9, 1) + bytes([resolution]) + b"\x00" * 3
+    options += struct.pack(order + "HH", 0, 0)
+    out += block(1, struct.pack(order + "HHI", link, 0, 65535) + options)
+    for ts, ip in sorted(packets, key=lambda p: p[0]):
+        frame = frame_for(link, ip)
+        ticks = int(round(ts * 10 ** resolution))
+        out += block(6, struct.pack(order + "IIIII", 0, ticks >> 32, ticks & 0xFFFFFFFF,
+                                    len(frame), len(frame)) + frame)
+    for ip in simple_tail:
+        frame = frame_for(link, ip)
+        out += block(3, struct.pack(order + "I", len(frame)) + frame)
+    return out
+
+
+FORMATS = {
+    "pcap-eth": lambda p: pcap_file(p),
+    "pcap-ns-be": lambda p: pcap_file(p, order=">", nano=True),
+    "pcap-raw": lambda p: pcap_file(p, link=101),
+    "pcap-sll": lambda p: pcap_file(p, link=113),
+    "pcap-sll2": lambda p: pcap_file(p, link=276),
+    "pcapng-eth": lambda p: pcapng_file(p),
+    "pcapng-be-ns": lambda p: pcapng_file(p, order=">", resolution=9),
+    "pcapng-sll": lambda p: pcapng_file(p, link=113),
+    "pcapng-sll2": lambda p: pcapng_file(p, link=276),
+    "pcapng-raw": lambda p: pcapng_file(p, link=101),
+}
 
 
 def ws_frame(opcode, payload=b"", masked=True, fin=True):
@@ -132,6 +175,53 @@ def idle_capture(extra=(), seconds=300):
     packets.append((BASE + seconds, tcp_ip(HA, DEV, HA_PORT, 40000, 99999, b"", 0x10)))
     packets.extend(extra)
     return pcap_file(packets)
+
+
+def client_hello(sni):
+    """One TLS ClientHello record with a supported_versions extension before server_name."""
+    name = sni.encode()
+    entry = struct.pack(">BH", 0, len(name)) + name
+    listing = struct.pack(">H", len(entry)) + entry
+    exts = struct.pack(">HH", 43, 3) + b"\x02\x03\x04" + struct.pack(">HH", 0, len(listing)) + listing
+    body = (b"\x03\x03" + b"\x00" * 32 + b"\x00" + struct.pack(">H", 4) + b"\x13\x01\x13\x02" +
+            b"\x01\x00" + struct.pack(">H", len(exts)) + exts)
+    hs = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + struct.pack(">H", len(hs)) + hs
+
+
+def upstream(proto, dst, sport, dport, t0, seconds, per_second, seq=2000, chunk=1000):
+    """Device-to-`dst` payload at `per_second` bytes in each of `seconds` whole seconds."""
+    pkts = []
+    for i in range(seconds):
+        left, k = per_second, 0
+        while left > 0:
+            size = min(chunk, left)
+            ts = t0 + i + 0.01 + k * 0.05
+            if proto == "udp":
+                pkts.append((ts, udp_ip(DEV, dst, sport, dport, b"\xaa" * size)))
+            else:
+                pkts.append((ts, tcp_ip(DEV, dst, sport, dport, seq, b"\x17" * size)))
+                seq += size
+            left -= size
+            k += 1
+    return pkts, seq
+
+
+def tls_flow(sni, t0, seconds, per_second, dst="198.51.100.7", dport=443, sport=41000):
+    """A TCP flow whose first upstream bytes are a ClientHello for `sni`."""
+    hello = client_hello(sni)
+    pkts = [(t0, tcp_ip(DEV, dst, sport, dport, 7000, flags=0x02)),
+            (t0 + 0.001, tcp_ip(dst, DEV, dport, sport, 9000, flags=0x12)),
+            (t0 + 0.02, tcp_ip(DEV, dst, sport, dport, 7001, hello))]
+    more, _ = upstream("tcp", dst, sport, dport, t0 + 0.1, seconds, per_second,
+                       seq=7001 + len(hello))
+    return pkts + more
+
+
+def span():
+    """Two packets between other hosts that stretch the capture to 300 s."""
+    return [(BASE, tcp_ip("192.0.2.50", "192.0.2.51", 1, 2, 1, b"", 0x10)),
+            (BASE + 300, tcp_ip("192.0.2.50", "192.0.2.51", 1, 2, 2, b"", 0x10))]
 
 
 def run_script(args, data=None, name="cap.pcap"):
@@ -253,6 +343,146 @@ class TracerCases(unittest.TestCase):
         for order, nano in ((">", False), ("<", True), (">", True)):
             code, out, err, report = judge(pcap_file(packets, order=order, nano=nano))
             self.assertEqual(code, 0, "%s %s: %s%s" % (order, nano, out, err))
+
+
+class AudioShapedCases(unittest.TestCase):
+    def verdict(self, packets, **kw):
+        return judge(pcap_file(packets + span()), **kw)
+
+    def test_udp_32000_bytes_per_second_for_5_seconds_fails(self):
+        pkts, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 10, 5, 32000)
+        code, out, err, report = self.verdict(pkts)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("audio-shaped", report["reasons"])
+        self.assertTrue(report["flows"][0]["audio_shaped"])
+        self.assertIn("AUDIO-SHAPED", out)
+
+    def test_udp_7999_bytes_per_second_for_60_seconds_passes(self):
+        pkts, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 10, 60, 7999)
+        code, out, err, report = self.verdict(pkts)
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(report["flows"][0]["audio_shaped"])
+
+    def test_threshold_needs_three_consecutive_seconds(self):
+        a, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 10, 2, 9000)
+        b, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 13, 2, 9000)   # gap at 12
+        code, out, err, report = self.verdict(a + b)
+        self.assertEqual(code, 0, out + err)
+        c, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 12, 1, 9000)    # fills the gap
+        code, out, err, report = self.verdict(a + b + c)
+        self.assertEqual(code, 1, out + err)
+
+    def test_whitelisted_region_host_with_small_traffic_is_classified_and_passes(self):
+        code, out, err, report = self.verdict(tls_flow("gspe1-ssl.ls.apple.com", BASE + 5, 1, 2000))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(classes(report), ["region_service"])
+        self.assertTrue(report["flows"][0]["tls_sni_listed"])
+        self.assertIn("region_service", out)
+
+    def test_whitelist_never_excuses_audio_shaped_volume(self):
+        for host in ("gspe1-ssl.ls.apple.com", "mosaico-asr.espressif.com.cn", "as.esp-claw.com"):
+            code, out, err, report = self.verdict(tls_flow(host, BASE + 5, 4, 9000))
+            self.assertEqual(code, 1, host + out + err)
+            self.assertIn("audio-shaped", report["reasons"])
+            self.assertIn(report["flows"][0]["class"], ("region_service", "trial_provider"))
+
+    def test_trial_provider_hosts_are_classified(self):
+        for host in ("as.esp-claw.com", "mosaico-asr.espressif.com.cn"):
+            code, out, err, report = self.verdict(tls_flow(host, BASE + 5, 1, 1500))
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(classes(report), ["trial_provider"])
+
+    def test_background_services_are_classified_and_counted(self):
+        pkts = [
+            (BASE + 1, udp_ip(DEV, "192.0.2.1", 50000, 53, b"q" * 40)),
+            (BASE + 1.1, udp_ip("192.0.2.1", DEV, 53, 50000, b"a" * 90)),
+            (BASE + 2, udp_ip(DEV, "224.0.0.251", 5353, 5353, b"m" * 60)),
+            (BASE + 3, udp_ip(DEV, "192.0.2.1", 50001, 123, b"n" * 48)),
+            (BASE + 3.1, udp_ip("192.0.2.1", DEV, 123, 50001, b"n" * 48)),
+            (BASE + 4, udp_ip(DEV, "255.255.255.255", 68, 67, b"d" * 300)),
+        ]
+        code, out, err, report = self.verdict(pkts)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(classes(report)), ["dhcp", "dns", "mdns", "sntp"])
+        dns = report["classes"]["dns"]
+        self.assertEqual((dns["packets_up"], dns["bytes_up"], dns["packets_down"],
+                          dns["bytes_down"]), (1, 40, 1, 90))
+        self.assertEqual(report["classes"]["dhcp"]["bytes_up"], 300)
+        for name in ("dns", "mdns", "sntp", "dhcp"):
+            self.assertIn(name, out)
+
+    def test_unknown_sni_is_listed_as_unclassified_and_never_dropped(self):
+        secret = "printer.family-name.example"
+        code, out, err, report = self.verdict(tls_flow(secret, BASE + 5, 1, 1200))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(classes(report), ["unclassified"])
+        self.assertIs(report["flows"][0]["tls_sni_listed"], False)
+        self.assertEqual(report["flows"][0]["bytes_up"], len(client_hello(secret)) + 1200)
+        self.assertNotIn(secret, json.dumps(report) + out + err)
+
+    def test_tls_to_the_ha_port_is_ha_wss(self):
+        code, out, err, report = self.verdict(
+            tls_flow("ha.family-name.example", BASE + 5, 1, 800, dst=HA, dport=HA_PORT))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(classes(report), ["ha-wss"])
+
+    def test_unclassified_flow_with_audio_volume_fails(self):
+        pkts, _ = upstream("tcp", "198.51.100.9", 5000, 6000, BASE + 10, 4, 12000)
+        code, out, err, report = self.verdict(pkts)
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(classes(report), ["unclassified"])
+
+    def test_report_with_all_classes_holds_no_dotted_quad_or_port(self):
+        pkts = tls_flow("gspe1-ssl.ls.apple.com", BASE + 5, 1, 500)
+        pkts += [(BASE + 1, udp_ip(DEV, "192.0.2.1", 50000, 53, b"q" * 40))]
+        code, out, err, report = self.verdict(pkts)
+        text = json.dumps(report) + out
+        self.assertFalse(DOTTED_QUAD.search(text))
+        for number in ("41000", "50000", "40000"):
+            self.assertNotIn(number, text)
+
+
+class FormatCases(unittest.TestCase):
+    """The same traffic written in every supported container and link type."""
+
+    def scenarios(self):
+        idle = ws_session(idle_frames()) + [
+            (BASE + 300, tcp_ip(HA, DEV, HA_PORT, 40000, 99999, b"", 0x10))]
+        binary = ws_session(idle_frames() + [(100.0, ws_frame(2, b"\x01" * 200))],
+                            split_at=len(idle_frames())) + [
+            (BASE + 300, tcp_ip(HA, DEV, HA_PORT, 40000, 99999, b"", 0x10))]
+        audio, _ = upstream("udp", "198.51.100.9", 5000, 6000, BASE + 10, 5, 32000)
+        return [("idle", idle, 0, "PASS"), ("binary", binary, 1, "FAIL"),
+                ("audio", audio + span(), 1, "FAIL"),
+                ("short", ws_session(idle_frames(100)), 3, "INCOMPLETE")]
+
+    def test_every_format_gives_the_same_verdict(self):
+        for fmt, build in FORMATS.items():
+            for name, packets, code_expected, verdict_expected in self.scenarios():
+                code, out, err, report = judge(build(packets))
+                self.assertEqual((code, report["verdict"] if report else None),
+                                 (code_expected, verdict_expected), "%s %s: %s%s" % (fmt, name, out, err))
+
+    def test_pcapng_simple_packet_blocks_are_read(self):
+        extra = udp_ip(DEV, "198.51.100.9", 5000, 6000, b"s" * 77)
+        data = pcapng_file(ws_session(idle_frames()), simple_tail=[extra])
+        code, out, err, report = judge(data, ["--min-seconds", "100"])
+        self.assertEqual(code, 0, out + err)
+        udp = [f for f in report["flows"] if f["transport"] == "udp"]
+        self.assertEqual([f["bytes_up"] for f in udp], [77])
+
+    def test_unsupported_link_type_exits_2(self):
+        data = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 105)   # 802.11
+        code, out, err, report = judge(data)
+        self.assertEqual(code, 2, out + err)
+
+    def test_pcapng_without_interface_description_exits_2(self):
+        good = pcapng_file(ws_session(idle_frames()))
+        shb_len = struct.unpack_from("<I", good, 4)[0]
+        idb_len = struct.unpack_from("<I", good, shb_len + 4)[0]
+        broken = good[:shb_len] + good[shb_len + idb_len:]
+        code, out, err, report = judge(broken)
+        self.assertEqual(code, 2, out + err)
 
 
 if __name__ == "__main__":
