@@ -17,7 +17,7 @@ ROOT = HERE.parent.parent
 COMP = ROOT / "components" / "ma_voice"
 HARNESS = HERE / "ma_voice_host" / "harness.c"
 SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c"]
-INCLUDES = [COMP / "include"]
+INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include"]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
 VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) req="(.*?)" resp="(.*)"$')

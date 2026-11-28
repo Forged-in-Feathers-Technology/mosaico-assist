@@ -31,12 +31,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ma_tone.h"  /* ma_tone_id_t */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Tone ids (the audio comes from ma_tone). */
-typedef enum { MA_TONE_LISTEN = 0, MA_TONE_END = 1, MA_TONE_ERROR = 2 } ma_tone_id_t;
 
 #define MA_VOICE_TEXT_MAX 1024  /* request and response text, with the NUL (same cap as ma_ha_proto) */
 #define MA_VOICE_URL_MAX  2049  /* reply URL, with the NUL */
