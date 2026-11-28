@@ -37,6 +37,8 @@ main/CMakeLists.txt
 main/idf_component.yml
 sdkconfig.defaults
 README.md
+components/http_server/http_server_core.c
+components/http_server/CMakeLists.txt
 
 # Local-only project instructions; kept untracked through .git/info/exclude
 .claude/CLAUDE.md

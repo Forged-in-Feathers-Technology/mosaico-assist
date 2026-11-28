@@ -1,0 +1,153 @@
+/* See ma_ha_web_json.h. Pure: no logging, no IDF call. */
+#include "ma_ha_web_json.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "ma_ha_proto.h"
+
+static int emit(cJSON *root, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        cJSON_Delete(root);
+        return -1;
+    }
+    out[0] = '\0';
+    if (root == NULL) {
+        return -1;
+    }
+    char *text = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (text == NULL) {
+        return -1;
+    }
+    size_t n = strlen(text);
+    int rc = -1;
+    if (n < cap) {
+        memcpy(out, text, n + 1);
+        rc = (int)n;
+    }
+    free(text);
+    return rc;
+}
+
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
+{
+    if (view == NULL) {
+        return emit(NULL, out, cap);
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL ||
+        cJSON_AddStringToObject(root, "url", view->url) == NULL ||
+        cJSON_AddBoolToObject(root, "token_set", view->token_set) == NULL ||
+        cJSON_AddStringToObject(root, "pipeline", view->pipeline) == NULL ||
+        cJSON_AddStringToObject(root, "sensitivity",
+                                view->eos == MA_HA_EOS_QUICK ? "quick" : "default") == NULL) {
+        cJSON_Delete(root);
+        return emit(NULL, out, cap);
+    }
+    return emit(root, out, cap);
+}
+
+/* Copy a string item into dst when it fits; false when it does not or is not a string. */
+static bool copy_str(const cJSON *item, char *dst, size_t cap)
+{
+    if (!cJSON_IsString(item) || item->valuestring == NULL) {
+        return false;
+    }
+    size_t n = strlen(item->valuestring);
+    if (n >= cap) {
+        return false;
+    }
+    memcpy(dst, item->valuestring, n + 1);
+    return true;
+}
+
+int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
+                         const char **err_field)
+{
+    static const char *const f_url = "url";
+    static const char *const f_token = "token";
+    static const char *const f_pipeline = "pipeline";
+    static const char *const f_sens = "sensitivity";
+    if (out == NULL) {
+        return MA_HA_WEB_ERR_JSON;
+    }
+    memset(out, 0, sizeof(*out));
+    if (err_field != NULL) {
+        *err_field = NULL;
+    }
+    if (body == NULL || len == 0) {
+        return MA_HA_WEB_ERR_JSON;
+    }
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    if (root == NULL || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return MA_HA_WEB_ERR_JSON;
+    }
+    const char *bad = NULL;
+    const cJSON *item;
+
+    if ((item = cJSON_GetObjectItemCaseSensitive(root, f_url)) != NULL) {
+        if (!copy_str(item, out->url, sizeof(out->url))) {
+            bad = f_url;
+        }
+        out->has_url = true;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_token)) != NULL) {
+        if (!copy_str(item, out->token, sizeof(out->token))) {
+            bad = f_token;
+        }
+        out->has_token = (out->token[0] != '\0');
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pipeline)) != NULL) {
+        if (!copy_str(item, out->pipeline, sizeof(out->pipeline))) {
+            bad = f_pipeline;
+        }
+        out->has_pipeline = true;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_sens)) != NULL) {
+        if (cJSON_IsString(item) && item->valuestring != NULL &&
+            strcmp(item->valuestring, "default") == 0) {
+            out->eos = MA_HA_EOS_DEFAULT;
+            out->has_eos = true;
+        } else if (cJSON_IsString(item) && item->valuestring != NULL &&
+                   strcmp(item->valuestring, "quick") == 0) {
+            out->eos = MA_HA_EOS_QUICK;
+            out->has_eos = true;
+        } else {
+            bad = f_sens;
+        }
+    }
+    cJSON_Delete(root);
+    if (bad != NULL) {
+        memset(out, 0, sizeof(*out));
+        if (err_field != NULL) {
+            *err_field = bad;
+        }
+        return MA_HA_WEB_ERR_FIELD;
+    }
+    return 0;
+}
+
+int ma_ha_web_build_error(const char *field, char *out, size_t cap)
+{
+    char code[32];
+    if (field == NULL) {
+        snprintf(code, sizeof(code), "invalid_json");
+    } else if (strcmp(field, "url") == 0 || strcmp(field, "token") == 0 ||
+               strcmp(field, "pipeline") == 0 || strcmp(field, "sensitivity") == 0) {
+        /* Only the four known field names are ever written; anything else is not echoed. */
+        snprintf(code, sizeof(code), "%s_invalid", field);
+    } else {
+        snprintf(code, sizeof(code), "invalid_request");
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL || cJSON_AddStringToObject(root, "error", code) == NULL) {
+        cJSON_Delete(root);
+        return emit(NULL, out, cap);
+    }
+    return emit(root, out, cap);
+}
