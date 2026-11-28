@@ -202,6 +202,11 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             break;   /* binary and control frames carry nothing the core needs */
         }
         if (d->payload_offset == 0) {
+            /* WR-06: a new message begins while the last one never completed (a lost
+             * continuation chunk): its slot would stay busy for good. Give it back first. */
+            if (s->asm_slot >= 0) {
+                rx_release(s->asm_slot);
+            }
             s->asm_slot = -1;
             s->asm_bad = false;
             if (d->payload_len == 0 || d->payload_len > MA_HA_JSON_MAX) {
