@@ -18,6 +18,7 @@ idf_component_register(
         gen_bmgr_codes
         ma_face
         ma_memprobe
+        ma_voice
         mosaico_camera_service
         mosaico_bsp_bmgr_bridge
         mosaico_boot_splash

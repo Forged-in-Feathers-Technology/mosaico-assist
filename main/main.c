@@ -13,6 +13,7 @@
 #include "app_recovery.h"
 #include "ma_face.h"
 #include "ma_memprobe.h"
+#include "ma_voice.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -1216,6 +1217,7 @@ void app_main(void)
         ESP_LOGW(TAG, "Saved audio volume was not restored: %s",
                  esp_err_to_name(restore_err));
     }
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK) {
         ESP_ERROR_CHECK(http_server_start());
