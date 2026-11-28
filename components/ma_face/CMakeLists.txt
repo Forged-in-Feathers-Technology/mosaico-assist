@@ -1,0 +1,7 @@
+# No idf_component.yml, so dependencies.lock stays honoured. Dependencies are named in REQUIRES only.
+idf_component_register(
+    SRCS "ma_face.c" "ma_face_baseline.c"
+    INCLUDE_DIRS "include"
+    REQUIRES display_service lvgl
+    PRIV_REQUIRES ma_memprobe esp_timer log
+)

@@ -1,0 +1,30 @@
+menu "Mosaico Assist face"
+
+    config MA_FACE_SKIP_VENDOR_UI
+        bool "Skip the vendor launcher UI and boot straight into the face (D-07)"
+        default y
+        depends on APP_CLAW_MOSAIC_GSP_ENABLE
+        help
+            D-07: main.c does not call mosaic_ui_start(). ma_face starts a stub
+            baseline producer itself and opens an exclusive LVGL session over it,
+            so the idle face is the first screen and the vendor loader, screen
+            power task and module manager are not started. The vendor launcher
+            apps are unreachable in this mode.
+
+            D-08 (fallback): turn this off. mosaic_ui_start() runs unchanged and
+            ma_face opens its session over the vendor (GSP) baseline instead. The
+            face code is identical; this is a Kconfig flip, not a code change.
+
+    config MA_FACE_OWN_AI_BUTTON
+        bool "The AI button belongs to ma_voice (D-05)"
+        default y
+        depends on APP_CLAW_MOSAIC_GSP_ENABLE
+        help
+            main.c does not call mosaic_button_platform_init(), so the vendor
+            short-press back and 500 ms AI Create bindings are never registered
+            and cannot fire. This holds in both D-07 and D-08 modes: in D-08 mode
+            the face covers the vendor UI, so vendor navigation has no visible
+            target. Vibe Mode entry (AI held low at reset, decided in the retained
+            bootloader) is not affected.
+
+endmenu
