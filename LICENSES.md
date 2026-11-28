@@ -84,7 +84,7 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/bmm350 | 1.1.0 | BSD-3-Clause; source headers also say Apache-2.0 (2) | managed_components/espressif__bmm350/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/bq27220 | 0.2.0 | Apache-2.0; source headers also say CC0-1.0 (4) | managed_components/espressif__bq27220/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/button | 4.2.3 | Apache-2.0 | managed_components/espressif__button/license.txt | permitted by the licence text (keep the notice with any binary) |
-| espressif/cjson | 1.7.19~2 | MIT | managed_components/espressif__cjson/LICENSE | permitted by the licence text (keep the notice with any binary) |
+| espressif/cjson | 1.7.19~2 | MIT | managed_components/espressif__cjson/LICENSE (a byte-equal host-test-only copy, never compiled into firmware, lives in tools/ci/ma_host/cjson/) | permitted by the licence text (keep the notice with any binary) |
 | espressif/cmake_utilities | 0.5.3 | Apache-2.0 | managed_components/espressif__cmake_utilities/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/dhara | bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a | ISC | managed_components/espressif__dhara/LICENSE (vendored from the esp-mosaico-bsp repository) | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp-dsp | 1.8.2 | Apache-2.0; source headers also say CC0-1.0 (3) | managed_components/espressif__esp-dsp/LICENSE | permitted by the licence text (keep the notice with any binary) |

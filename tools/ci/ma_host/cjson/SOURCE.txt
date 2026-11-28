@@ -1,0 +1,15 @@
+Host-test copy of cJSON. Never compiled into firmware.
+
+Origin: espressif/cjson 1.7.19~2 (the version in dependencies.lock), the locked managed
+component as resolved in a local product build:
+  managed_components/espressif__cjson/cJSON/cJSON.c
+  managed_components/espressif__cjson/cJSON/cJSON.h
+  managed_components/espressif__cjson/LICENSE
+Upstream cJSON 1.7.19, MIT licence (see LICENSE in this directory). The copies are byte for byte
+the managed component's files; do not edit them. tools/ci/test_ma_ha_proto_host.py recomputes the
+hashes below.
+
+sha256 (hex)  file
+607e756460fa0de37d20a7a9181f2de29c97bfb7ce5a0e6c2f548243836cd852  cJSON.c
+25b0145150d500498e4d209cec69c18c42cf818bffcc54690be3b895a2a16dee  cJSON.h
+a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c  LICENSE
