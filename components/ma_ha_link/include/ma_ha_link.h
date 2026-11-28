@@ -1,7 +1,16 @@
 /*
- * ma_ha_link: the link to Home Assistant. This part: Test connection (CFG-02, CFG-03). Plan
- * 02-08 adds the persistent session to this header and must pause it while a test runs.
+ * ma_ha_link: the link to Home Assistant. Two parts: the persistent session (HA-01, plan 02-08)
+ * and Test connection (CFG-02, CFG-03, plan 02-12).
  *
+ * PERSISTENT SESSION. One authenticated WebSocket to Home Assistant for the life of the device,
+ * opened when Wi-Fi is up and the settings are present, reconnected with its own backoff,
+ * held after a rejected token until the settings change, and stepped aside while a Test
+ * connection runs. The state machine is ma_ha_link_core.c (host tested); the pure core types are
+ * in ma_ha_link_core.h. Nothing here logs a token, a URL, a host, a path or text Home Assistant
+ * sent. Consumers copy anything they keep: every pointer handed to a callback is valid only
+ * during the call.
+ *
+ * TEST CONNECTION.
  * A test is one short-lived run in its own task: a REST pre-flight without redirects, then one
  * WebSocket session (auth, auth/current_user, assist_pipeline/pipeline/list), then everything is
  * closed. It never writes NVS. The token is read from ma_ha_cfg only when none is given, lives in
@@ -13,11 +22,64 @@
 #include <stdbool.h>
 
 #include "esp_err.h"
+#include "ma_ha_link_core.h"
+#include "ma_ha_proto.h"
 #include "ma_ha_test_core.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* ---- persistent session ---------------------------------------------------------------- */
+
+typedef struct {
+    /* Called on the link task for every change of status, and once with the first status. */
+    void (*on_status)(ma_ha_link_status_t status, void *ctx);
+    /* Called on the link task with the parsed message and the raw JSON of that message (so a
+     * consumer can run ma_ha_parse_conversation on a conversation result). Only results and
+     * events of commands this consumer sent are delivered; both pointers die with the call. */
+    void (*on_message)(const ma_ha_msg_t *msg, const char *json, size_t len, void *ctx);
+    void *ctx;
+} ma_ha_link_cbs_t;
+
+/*
+ * Create the link task and its buffers once and start connecting as soon as Wi-Fi and the
+ * settings allow. Call once, after ma_ha_cfg_init() and wifi_manager_init(). Returns
+ * ESP_ERR_INVALID_STATE when already started, ESP_ERR_NO_MEM when a buffer or the task cannot
+ * be allocated. Brackets itself with ma_mem_mark ha.pre / ha.post, and the first wss connect
+ * with tls.pre / tls.post.
+ */
+esp_err_t ma_ha_link_start(const ma_ha_link_cbs_t *cbs);
+
+/* The last status the link reported (UNCONFIGURED before start). */
+ma_ha_link_status_t ma_ha_link_status(void);
+
+/*
+ * Commands. Each returns ESP_ERR_INVALID_STATE unless the status is UP and nothing is sent
+ * then; ESP_ERR_NO_MEM when 16 commands are already in flight; ESP_ERR_INVALID_ARG for a NULL
+ * text; ESP_ERR_INVALID_SIZE when the message does not fit; ESP_FAIL when the socket refused it.
+ * out_id receives the id the answers and events are routed by (a run command's id is also the
+ * subscription id for ma_ha_link_send_unsubscribe).
+ *   run_stt        assist_pipeline/run, stt only, 16 kHz, timeout 20; the pipeline field is
+ *                  omitted when the preferred pipeline is used (D-15)
+ *   conversation   conversation/process with the pipeline's language and agent id
+ *   run_tts        assist_pipeline/run, tts only
+ */
+esp_err_t ma_ha_link_send_run_stt(uint32_t *out_id);
+esp_err_t ma_ha_link_send_conversation(const char *text, uint32_t *out_id);
+esp_err_t ma_ha_link_send_run_tts(const char *text, uint32_t *out_id);
+esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id);
+
+/* One binary audio frame: the handler id from the run-start event, then samples s16le mono
+ * 16 kHz (at most 4096 samples). send_end sends the end-of-audio frame (the handler byte alone). */
+esp_err_t ma_ha_link_send_audio(uint8_t handler, const int16_t *pcm, size_t samples);
+esp_err_t ma_ha_link_send_end(uint8_t handler);
+
+/* Copy the configured base URL (for the TTS rebase). False when none is stored or it does not
+ * fit in cap; out is then "". */
+bool ma_ha_link_get_base_url(char *out, size_t cap);
+
+/* ---- Test connection ------------------------------------------------------------------- */
 
 /*
  * Start one Test connection against url (a base URL). token_or_NULL: a pasted token; NULL or ""

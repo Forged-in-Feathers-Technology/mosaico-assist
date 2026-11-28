@@ -1,0 +1,178 @@
+/*
+ * ma_ha_link_core: the persistent Home Assistant session as a pure state machine (HA-01), no IDF
+ * header, no logging, no clock of its own, no secret.
+ *
+ * The glue (ma_ha_link.c) owns the sockets and the task and feeds in what happened (Wi-Fi up or
+ * down, settings present, transport open or closed, one complete text message, time passing,
+ * pause and resume); this core says what to do: open or release the transport, send a text of a
+ * given kind, report a status, deliver a parsed message to the consumer. It never builds the auth
+ * text (the glue does, so the token never enters the core). Every input carries a monotonic
+ * now_ms; differences are wrap-safe.
+ *
+ * One session lives from OPEN_TRANSPORT to CLOSE_TRANSPORT. CLOSE_TRANSPORT means "release the
+ * transport, closing it if it is still open"; after it the core takes no input of that session
+ * (a TRANSPORT_CLOSED that arrives with no session is ignored, so a drop is reported once).
+ * Command ids start at 1 and are never reused for the life of the core, not only of a session:
+ * a late answer of a closed session cannot match a pending entry of the next one.
+ *
+ * Host test: tools/ci/test_ma_ha_link_core_host.py.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ma_ha_proto.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MA_LINK_PENDING_MAX    16        /* commands and subscriptions in flight */
+#define MA_LINK_HANDSHAKE_MS   20000u    /* connect, auth and pipeline resolve must end within this */
+#define MA_LINK_STABLE_MS      60000u    /* connected this long resets the backoff attempt counter */
+#define MA_LINK_RUN_TIMEOUT_S  20u       /* every assist_pipeline/run carries "timeout":20 (PR-01) */
+#define MA_LINK_RUN_SAMPLE_RATE 16000u
+#define MA_LINK_OUT_MAX        8
+#define MA_LINK_PIPELINE_CAP   64        /* pipeline id with its NUL (same as ma_ha_cfg) */
+
+typedef enum {
+    MA_LINK_UNCONFIGURED,   /* no URL or no token */
+    MA_LINK_WIFI_DOWN,      /* Wi-Fi is not connected: no attempt is made */
+    MA_LINK_CONNECTING,     /* a session is being opened for the first time (or after Wi-Fi/settings) */
+    MA_LINK_UP,             /* authenticated and the active pipeline is resolved */
+    MA_LINK_HA_DOWN,        /* the session dropped or cannot be opened; reconnecting with backoff */
+    MA_LINK_AUTH_FAILED,    /* Home Assistant rejected the token: held until the settings change */
+} ma_ha_link_status_t;
+
+/* Commands the consumer sends; also the kind recorded for each pending id. */
+typedef enum {
+    MA_LINK_CMD_RUN_STT = 0,
+    MA_LINK_CMD_CONVERSATION,
+    MA_LINK_CMD_RUN_TTS,
+    MA_LINK_CMD_UNSUBSCRIBE,
+    MA_LINK_CMD_PIPELINE_LIST,   /* the core's own request after auth_ok */
+} ma_ha_link_cmd_t;
+
+typedef enum {
+    MA_LINK_IN_WIFI,             /* flag: Wi-Fi connected */
+    MA_LINK_IN_CONFIGURED,       /* flag: URL and token present; text: stored pipeline id; every
+                                    call means the settings (may have) changed */
+    MA_LINK_IN_TRANSPORT_OPEN,   /* the WebSocket connected */
+    MA_LINK_IN_TRANSPORT_CLOSED, /* the WebSocket closed, failed or timed out */
+    MA_LINK_IN_TEXT,             /* text, len: one complete message */
+    MA_LINK_IN_TICK,             /* time passed */
+    MA_LINK_IN_PAUSE,
+    MA_LINK_IN_RESUME,
+} ma_ha_link_in_kind_t;
+
+typedef struct {
+    ma_ha_link_in_kind_t kind;
+    uint32_t now_ms;
+    bool flag;
+    const char *text;
+    size_t len;
+} ma_ha_link_in_t;
+
+typedef enum {
+    MA_LINK_OUT_OPEN_TRANSPORT,
+    MA_LINK_OUT_CLOSE_TRANSPORT,
+    MA_LINK_OUT_SEND_TEXT,       /* the core's own sends: auth and the pipeline list */
+    MA_LINK_OUT_STATUS,
+    MA_LINK_OUT_DELIVER,         /* msg, json, len are valid only until the next call */
+} ma_ha_link_act_t;
+
+typedef enum {
+    MA_LINK_SEND_AUTH,
+    MA_LINK_SEND_PIPELINE_LIST,
+} ma_ha_link_send_t;
+
+typedef struct {
+    ma_ha_link_act_t act;
+    ma_ha_link_send_t send_kind;
+    uint32_t id;                 /* SEND_TEXT: the command id (0 for auth) */
+    ma_ha_link_status_t status;
+    const ma_ha_msg_t *msg;
+    const char *json;
+    size_t len;
+} ma_ha_link_out_t;
+
+typedef struct {
+    size_t n;
+    ma_ha_link_out_t o[MA_LINK_OUT_MAX];
+} ma_ha_link_outs_t;
+
+typedef enum {
+    MA_LINK_PH_IDLE,             /* no session */
+    MA_LINK_PH_CONNECTING,       /* OPEN_TRANSPORT issued, transport not open yet */
+    MA_LINK_PH_AUTH,             /* open, waiting for auth_required / auth_ok */
+    MA_LINK_PH_LIST,             /* authenticated, pipeline/list requested */
+    MA_LINK_PH_UP,
+} ma_ha_link_phase_t;
+
+typedef struct {
+    uint32_t id;
+    uint8_t kind;                /* ma_ha_link_cmd_t */
+    bool used;
+} ma_ha_link_pending_t;
+
+typedef struct {
+    /* inputs seen */
+    bool wifi_up;
+    bool configured;
+    bool paused;
+    bool auth_hold;
+    char stored_pipeline[MA_LINK_PIPELINE_CAP];
+    /* session */
+    ma_ha_link_phase_t phase;
+    uint32_t phase_start_ms;
+    uint32_t up_since_ms;
+    uint32_t next_id;
+    ma_ha_link_pending_t pending[MA_LINK_PENDING_MAX];
+    /* what is reported */
+    ma_ha_link_status_t status;
+    bool status_set;
+    /* resolved active pipeline */
+    char pipeline[MA_LINK_PIPELINE_CAP];   /* "" when the preferred pipeline is used */
+    char engine[64];
+    char language[16];
+    /* reconnect */
+    uint32_t attempt;
+    uint32_t retry_at_ms;
+    bool retry_armed;
+    uint32_t rng;
+    /* counters */
+    unsigned dropped;            /* messages with an unknown id */
+    unsigned bad;                /* messages that did not parse */
+    /* scratch (heap, never a task stack) */
+    ma_ha_msg_t msg;             /* about 3.2 KB */
+    ma_ha_pipeline_list_t list;  /* about 4.6 KB */
+} ma_ha_link_core_t;             /* about 8 KB */
+
+void ma_ha_link_core_init(ma_ha_link_core_t *c, uint32_t seed, uint32_t now_ms);
+
+/* Feed one input; fills *outs (cleared first). */
+void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha_link_outs_t *outs);
+
+/* A consumer command: reserves a fresh id and a pending slot. Returns the id, or 0 when the
+ * link is not UP or the table is full. UNSUBSCRIBE: sub_id is the subscription to end; its
+ * pending entry is dropped at once so late events for it are dropped and counted. */
+uint32_t ma_ha_link_core_cmd_begin(ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t sub_id);
+/* The send of a begun command failed: forget it. */
+void ma_ha_link_core_cmd_abort(ma_ha_link_core_t *c, uint32_t id);
+/* Build the text of a begun command with the resolved pipeline (run commands omit the pipeline
+ * field when the preferred pipeline is used; conversation carries the pipeline's language and
+ * engine). text: the conversation or speech text. arg: UNSUBSCRIBE's subscription id.
+ * Returns the length or -1. */
+int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t id,
+                          const char *text, uint32_t arg, char *out, size_t cap);
+
+static inline bool ma_ha_link_core_ready(const ma_ha_link_core_t *c)
+{
+    return c->phase == MA_LINK_PH_UP;
+}
+
+#ifdef __cplusplus
+}
+#endif
