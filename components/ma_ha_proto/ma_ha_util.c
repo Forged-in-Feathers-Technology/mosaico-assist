@@ -306,3 +306,175 @@ bool ma_tts_rebase(const char *speech_url, const char *base_url, char *out, size
     }
     return true;
 }
+
+/* ---- websocket URL, mime check ----------------------------------------------------------- */
+
+int ma_ha_ws_url(const ma_ha_url_t *base, char *out, size_t cap)
+{
+    if (base == NULL || out == NULL || cap == 0 || base->host[0] == '\0') {
+        return -1;
+    }
+    char port_text[8];
+    port_text[0] = '\0';
+    if (base->port != 0) {
+        (void)snprintf(port_text, sizeof port_text, ":%u", (unsigned)base->port);
+    }
+    const int n = snprintf(out, cap, "%s://%s%s/api/websocket", base->tls ? "wss" : "ws", base->host, port_text);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
+        return -1;
+    }
+    return n;
+}
+
+static bool ext_is(const char *path, size_t path_len, const char *ext)
+{
+    const size_t n = strlen(ext);
+    if (path_len < n) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (lower(path[path_len - n + i]) != ext[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ma_ha_mime_matches_ext(const char *mime, const char *path)
+{
+    if (mime == NULL || path == NULL) {
+        return false;
+    }
+    size_t mime_len = strcspn(mime, "; ");   /* drop parameters such as ;charset= */
+    size_t path_len = strcspn(path, "?#");
+    if (mime_len == 0 || path_len == 0) {
+        return false;
+    }
+    const char *mp3[] = {"audio/mpeg", "audio/mp3"};
+    const char *wav[] = {"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"};
+    for (size_t i = 0; i < sizeof mp3 / sizeof mp3[0]; i++) {
+        if (eq_nocase(mime, mime_len, mp3[i])) {
+            return ext_is(path, path_len, ".mp3");
+        }
+    }
+    for (size_t i = 0; i < sizeof wav / sizeof wav[0]; i++) {
+        if (eq_nocase(mime, mime_len, wav[i])) {
+            return ext_is(path, path_len, ".wav");
+        }
+    }
+    return false;
+}
+
+/* ---- Test-connection causes --------------------------------------------------------------- */
+
+static bool is_alloc_failure(int32_t stack_err, int32_t tls_err)
+{
+    return stack_err == MA_HA_MBEDTLS_ERR_SSL_ALLOC_FAILED || stack_err == MA_HA_MBEDTLS_ERR_X509_ALLOC_FAILED ||
+           stack_err == MA_HA_MBEDTLS_ERR_PK_ALLOC_FAILED || stack_err == MA_HA_MBEDTLS_ERR_MPI_ALLOC_FAILED ||
+           tls_err == MA_HA_ESP_ERR_NO_MEM;
+}
+
+static ma_ha_cause_t cause_from_connect(const ma_ha_cause_in_t *in)
+{
+    if (in->tls_err == MA_HA_ESP_ERR_TLS_CANNOT_RESOLVE_HOSTNAME) {
+        return MA_HA_CAUSE_DNS;
+    }
+    if (is_alloc_failure(in->tls_stack_err, in->tls_err)) {
+        return MA_HA_CAUSE_TLS_NO_MEM;
+    }
+    if (in->tls_stack_err == MA_HA_MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        (in->cert_flags & MA_HA_MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) {
+        return MA_HA_CAUSE_TLS_UNTRUSTED;
+    }
+    /* Any other mbedTLS error is a handshake failure: expired or mismatched certificate,
+     * protocol or cipher mismatch, a TLS 1.3-only server (Research Pitfall 5). */
+    if (in->tls_stack_err != 0 || in->tls_err == MA_HA_ESP_ERR_TLS_SERVER_HANDSHAKE_TIMEOUT ||
+        (in->tls_err >= MA_HA_ESP_ERR_MBEDTLS_FIRST && in->tls_err <= MA_HA_ESP_ERR_MBEDTLS_LAST)) {
+        return MA_HA_CAUSE_TLS_FAILED;
+    }
+    /* Refused, timed out, unreachable, no socket: the host could not be reached. */
+    return MA_HA_CAUSE_TCP;
+}
+
+static ma_ha_cause_t cause_from_http(const ma_ha_cause_in_t *in)
+{
+    if (in->http_status >= 300 && in->http_status <= 399) {
+        return MA_HA_CAUSE_REDIRECT;
+    }
+    if (in->http_status == 401) {
+        return MA_HA_CAUSE_AUTH_INVALID;
+    }
+    if (in->http_status >= 200 && in->http_status <= 299 && in->ha_api_root != 0) {
+        return MA_HA_CAUSE_OK;
+    }
+    return MA_HA_CAUSE_NOT_HA;   /* any other status, or a 2xx that is not the HA API root */
+}
+
+ma_ha_cause_t ma_ha_cause_from(const ma_ha_cause_in_t *in)
+{
+    if (in == NULL) {
+        return MA_HA_CAUSE_NOT_HA;
+    }
+    switch ((ma_ha_stage_t)in->stage) {
+    case MA_HA_STAGE_DONE:
+        return MA_HA_CAUSE_OK;
+    case MA_HA_STAGE_URL:
+        return MA_HA_CAUSE_URL_INVALID;
+    case MA_HA_STAGE_TOKEN:
+        return MA_HA_CAUSE_NO_TOKEN;
+    case MA_HA_STAGE_CONNECT:
+        return cause_from_connect(in);
+    case MA_HA_STAGE_HTTP:
+        return cause_from_http(in);
+    case MA_HA_STAGE_AUTH:
+        return in->auth_result == MA_HA_AUTH_OK        ? MA_HA_CAUSE_OK
+               : in->auth_result == MA_HA_AUTH_INVALID ? MA_HA_CAUSE_AUTH_INVALID
+                                                       : MA_HA_CAUSE_NOT_HA;   /* it never spoke auth */
+    case MA_HA_STAGE_NO_PIPELINE:
+        return MA_HA_CAUSE_NO_PIPELINE;
+    case MA_HA_STAGE_TIMEOUT:
+        return MA_HA_CAUSE_TIMEOUT;
+    case MA_HA_STAGE_BUSY:
+        return MA_HA_CAUSE_BUSY;
+    }
+    return MA_HA_CAUSE_NOT_HA;
+}
+
+const char *ma_ha_cause_name(ma_ha_cause_t cause)
+{
+    static const char *const names[MA_HA_CAUSE_COUNT] = {
+        [MA_HA_CAUSE_OK] = "ok",
+        [MA_HA_CAUSE_URL_INVALID] = "url_invalid",
+        [MA_HA_CAUSE_NO_TOKEN] = "no_token",
+        [MA_HA_CAUSE_DNS] = "dns",
+        [MA_HA_CAUSE_TCP] = "tcp",
+        [MA_HA_CAUSE_TLS_UNTRUSTED] = "tls_untrusted",
+        [MA_HA_CAUSE_TLS_NO_MEM] = "tls_no_mem",
+        [MA_HA_CAUSE_TLS_FAILED] = "tls_failed",
+        [MA_HA_CAUSE_REDIRECT] = "redirect",
+        [MA_HA_CAUSE_NOT_HA] = "not_ha",
+        [MA_HA_CAUSE_AUTH_INVALID] = "auth_invalid",
+        [MA_HA_CAUSE_NO_PIPELINE] = "no_pipeline",
+        [MA_HA_CAUSE_TIMEOUT] = "timeout",
+        [MA_HA_CAUSE_BUSY] = "busy",
+    };
+    return ((unsigned)cause < (unsigned)MA_HA_CAUSE_COUNT) ? names[cause] : "unknown";
+}
+
+/* ---- reconnect backoff --------------------------------------------------------------------- */
+
+uint32_t ma_backoff_next_ms(uint32_t attempt, uint32_t rand32)
+{
+    const uint32_t shift = attempt > 5 ? 5 : attempt;   /* 1000 << 5 is already past the cap */
+    uint32_t base = 1000u << shift;
+    if (base > 30000u) {
+        base = 30000u;
+    }
+    const int32_t jitter_permille = (int32_t)(rand32 % 401u) - 200;   /* -200..+200 */
+    int64_t ms = (int64_t)base + (int64_t)base * jitter_permille / 1000;
+    if (ms < 800) {
+        ms = 800;
+    }
+    return (uint32_t)ms;
+}

@@ -444,6 +444,79 @@ int ma_ha_parse_conversation(const char *json, size_t len, ma_conv_result_t *out
     return rc;
 }
 
+static bool pipeline_entry(const cJSON *item, ma_ha_pipeline_t *out)
+{
+    const struct {
+        const char *key;
+        char *dst;
+        size_t cap;
+        bool required;
+    } map[] = {
+        {"id", out->id, sizeof out->id, true},
+        {"name", out->name, sizeof out->name, false},
+        {"language", out->language, sizeof out->language, false},
+        {"conversation_engine", out->conversation_engine, sizeof out->conversation_engine, false},
+        {"conversation_language", out->conversation_language, sizeof out->conversation_language, false},
+    };
+    if (!cJSON_IsObject(item)) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) {
+        const char *v = str_of(field(item, map[i].key));
+        if (v == NULL) {
+            if (map[i].required) {
+                return false;
+            }
+        } else if (!copy_whole(map[i].dst, map[i].cap, v)) {
+            return false;   /* too long: drop the entry rather than cut it into a wrong id */
+        }
+    }
+    return out->id[0] != '\0';
+}
+
+int ma_ha_parse_pipeline_list(const char *json, size_t len, ma_ha_pipeline_list_t *out)
+{
+    if (out == NULL) {
+        return MA_HA_ERR_PARSE;
+    }
+    memset(out, 0, sizeof *out);
+    int rc = 0;
+    cJSON *root = json_open(json, len, &rc);
+    if (root == NULL) {
+        return rc;
+    }
+    const cJSON *res = NULL;
+    rc = result_object(root, &res);
+    if (rc == 0) {
+        const cJSON *list = field(res, "pipelines");
+        const char *preferred = str_of(field(res, "preferred_pipeline"));
+        if (!cJSON_IsArray(list)) {
+            rc = MA_HA_ERR_PARSE;
+        } else {
+            const cJSON *item;
+            cJSON_ArrayForEach(item, list) {
+                if (out->count >= MA_HA_PIPELINES_MAX) {
+                    out->dropped++;
+                } else if (pipeline_entry(item, &out->pipelines[out->count])) {
+                    out->count++;
+                } else {
+                    memset(&out->pipelines[out->count], 0, sizeof out->pipelines[0]);   /* no half entry */
+                    out->dropped++;
+                }
+            }
+            if (preferred != NULL) {
+                (void)copy_whole(out->preferred, sizeof out->preferred, preferred);   /* too long: stays "" */
+            }
+        }
+    }
+    cJSON_Delete(root);
+    if (rc != 0) {
+        memset(out, 0, sizeof *out);
+    }
+    return rc;
+}
+
 /* ---- audio frames ---------------------------------------------------------------------- */
 
 size_t ma_ha_pcm_frame(uint8_t *out, size_t cap, uint8_t handler, const int16_t *pcm, size_t samples)

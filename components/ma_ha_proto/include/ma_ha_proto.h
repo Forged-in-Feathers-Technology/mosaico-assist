@@ -127,6 +127,30 @@ typedef struct {
  */
 int ma_ha_parse_conversation(const char *json, size_t len, ma_conv_result_t *out);
 
+/* assist_pipeline/pipeline/list result. */
+typedef struct {
+    char id[64];
+    char name[64];
+    char language[16];
+    char conversation_engine[64];
+    char conversation_language[16];
+} ma_ha_pipeline_t;
+
+typedef struct {
+    ma_ha_pipeline_t pipelines[MA_HA_PIPELINES_MAX];
+    size_t count;          /* entries kept */
+    unsigned dropped;      /* entries over MA_HA_PIPELINES_MAX, without a usable id, or with a field too long */
+    char preferred[64];    /* preferred_pipeline; "" when absent or too long for the field */
+} ma_ha_pipeline_list_t;   /* about 4.6 KB */
+
+/*
+ * Parse a pipeline/list answer (the whole result message or just its result object). Returns 0,
+ * MA_HA_ERR_FAILED for success:false, or another negative MA_HA_ERR_*. An entry with a field
+ * that does not fit is dropped and counted, never cut: a shortened id would select the wrong
+ * pipeline. A missing name or language is "" (the id alone is enough to select).
+ */
+int ma_ha_parse_pipeline_list(const char *json, size_t len, ma_ha_pipeline_list_t *out);
+
 /* ---- audio frames ---------------------------------------------------------------------- */
 
 /* Binary WebSocket frame: the handler byte, then s16le PCM (length 1 + 2 x samples). Returns
@@ -162,6 +186,98 @@ bool ma_ha_url_validate(const char *url, ma_ha_url_t *parts);
  */
 bool ma_tts_rebase(const char *speech_url, const char *base_url, char *out, size_t cap,
                    bool *rebased);
+
+/* "ws://host[:port]/api/websocket" (wss for https). Returns the length or -1 if it does not fit. */
+int ma_ha_ws_url(const ma_ha_url_t *base, char *out, size_t cap);
+
+/* Does the TTS content type agree with the extension of the URL path (query and fragment
+ * ignored, case-insensitive)? audio/mpeg and audio/mp3 with .mp3; audio/wav, audio/x-wav,
+ * audio/wave and audio/vnd.wave with .wav. Anything else, or a mismatch, is false. */
+bool ma_ha_mime_matches_ext(const char *mime, const char *path);
+
+/* ---- Test-connection causes (CFG-02, D-13, D-14, D-17) ---------------------------------- */
+
+/* IDF and mbedTLS values mirrored as plain integers so this core includes no IDF header. Plan
+ * 02-12 adds _Static_assert checks against the pinned tree. Values are from the local IDF
+ * checkout (a different commit than the pinned one). */
+/* components/esp-tls/esp_tls_errors.h */
+#define MA_HA_ESP_ERR_ESP_TLS_BASE                    0x8000
+#define MA_HA_ESP_ERR_TLS_CANNOT_RESOLVE_HOSTNAME     (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x01)
+#define MA_HA_ESP_ERR_TLS_CANNOT_CREATE_SOCKET        (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x02)
+#define MA_HA_ESP_ERR_TLS_FAILED_CONNECT_TO_HOST      (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x04)
+#define MA_HA_ESP_ERR_TLS_SOCKET_SETOPT_FAILED        (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x05)
+#define MA_HA_ESP_ERR_TLS_CONNECTION_TIMEOUT          (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x06)
+#define MA_HA_ESP_ERR_TLS_TCP_CLOSED_FIN              (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x08)
+#define MA_HA_ESP_ERR_TLS_SERVER_HANDSHAKE_TIMEOUT    (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x09)
+#define MA_HA_ESP_ERR_MBEDTLS_FIRST                   (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x10)  /* CERT_PARTLY_OK */
+#define MA_HA_ESP_ERR_MBEDTLS_LAST                    (MA_HA_ESP_ERR_ESP_TLS_BASE + 0x1D)  /* SSL_READ_FAILED */
+/* components/esp_common/include/esp_err.h */
+#define MA_HA_ESP_ERR_NO_MEM                          0x101
+/* mbedtls/x509.h, ssl.h, pk.h, bignum.h */
+#define MA_HA_MBEDTLS_ERR_X509_CERT_VERIFY_FAILED     (-0x2700)
+#define MA_HA_MBEDTLS_X509_BADCERT_NOT_TRUSTED        0x08
+#define MA_HA_MBEDTLS_ERR_SSL_ALLOC_FAILED            (-0x7F00)
+#define MA_HA_MBEDTLS_ERR_X509_ALLOC_FAILED           (-0x2880)
+#define MA_HA_MBEDTLS_ERR_PK_ALLOC_FAILED             (-0x3F80)
+#define MA_HA_MBEDTLS_ERR_MPI_ALLOC_FAILED            (-0x0010)
+
+typedef enum {
+    MA_HA_CAUSE_OK = 0,
+    MA_HA_CAUSE_URL_INVALID,
+    MA_HA_CAUSE_NO_TOKEN,
+    MA_HA_CAUSE_DNS,
+    MA_HA_CAUSE_TCP,            /* refused, timed out, unreachable */
+    MA_HA_CAUSE_TLS_UNTRUSTED,  /* certificate not signed by a trusted CA */
+    MA_HA_CAUSE_TLS_NO_MEM,     /* the TLS stack could not allocate */
+    MA_HA_CAUSE_TLS_FAILED,     /* any other handshake failure, including a TLS 1.3-only server */
+    MA_HA_CAUSE_REDIRECT,
+    MA_HA_CAUSE_NOT_HA,
+    MA_HA_CAUSE_AUTH_INVALID,
+    MA_HA_CAUSE_NO_PIPELINE,
+    MA_HA_CAUSE_TIMEOUT,
+    MA_HA_CAUSE_BUSY,
+    MA_HA_CAUSE_COUNT
+} ma_ha_cause_t;
+
+/* Where the Test-connection run stopped. */
+typedef enum {
+    MA_HA_STAGE_DONE = 0,       /* reached the end: cause OK */
+    MA_HA_STAGE_URL,            /* the URL failed ma_ha_url_validate */
+    MA_HA_STAGE_TOKEN,          /* no token configured or pasted */
+    MA_HA_STAGE_CONNECT,        /* the TCP or TLS connection failed */
+    MA_HA_STAGE_HTTP,           /* an HTTP answer (REST pre-flight or the WebSocket upgrade) */
+    MA_HA_STAGE_AUTH,           /* the WebSocket auth exchange */
+    MA_HA_STAGE_NO_PIPELINE,    /* connected and authenticated, pipeline/list was empty */
+    MA_HA_STAGE_TIMEOUT,        /* nothing answered in time */
+    MA_HA_STAGE_BUSY            /* the device could not take the single connection slot */
+} ma_ha_stage_t;
+
+#define MA_HA_AUTH_NONE     0   /* no auth_ok / auth_invalid arrived */
+#define MA_HA_AUTH_OK       1
+#define MA_HA_AUTH_INVALID  2
+
+typedef struct {
+    int32_t stage;          /* ma_ha_stage_t */
+    int32_t tls_err;        /* esp_tls_last_esp_err */
+    int32_t tls_stack_err;  /* esp_tls_stack_err (mbedTLS code) */
+    uint32_t cert_flags;    /* esp_tls_cert_verify_flags */
+    int32_t http_status;    /* HTTP status or WebSocket handshake status; 0 when none */
+    int32_t sock_errno;     /* esp_transport_sock_errno */
+    int32_t auth_result;    /* MA_HA_AUTH_* */
+    int32_t ha_api_root;    /* a 2xx answer carried the Home Assistant API root body (nonzero) */
+} ma_ha_cause_in_t;
+
+ma_ha_cause_t ma_ha_cause_from(const ma_ha_cause_in_t *in);
+/* The lowercase snake name used on the wire by /api/ha/test: "ok", "url_invalid", "no_token",
+ * "dns", "tcp", "tls_untrusted", "tls_no_mem", "tls_failed", "redirect", "not_ha",
+ * "auth_invalid", "no_pipeline", "timeout", "busy". "unknown" for a value out of range. */
+const char *ma_ha_cause_name(ma_ha_cause_t cause);
+
+/* ---- reconnect backoff (HA-01) ---------------------------------------------------------- */
+
+/* Delay before reconnect attempt `attempt` (0 for the first): 1, 2, 4, 8, 16 s, then 30 s, with
+ * +/-20% jitter taken from rand32 (rand32 % 401 == 200 is no jitter). Never below 800 ms. */
+uint32_t ma_backoff_next_ms(uint32_t attempt, uint32_t rand32);
 
 #ifdef __cplusplus
 }

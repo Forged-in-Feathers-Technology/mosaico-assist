@@ -3,6 +3,11 @@
  *
  *   turn BASE              stdin: one HA wire message per line -> decoded fields per line
  *   conv                   stdin: one conversation result per line -> decoded fields per line
+ *   pipelines              stdin: one pipeline/list result per line -> count, dropped, preferred, entries
+ *   url URL                ma_ha_url_validate and ma_ha_ws_url
+ *   mime MIME PATH         ma_ha_mime_matches_ext
+ *   cause STAGE TLS_ERR TLS_STACK CERT HTTP ERRNO AUTH ROOT   cause name
+ *   backoff ATTEMPT RAND   ma_backoff_next_ms
  *   build KIND CAP ARGS    run the builder KIND into a CAP-byte buffer; prints rc, then the JSON
  *   frame HANDLER SAMPLES  PCM frame of SAMPLES samples (value i) -> rc and hex of the first 8 bytes
  *   frame-end HANDLER      end frame -> rc and hex
@@ -79,6 +84,61 @@ static int cmd_conv(void)
         printf("rc=0\tresponse_type=%s\tcode=%s\tconversation_id=%s\tspeech=%s\ttruncated=%d\n", c.response_type,
                c.code, c.conversation_id, c.speech, c.speech_truncated);
     }
+    return 0;
+}
+
+static int cmd_pipelines(void)
+{
+    static char line[MA_HA_JSON_MAX + 64];
+    static ma_ha_pipeline_list_t list;
+    while (fgets(line, sizeof line, stdin) != NULL) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            n--;
+        }
+        const int rc = ma_ha_parse_pipeline_list(line, n, &list);
+        if (rc != 0) {
+            printf("rc=%d\n", rc);
+            continue;
+        }
+        printf("rc=0\tcount=%zu\tdropped=%u\tpreferred=%s", list.count, list.dropped, list.preferred);
+        for (size_t i = 0; i < list.count; i++) {
+            const ma_ha_pipeline_t *p = &list.pipelines[i];
+            printf("\t%s|%s|%s|%s|%s", p->id, p->name, p->language, p->conversation_engine, p->conversation_language);
+        }
+        printf("\n");
+    }
+    return 0;
+}
+
+static int cmd_url(const char *url)
+{
+    ma_ha_url_t u;
+    if (!ma_ha_url_validate(url, &u)) {
+        printf("reject\n");
+        return 0;
+    }
+    char ws[MA_HA_BASE_URL_MAX + 40];
+    const int n = ma_ha_ws_url(&u, ws, sizeof ws);
+    char tiny[8];
+    printf("ok\ttls=%d\thost=%s\tport=%u\tws=%s\ttiny=%d\n", u.tls, u.host, (unsigned)u.port, n >= 0 ? ws : "-",
+           ma_ha_ws_url(&u, tiny, sizeof tiny));
+    return 0;
+}
+
+static int cmd_cause(char **a)
+{
+    ma_ha_cause_in_t in;
+    memset(&in, 0, sizeof in);
+    in.stage = (int32_t)strtol(a[0], NULL, 0);
+    in.tls_err = (int32_t)strtol(a[1], NULL, 0);
+    in.tls_stack_err = (int32_t)strtol(a[2], NULL, 0);
+    in.cert_flags = (uint32_t)strtoul(a[3], NULL, 0);
+    in.http_status = (int32_t)strtol(a[4], NULL, 0);
+    in.sock_errno = (int32_t)strtol(a[5], NULL, 0);
+    in.auth_result = (int32_t)strtol(a[6], NULL, 0);
+    in.ha_api_root = (int32_t)strtol(a[7], NULL, 0);
+    printf("%s\n", ma_ha_cause_name(ma_ha_cause_from(&in)));
     return 0;
 }
 
@@ -172,6 +232,27 @@ int main(int argc, char **argv)
     const char *cmd = argv[1];
     if (strcmp(cmd, "turn") == 0 && argc >= 3) {
         return cmd_turn(argv[2]);
+    }
+    if (strcmp(cmd, "pipelines") == 0) {
+        return cmd_pipelines();
+    }
+    if (strcmp(cmd, "url") == 0 && argc >= 3) {
+        return cmd_url(argv[2]);
+    }
+    if (strcmp(cmd, "mime") == 0 && argc >= 4) {
+        printf("%d\n", ma_ha_mime_matches_ext(argv[2], argv[3]));
+        return 0;
+    }
+    if (strcmp(cmd, "cause") == 0 && argc >= 10) {
+        return cmd_cause(argv + 2);
+    }
+    if (strcmp(cmd, "cause-name") == 0 && argc >= 3) {
+        printf("%s\n", ma_ha_cause_name((ma_ha_cause_t)strtol(argv[2], NULL, 10)));
+        return 0;
+    }
+    if (strcmp(cmd, "backoff") == 0 && argc >= 4) {
+        printf("%u\n", (unsigned)ma_backoff_next_ms((uint32_t)strtoul(argv[2], NULL, 10), (uint32_t)strtoul(argv[3], NULL, 10)));
+        return 0;
     }
     if (strcmp(cmd, "conv") == 0) {
         return cmd_conv();
