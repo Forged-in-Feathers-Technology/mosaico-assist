@@ -1,0 +1,120 @@
+{
+  "classes": {
+    "unclassified": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 35941,
+      "bytes_up": 0,
+      "flows": 5,
+      "packets_down": 304,
+      "packets_up": 2,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    }
+  },
+  "duration_s": 445.116,
+  "flows": [
+    {
+      "audio_shaped": false,
+      "bytes_down": 4407,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 23,
+      "packets_up": 0,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 2,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 2,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 684,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 16,
+      "packets_up": 0,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 30850,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 261,
+      "packets_up": 0,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    }
+  ],
+  "ipv6_packets_not_inspected": 0,
+  "reasons": [],
+  "verdict": "PASS"
+}
