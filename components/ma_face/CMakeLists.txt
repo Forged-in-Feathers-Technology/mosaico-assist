@@ -3,5 +3,5 @@ idf_component_register(
     SRCS "ma_face.c" "ma_face_baseline.c" "ma_face_model.c"
     INCLUDE_DIRS "include"
     REQUIRES display_service lvgl
-    PRIV_REQUIRES ma_memprobe esp_timer log
+    PRIV_REQUIRES ma_memprobe esp_timer log freertos
 )

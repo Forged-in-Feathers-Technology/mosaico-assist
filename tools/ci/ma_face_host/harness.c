@@ -4,6 +4,9 @@
  *   harness resolve L T M E U N   link turn muted error_id error_until_ms now_ms; stdout: state
  *   harness touch            stdin lines "D x y t strip" or "U t strip"; stdout: one event name per line
  *   harness copy ID          stdout: the error copy, or "(null)"
+ *   harness view             stdin lines "M id turn clear blink REQUEST|RESPONSE" or "C" (consume the
+ *                            one-shot flags); stdout per M: "ACCEPT|DROP id clear blink REQUEST|RESPONSE"
+ *                            as held after the merge
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,6 +92,43 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "copy") == 0 && argc == 3) {
         const char *c = ma_face_error_copy(atoi(argv[2]));
         puts(c ? c : "(null)");
+        return 0;
+    }
+    if (strcmp(argv[1], "view") == 0) {
+        static ma_face_view_t latest, in;
+        ma_face_view_init(&latest);
+        char line[8192];
+        while (fgets(line, sizeof(line), stdin)) {
+            line[strcspn(line, "\n")] = '\0';
+            if (line[0] == 'C') {
+                latest.clear_caption = false;
+                latest.blink_mic_icon = false;
+                continue;
+            }
+            unsigned long id;
+            int turn, clear, blink, used = 0;
+            if (line[0] != 'M' ||
+                sscanf(line + 1, "%lu %d %d %d %n", &id, &turn, &clear, &blink, &used) < 4) {
+                return 5;
+            }
+            char *req = line + 1 + used;
+            char *bar = strchr(req, '|');
+            if (bar == NULL) {
+                return 5;
+            }
+            *bar = '\0';
+            memset(&in, 0, sizeof(in));
+            in.turn_id = (uint32_t)id;
+            in.turn = (ma_face_turn_t)turn;
+            in.clear_caption = clear != 0;
+            in.blink_mic_icon = blink != 0;
+            strncpy(in.request_text, req, sizeof(in.request_text) - 1);
+            strncpy(in.response_text, bar + 1, sizeof(in.response_text) - 1);
+            bool ok = ma_face_view_merge(&latest, &in);
+            printf("%s %lu %d %d %s|%s\n", ok ? "ACCEPT" : "DROP", (unsigned long)latest.turn_id,
+                   latest.clear_caption, latest.blink_mic_icon, latest.request_text,
+                   latest.response_text);
+        }
         return 0;
     }
     return 2;

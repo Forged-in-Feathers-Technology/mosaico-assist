@@ -176,6 +176,41 @@ size_t ma_face_sanitize(const char *utf8, char *out, size_t cap)
     return w;
 }
 
+/* ---- face view ---- */
+
+void ma_face_view_init(ma_face_view_t *v)
+{
+    if (v == NULL) {
+        return;
+    }
+    memset(v, 0, sizeof(*v));
+    v->link = MA_LINK_HA_DOWN;
+}
+
+bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming)
+{
+    if (latest == NULL || incoming == NULL || latest == incoming) {
+        return false;
+    }
+    int32_t step = (int32_t)(incoming->turn_id - latest->turn_id);
+    if (step < 0) {
+        return false;
+    }
+    bool clear = latest->clear_caption || incoming->clear_caption || step > 0;
+    bool blink = latest->blink_mic_icon || incoming->blink_mic_icon;
+    latest->link = incoming->link;
+    latest->turn = incoming->turn;
+    latest->muted = incoming->muted;
+    latest->error_id = incoming->error_id;
+    latest->turn_id = incoming->turn_id;
+    latest->clear_caption = clear;
+    latest->blink_mic_icon = blink;
+    (void)ma_face_sanitize(incoming->request_text, latest->request_text, sizeof(latest->request_text));
+    (void)ma_face_sanitize(incoming->response_text, latest->response_text,
+                           sizeof(latest->response_text));
+    return true;
+}
+
 /* ---- touch recogniser ---- */
 
 void ma_touch_rec_init(ma_touch_rec_t *rec)

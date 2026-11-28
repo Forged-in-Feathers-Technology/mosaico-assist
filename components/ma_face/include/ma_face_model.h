@@ -75,6 +75,32 @@ ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in);
  * its stray continuation bytes with it). Returns the number of bytes written before the NUL. */
 size_t ma_face_sanitize(const char *utf8, char *out, size_t cap);
 
+/* ---- face view (plan 02-09): what the turn engine tells the face ---- */
+
+#define MA_FACE_TEXT_MAX 1024
+
+typedef struct {
+    ma_link_t link;            /* the Home Assistant side; Wi-Fi comes from the face's own listener */
+    ma_face_turn_t turn;
+    bool muted;
+    int error_id;              /* ma_face_error_t; 0 = none */
+    char request_text[MA_FACE_TEXT_MAX];
+    char response_text[MA_FACE_TEXT_MAX];
+    uint32_t turn_id;          /* grows by one per turn; a view with an older id is dropped */
+    bool clear_caption;        /* one-shot: clear the caption (cancel) */
+    bool blink_mic_icon;       /* one-shot: a rejected button press while muted */
+} ma_face_view_t;
+
+/* link HA_DOWN, idle, not muted, no error, empty texts, turn_id 0. */
+void ma_face_view_init(ma_face_view_t *v);
+
+/* Merge `incoming` into `latest` (the newest view accepted so far, applied or not). Drops it and
+ * returns false when incoming->turn_id is older than latest->turn_id (wrap safe). Otherwise copies
+ * it in, passing both texts through ma_face_sanitize, and returns true. The one-shot flags are
+ * sticky until the face consumes them: clear_caption is set when the turn_id grew or when either
+ * view carried it, blink_mic_icon when either carried it. */
+bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming);
+
 /* ---- touch recogniser (UI-SPEC "Interaction Contract") ---- */
 
 #define MA_TOUCH_STRIP_TOP_Y 336      /* the revealed strip covers y >= this */

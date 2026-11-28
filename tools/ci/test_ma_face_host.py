@@ -197,6 +197,41 @@ class FaceModelCases(unittest.TestCase):
     def test_release_without_press_does_nothing(self):
         self.assertEqual(self.touch("U 10 0\n"), ["NONE"])
 
+    # ---- view merge (plan 02-09) ----
+    def view(self, *lines):
+        return self.run_h(["view"], "".join(l + "\n" for l in lines).encode()).splitlines()
+
+    def test_view_merge_keeps_equal_or_newer_and_drops_older(self):
+        out = self.view("M 5 1 0 0 a|b", "M 5 2 0 0 a2|b2", "M 4 3 0 0 old|old", "M 6 1 0 0 n|")
+        self.assertEqual(out[0], "ACCEPT 5 1 0 a|b")
+        self.assertEqual(out[1], "ACCEPT 5 1 0 a2|b2")  # same turn: kept, flag still sticky
+        self.assertEqual(out[2], "DROP 5 1 0 a2|b2")     # older turn: nothing changes
+        self.assertEqual(out[3], "ACCEPT 6 1 0 n|")
+
+    def test_view_merge_sets_clear_caption_when_turn_grows_and_keeps_it_until_consumed(self):
+        out = self.view("M 0 0 0 0 |", "C", "M 0 1 0 0 x|", "M 1 1 0 0 y|", "M 1 2 0 0 y|z", "C",
+                        "M 1 2 0 0 y|z")
+        self.assertEqual(out[1].split()[:4], ["ACCEPT", "0", "0", "0"])       # same id: no clear
+        self.assertEqual(out[2].split()[:4], ["ACCEPT", "1", "1", "0"])       # id grew: clear
+        self.assertEqual(out[3].split()[:4], ["ACCEPT", "1", "1", "0"])       # still pending
+        self.assertEqual(out[4].split()[:4], ["ACCEPT", "1", "0", "0"])       # consumed, not re-set
+
+    def test_view_merge_wraps_turn_id_and_carries_the_one_shot_flags(self):
+        out = self.view("M 2000000000 0 0 0 a|", "C", "M 4000000000 0 0 0 b|", "C",
+                        "M 1000000 0 0 1 c|", "M 4000000000 0 0 0 d|")
+        self.assertTrue(out[2].startswith("ACCEPT 1000000 1 1 "))  # wrapped past 2^32 is newer
+        self.assertTrue(out[3].startswith("DROP 1000000 1 1 c|"))  # the pre-wrap id is older now
+
+    def test_view_merge_sanitises_both_texts(self):
+        out = self.view("M 1 1 0 0 Turn on the lamp\u2026|It\u2019s on \u65e5")
+        self.assertEqual(out[0], "ACCEPT 1 1 0 Turn on the lamp...|It's on ?")
+
+    def test_view_merge_bounds_long_text(self):
+        long = "a" * 1500
+        out = self.view("M 1 1 0 0 %s|%s" % (long, long))[0]
+        req, resp = out.split(" ", 4)[4].split("|")
+        self.assertEqual((len(req), len(resp)), (1023, 1023))
+
     # ---- error copy ----
     def test_error_copy_matches_the_ui_spec(self):
         for ident, text in COPY.items():

@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #include "esp_err.h"
+#include "ma_face_model.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,14 @@ esp_err_t ma_face_start(void);
 
 /** True once ma_face_start() has opened its session and loaded the idle screen. */
 bool ma_face_is_ready(void);
+
+/**
+ * Hand the face a view. Callable from any task: the view is merged under a mutex into the newest
+ * view (older turn_id is dropped, ESP_ERR_INVALID_VERSION) and drawn on the LVGL task within one
+ * 16 ms tick. The texts must be NUL terminated; both are sanitised to ASCII. ESP_ERR_INVALID_STATE
+ * before ma_face_start() has built the screen.
+ */
+esp_err_t ma_face_set_view(const ma_face_view_t *v);
 
 #ifdef __cplusplus
 }
