@@ -214,6 +214,21 @@ static void cancel_turn(ma_voice_core_t *c, uint32_t now)
     end_turn(c, now, MA_VOICE_OUTCOME_CANCEL, MA_VOICE_ERR_NONE, F_UNSUB | F_CLEAR | F_STOP);
 }
 
+static ma_voice_outcome_t outcome_for(ma_voice_error_t err)
+{
+    return (ma_voice_outcome_t)(MA_VOICE_OUTCOME_ERR_NOTHING_HEARD + (int)err - (int)MA_VOICE_ERR_NOTHING_HEARD);
+}
+
+/* D-18a: every error is the low tone plus an error line id, never a TTS round trip. */
+static void fail(ma_voice_core_t *c, uint32_t now, ma_voice_error_t err)
+{
+    unsigned flags = F_UNSUB | F_TONE | F_STOP;
+    if (err != MA_VOICE_ERR_REPLY_AUDIO_FAILED) {
+        flags |= F_CLEAR;  /* the failed-reply caption stays: the response text is still worth reading */
+    }
+    end_turn(c, now, outcome_for(err), err, flags);
+}
+
 static void start_turn(ma_voice_core_t *c, uint32_t now)
 {
     c->turn_id++;
@@ -269,11 +284,51 @@ void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms)
         cancel_turn(c, now_ms);  /* D-06: a press never starts a new turn while one is running */
         return;
     }
+    if (c->muted) {
+        emit_view(c, true, false);  /* ignored: the mic icon blinks once, no tone */
+        return;
+    }
     if (!c->link_up) {
         emit_tone(c, MA_TONE_ERROR);  /* error tone, no turn, face unchanged */
         return;
     }
     start_turn(c, now_ms);
+}
+
+void ma_voice_core_tap(ma_voice_core_t *c, uint32_t now_ms)
+{
+    if (c->state != MA_VOICE_IDLE) {
+        cancel_turn(c, now_ms);  /* D-02: a tap can cancel, it never starts a turn */
+    }
+}
+
+void ma_voice_core_set_mute(ma_voice_core_t *c, bool muted, uint32_t now_ms)
+{
+    if (muted) {
+        if (c->muted || c->pending_mute) {
+            return;
+        }
+        if (c->state == MA_VOICE_TONE_IN || c->state == MA_VOICE_LISTENING) {
+            c->muted = true;  /* the mic must stop: cancel, and the idle view then shows muted */
+            cancel_turn(c, now_ms);
+        } else if (c->state != MA_VOICE_IDLE) {
+            c->pending_mute = true;  /* applied when the turn returns to idle */
+        } else {
+            c->muted = true;
+            c->error = MA_VOICE_ERR_NONE;
+            emit_view(c, false, false);
+        }
+        return;
+    }
+    if (c->pending_mute) {
+        c->pending_mute = false;
+        return;
+    }
+    if (c->muted) {
+        c->muted = false;
+        c->error = MA_VOICE_ERR_NONE;
+        emit_view(c, false, false);
+    }
 }
 
 void ma_voice_core_set_link(ma_voice_core_t *c, bool up, uint32_t now_ms)
@@ -301,18 +356,43 @@ void ma_voice_core_tone_done(ma_voice_core_t *c, ma_tone_id_t tone, uint32_t now
 
 bool ma_voice_core_frame(ma_voice_core_t *c, const int16_t *pcm, size_t samples, uint32_t now_ms)
 {
-    (void)pcm;
-    (void)samples;
-    (void)now_ms;
-    if (c->state != MA_VOICE_LISTENING || !c->capture_open) {
+    if (c->state != MA_VOICE_LISTENING || !c->capture_open || pcm == NULL || samples == 0) {
         return false;
     }
     c->counters.frames_forwarded++;
+    if (c->cfg.eos_mode == MA_EOS_QUICK) {
+        /* PR-01: RMS in integer arithmetic. speech <=> mean square > threshold^2, strictly, so a frame
+         * whose RMS equals the threshold is silence. */
+        uint64_t sumsq = 0;
+        for (size_t i = 0; i < samples; i++) {
+            const int64_t v = pcm[i];
+            sumsq += (uint64_t)(v * v);
+        }
+        const bool speech = sumsq > (uint64_t)c->cfg.quick_rms_threshold * c->cfg.quick_rms_threshold * samples;
+        if (speech) {
+            c->gate_silence_ms = 0;
+            if (++c->gate_speech_run >= c->cfg.quick_speech_frames) {
+                c->gate_armed = true;
+            }
+        } else if (!c->gate_armed) {
+            c->gate_speech_run = 0;  /* the speech frames must be consecutive */
+        } else {
+            c->gate_silence_ms += c->cfg.frame_ms;
+            if (c->gate_silence_ms >= c->cfg.quick_hangover_ms) {
+                finish_capture(c, now_ms);  /* the frame itself is the last one of the stream */
+            }
+        }
+    }
     return true;
 }
 
 void ma_voice_core_tick(ma_voice_core_t *c, uint32_t now_ms)
 {
+    if ((c->state == MA_VOICE_TONE_IN || c->state == MA_VOICE_LISTENING) && !c->run_started &&
+        now_ms - c->press_ms >= c->cfg.run_start_timeout_ms) {
+        fail(c, now_ms, MA_VOICE_ERR_HA_UNREACHABLE);  /* checked first: never open capture for a dead HA */
+        return;
+    }
     switch (c->state) {
     case MA_VOICE_TONE_IN:
         if (c->tone_done_seen && due(now_ms, c->open_at_ms)) {
@@ -325,8 +405,19 @@ void ma_voice_core_tick(ma_voice_core_t *c, uint32_t now_ms)
         }
         break;
     case MA_VOICE_LISTENING:
-        if (due(now_ms, c->capture_open_abs_ms + c->cfg.listen_cap_ms)) {
-            finish_capture(c, now_ms);
+        if (now_ms - c->capture_open_abs_ms >= c->cfg.listen_cap_ms) {
+            finish_capture(c, now_ms);  /* VOX-03: the 20 s cap */
+        }
+        break;
+    case MA_VOICE_ENDING:
+    case MA_VOICE_THINKING:
+        if (c->reply_timer && due(now_ms, c->reply_deadline_ms)) {
+            fail(c, now_ms, MA_VOICE_ERR_TOO_LONG);
+        }
+        break;
+    case MA_VOICE_SPEAKING:
+        if (c->play_timer && due(now_ms, c->play_deadline_ms)) {
+            fail(c, now_ms, MA_VOICE_ERR_REPLY_AUDIO_FAILED);  /* the player never started */
         }
         break;
     default:
@@ -345,6 +436,10 @@ static void on_stt_text(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t no
     copy_text(c->request_text, sizeof c->request_text, e->text);
     c->have_text = true;
     c->malat.stt_end_ms = since_press(c, now);
+    if (blank(e->text)) {
+        fail(c, now, MA_VOICE_ERR_NOTHING_HEARD);
+        return;
+    }
     c->state = MA_VOICE_THINKING;
     emit_view(c, false, false);
 }
@@ -370,6 +465,36 @@ static void on_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t
     emit_view(c, false, false);
 }
 
+static void on_run_end(ma_voice_core_t *c, uint32_t now)
+{
+    switch (c->state) {
+    case MA_VOICE_TONE_IN:
+    case MA_VOICE_LISTENING:
+        c->run_active = false;
+        fail(c, now, MA_VOICE_ERR_PIPELINE_ERROR);  /* the run ended before it heard anything */
+        break;
+    case MA_VOICE_ENDING:
+        c->run_active = false;
+        fail(c, now, MA_VOICE_ERR_NOTHING_HEARD);  /* run-end without a transcript */
+        break;
+    case MA_VOICE_THINKING:
+        if (c->stage == STAGE_STT && c->have_text) {
+            c->run_active = false;
+            emit_text(c, MA_VOICE_ACT_SEND_CONVERSATION, c->request_text);
+            c->stage = STAGE_CONV;
+        } else if (c->stage == STAGE_TTS) {
+            c->run_active = false;
+            fail(c, now, MA_VOICE_ERR_REPLY_AUDIO_FAILED);  /* the TTS run ended without a url */
+        }
+        break;
+    case MA_VOICE_SPEAKING:
+        c->run_active = false;
+        break;
+    default:
+        break;
+    }
+}
+
 void ma_voice_core_event(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t now_ms)
 {
     if (c->state == MA_VOICE_IDLE || e->turn_id != c->turn_id) {
@@ -393,10 +518,23 @@ void ma_voice_core_event(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t n
         on_stt_text(c, e, now_ms);
         break;
     case MA_VOICE_EVT_RUN_END:
-        if (c->state == MA_VOICE_THINKING && c->stage == STAGE_STT && c->have_text) {
-            c->run_active = false;
-            emit_text(c, MA_VOICE_ACT_SEND_CONVERSATION, c->request_text);
-            c->stage = STAGE_CONV;
+        on_run_end(c, now_ms);
+        break;
+    case MA_VOICE_EVT_RUN_ERROR:
+        if (c->state != MA_VOICE_SPEAKING) {  /* once the reply plays, the run is over */
+            c->run_active = false;            /* HA ended it: nothing to unsubscribe */
+            fail(c, now_ms, e->code != NULL && strcmp(e->code, "stt-no-text-recognized") == 0
+                                ? MA_VOICE_ERR_NOTHING_HEARD
+                                : MA_VOICE_ERR_PIPELINE_ERROR);
+        }
+        break;
+    case MA_VOICE_EVT_BUSY:
+        c->capture_open = false;  /* the hub refused: nothing is open, nothing to close */
+        fail(c, now_ms, MA_VOICE_ERR_BUSY);
+        break;
+    case MA_VOICE_EVT_PLAYBACK_FAILED:
+        if (c->state == MA_VOICE_SPEAKING) {
+            fail(c, now_ms, MA_VOICE_ERR_REPLY_AUDIO_FAILED);
         }
         break;
     case MA_VOICE_EVT_CONV_RESULT:
@@ -404,6 +542,10 @@ void ma_voice_core_event(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t n
         break;
     case MA_VOICE_EVT_TTS_URL:
         if (c->state == MA_VOICE_THINKING && c->stage == STAGE_TTS) {
+            if (e->url == NULL || e->url[0] == '\0' || strlen(e->url) >= sizeof c->url) {
+                fail(c, now_ms, MA_VOICE_ERR_REPLY_AUDIO_FAILED);  /* a cut URL would fetch the wrong thing */
+                break;
+            }
             copy_text(c->url, sizeof c->url, e->url);
             c->malat.tts_url_ms = since_press(c, now_ms);
             c->state = MA_VOICE_SPEAKING;
