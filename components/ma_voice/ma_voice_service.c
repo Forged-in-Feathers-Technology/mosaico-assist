@@ -282,6 +282,9 @@ static void pend_evt(ma_voice_evt_kind_t kind, const char *code)
 {
     if (s_npend < PEND_MAX) {
         s_pend[s_npend++] = (pend_t){.is_tone = false, .kind = kind, .code = code};
+    } else {
+        s_dropped_in++;
+        ESP_LOGW(TAG, "pending event dropped (kind %d)", (int)kind);   /* IN-04 */
     }
 }
 
@@ -289,6 +292,9 @@ static void pend_tone_done(ma_tone_id_t tone)
 {
     if (s_npend < PEND_MAX) {
         s_pend[s_npend++] = (pend_t){.is_tone = true, .tone = tone};
+    } else {
+        s_dropped_in++;
+        ESP_LOGW(TAG, "pending tone-done dropped (tone %d)", (int)tone);   /* IN-04 */
     }
 }
 

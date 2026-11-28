@@ -56,8 +56,10 @@ static void push_locked(uint32_t turn_id)
     if (err != ESP_OK && err != ESP_ERR_INVALID_VERSION) {
         ESP_LOGD(TAG, "set_view: %s", esp_err_to_name(err));
     }
-    s_view->clear_caption = false;  /* one-shots go out once */
-    s_view->blink_mic_icon = false;
+    if (err == ESP_OK || err == ESP_ERR_INVALID_VERSION) {
+        s_view->clear_caption = false;  /* one-shots go out once, but not past a timed-out push (IN-03) */
+        s_view->blink_mic_icon = false;
+    }
 }
 
 void ma_voice_glue_apply_view(const ma_voice_view_t *v, uint32_t turn_id)
