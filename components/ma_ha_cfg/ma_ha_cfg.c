@@ -1,6 +1,7 @@
 /* See ma_ha_cfg.h. Logs carry codes and counts only: never the token, a URL or a pipeline id. */
 #include "ma_ha_cfg.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -17,6 +18,16 @@ static const char *TAG = "ma_ha_cfg";
 #define KEY_EOS "eos"
 
 static SemaphoreHandle_t s_lock;
+static void (*s_change_cb)(void *ctx);
+static void *s_change_ctx;
+static bool s_stats_logged;
+
+/* Used NVS entries of the default partition, or -1 when the stats are unavailable. */
+static int nvs_used_entries(void)
+{
+    nvs_stats_t st;
+    return nvs_get_stats(NULL, &st) == ESP_OK ? (int)st.used_entries : -1;
+}
 
 esp_err_t ma_ha_cfg_init(void)
 {
@@ -75,7 +86,7 @@ esp_err_t ma_ha_cfg_get(ma_ha_cfg_view_t *out)
             if (eerr != ESP_OK && eerr != ESP_ERR_NVS_NOT_FOUND) {
                 err = eerr;
             }
-            out->eos = (eerr == ESP_OK && eos == 1) ? MA_HA_EOS_QUICK : MA_HA_EOS_DEFAULT;
+            out->eos = (eerr == ESP_OK) ? ma_ha_eos_from_stored(eos) : MA_HA_EOS_DEFAULT;
         }
         nvs_close(h);
     }
@@ -124,6 +135,8 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
         return ESP_ERR_INVALID_ARG;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool log_stats = !s_stats_logged;
+    const int used_before = log_stats ? nvs_used_entries() : 0;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
@@ -144,15 +157,33 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
         }
         nvs_close(h);
     }
+    if (err == ESP_OK && log_stats) {
+        s_stats_logged = true;
+        ESP_LOGI(TAG, "first save: nvs used entries %d -> %d", used_before, nvs_used_entries());
+    }
+    void (*cb)(void *) = (err == ESP_OK) ? s_change_cb : NULL;
+    void *cb_ctx = s_change_ctx;
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save failed: %s", esp_err_to_name(err));
+        return err;
     }
-    return err;
+    /* Once, after the commit, outside the lock so the callback may call ma_ha_cfg_get. */
+    if (cb != NULL) {
+        cb(cb_ctx);
+    }
+    return ESP_OK;
 }
 
 void ma_ha_cfg_set_change_cb(void (*cb)(void *ctx), void *ctx)
 {
-    (void)cb;
-    (void)ctx;
+    if (s_lock == NULL) {
+        s_change_cb = cb;
+        s_change_ctx = ctx;
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_change_cb = cb;
+    s_change_ctx = ctx;
+    xSemaphoreGive(s_lock);
 }

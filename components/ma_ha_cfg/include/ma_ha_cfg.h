@@ -29,6 +29,14 @@ typedef enum {
     MA_HA_EOS_QUICK = 1,
 } ma_ha_eos_t;
 
+/* The stored eos byte to the enum: only 1 is quick; 0, 7 or anything else is default (PR-01). A
+ * missing key is read by the caller as default without calling this. Pure, so the host test
+ * covers it. */
+static inline ma_ha_eos_t ma_ha_eos_from_stored(unsigned char stored)
+{
+    return stored == 1 ? MA_HA_EOS_QUICK : MA_HA_EOS_DEFAULT;
+}
+
 typedef struct {
     char url[MA_HA_CFG_URL_CAP];
     char pipeline[MA_HA_CFG_PIPELINE_CAP];

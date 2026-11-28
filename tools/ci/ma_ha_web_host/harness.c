@@ -4,6 +4,7 @@
  *   get URL TOKEN_SET PIPELINE SENSITIVITY CAP
  *        build_get from a view; prints rc, then the body
  *   post                  stdin: one POST body per line -> rc, err_field, then the update fields
+ *   eos STORED|-          ma_ha_eos_from_stored (- is a missing key) -> default or quick
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
  */
 #include <stdbool.h>
@@ -63,6 +64,19 @@ static int cmd_error(int argc, char **argv)
     return 0;
 }
 
+static int cmd_eos(int argc, char **argv)
+{
+    if (argc != 3) {
+        return 2;
+    }
+    ma_ha_eos_t e = MA_HA_EOS_DEFAULT;
+    if (strcmp(argv[2], "-") != 0) {
+        e = ma_ha_eos_from_stored((unsigned char)atoi(argv[2]));
+    }
+    printf("%s\n", e == MA_HA_EOS_QUICK ? "quick" : "default");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -73,6 +87,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "post") == 0) {
         return cmd_post();
+    }
+    if (strcmp(argv[1], "eos") == 0) {
+        return cmd_eos(argc, argv);
     }
     if (strcmp(argv[1], "error") == 0) {
         return cmd_error(argc, argv);

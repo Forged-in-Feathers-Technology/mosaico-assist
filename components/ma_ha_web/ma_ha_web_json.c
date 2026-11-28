@@ -65,6 +65,18 @@ static bool copy_str(const cJSON *item, char *dst, size_t cap)
     return true;
 }
 
+/* A token is printable ASCII with no whitespace: 0x21..0x7e. */
+static bool token_chars_ok(const char *t)
+{
+    for (; *t != '\0'; t++) {
+        unsigned char c = (unsigned char)*t;
+        if (c < 0x21 || c > 0x7e) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field)
 {
@@ -91,13 +103,15 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
     const cJSON *item;
 
     if ((item = cJSON_GetObjectItemCaseSensitive(root, f_url)) != NULL) {
-        if (!copy_str(item, out->url, sizeof(out->url))) {
+        /* An empty url is accepted: it clears the setting. */
+        if (!copy_str(item, out->url, sizeof(out->url)) ||
+            (out->url[0] != '\0' && !ma_ha_url_validate(out->url, NULL))) {
             bad = f_url;
         }
         out->has_url = true;
     }
     if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_token)) != NULL) {
-        if (!copy_str(item, out->token, sizeof(out->token))) {
+        if (!copy_str(item, out->token, sizeof(out->token)) || !token_chars_ok(out->token)) {
             bad = f_token;
         }
         out->has_token = (out->token[0] != '\0');
