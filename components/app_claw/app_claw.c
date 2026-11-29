@@ -649,7 +649,8 @@ static esp_err_t init_memory(const app_claw_config_t *config, const app_claw_sto
             .max_tokens = (uint32_t)strtoul(config->llm_max_tokens, NULL, 10),
             .image_max_bytes = (size_t)strtoul(config->llm_default_image_max_bytes, NULL, 10),
             .supports_tools = app_claw_bool_is_true(config->llm_supports_tools),
-            .supports_vision = app_claw_bool_is_true(config->llm_supports_vision),
+            /* SAFE-04 (plan 03-10): never send an image to the cloud model, whatever NVS or the LLM page store. */
+            .supports_vision = false,
             .image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only),
         },
 #if CONFIG_APP_CLAW_MEMORY_MODE_FULL
@@ -741,7 +742,8 @@ static void app_claw_fill_core_config(const app_claw_config_t *config, claw_core
     core_config->max_tokens = (uint32_t)strtoul(config->llm_max_tokens, NULL, 10);
     core_config->image_max_bytes = (size_t)strtoul(config->llm_default_image_max_bytes, NULL, 10);
     core_config->supports_tools = app_claw_bool_is_true(config->llm_supports_tools);
-    core_config->supports_vision = app_claw_bool_is_true(config->llm_supports_vision);
+    /* SAFE-04 (plan 03-10): forced off in source; the stored llm_supports_vision value is ignored. */
+    core_config->supports_vision = false;
     core_config->image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only);
     core_config->instance_id = 0;
     core_config->system_prompt = APP_SYSTEM_PROMPT;

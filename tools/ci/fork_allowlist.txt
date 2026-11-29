@@ -36,6 +36,7 @@ main/main.c
 main/CMakeLists.txt
 main/idf_component.yml
 sdkconfig.defaults
+components/app_claw/app_claw.c
 README.md
 components/http_server/http_server_core.c
 components/http_server/CMakeLists.txt

@@ -159,3 +159,17 @@ CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=y
 CONFIG_LV_FONT_MONTSERRAT_20=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_32=y
+
+# Safe by default (plan 03-10; SAFE-01, SAFE-04, D-14, D-17): no external messaging channel, no
+# image or camera route to the cloud model and no arbitrary HTTP fetch is compiled in. The local
+# web chat (CONFIG_APP_CLAW_CAP_IM_LOCAL) stays on. tools/ci/check_sdkconfig_safe.py proves these
+# lines on the resolved sdkconfig of every build (build_inside.sh, exit 26).
+CONFIG_APP_CLAW_CAP_IM_QQ=n
+CONFIG_APP_CLAW_CAP_IM_FEISHU=n
+CONFIG_APP_CLAW_CAP_IM_TG=n
+CONFIG_APP_CLAW_CAP_IM_WECHAT=n
+CONFIG_APP_CLAW_CAP_LLM_INSPECT=n
+CONFIG_APP_CLAW_CAP_HTTP_REQUEST=n
+CONFIG_APP_CLAW_LUA_MODULE_CAMERA=n
+CONFIG_APP_CLAW_LUA_MODULE_VISION=n
+CONFIG_APP_CLAW_LUA_MODULE_IMAGE=n
