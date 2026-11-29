@@ -740,8 +740,9 @@ def _redact_lines(text):
 
 def shape_redact_live_context(text):
     """Keep the structure of a GetLiveContext text and drop every real value (D-16, A1).
-    Home Assistant's MCP server puts the yaml-like text inside {"success": bool, "result":
-    "<text>"}; that wrapper is kept (other members are dropped) and the result is redacted."""
+    Home Assistant's MCP server puts the yaml-like text inside {"result": "<text>"} (live
+    probe 03-01: no "success" key). A "success" bool is kept when a version sends one; other
+    members are dropped and the result is redacted."""
     if type(text) is not str:
         raise ControlError("the live context answer has no text")
     if text.startswith("{"):
