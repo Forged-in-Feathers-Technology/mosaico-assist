@@ -41,6 +41,7 @@ boards/esp_mosaico/sdkconfig.defaults.board
 main/Kconfig.projbuild
 components/wechat_binding_service/CMakeLists.txt
 components/wechat_binding_service/wechat_binding_service_stub.c
+components/mosaic_ui/apps/camera/camera_vision.c
 README.md
 components/http_server/http_server_core.c
 components/http_server/CMakeLists.txt

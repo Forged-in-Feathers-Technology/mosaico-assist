@@ -5,6 +5,17 @@
 
 #include "camera_vision.h"
 
+#include "sdkconfig.h"
+
+/*
+ * mosaico-assist (SAFE-04, D-17, plan 03-10): the recognition code below links against the Lua vision
+ * module (motion_detect_*, lua_vision_core_runtime_*), which the safe-by-default build compiles out
+ * (CONFIG_APP_CLAW_LUA_MODULE_VISION=n). Without it the stubs at the end answer ESP_ERR_NOT_SUPPORTED,
+ * so mosaic_camera_set_recognition_mode() fails and the Camera app keeps recognition OFF; the
+ * viewfinder and photo capture do not use this file.
+ */
+#if CONFIG_APP_CLAW_LUA_MODULE_VISION
+
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -319,3 +330,40 @@ void camera_vision_draw_result(uint8_t *pixels, uint32_t width, uint32_t height,
         draw_rectangle(rgb565, width, height, &result->motion_box);
     }
 }
+
+#else /* !CONFIG_APP_CLAW_LUA_MODULE_VISION */
+
+esp_err_t camera_vision_init(void)
+{
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+void camera_vision_deinit(void)
+{
+}
+
+void camera_vision_reset(camera_vision_mode_t mode)
+{
+    (void)mode;
+}
+
+esp_err_t camera_vision_detect(camera_vision_mode_t mode, const uint8_t *pixels, uint32_t width, uint32_t height,
+                               camera_vision_result_t *out_result)
+{
+    (void)mode;
+    (void)pixels;
+    (void)width;
+    (void)height;
+    (void)out_result;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+void camera_vision_draw_result(uint8_t *pixels, uint32_t width, uint32_t height, const camera_vision_result_t *result)
+{
+    (void)pixels;
+    (void)width;
+    (void)height;
+    (void)result;
+}
+
+#endif /* CONFIG_APP_CLAW_LUA_MODULE_VISION */
