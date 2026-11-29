@@ -147,5 +147,85 @@ class VoiceRequestTracer(HostCase):
         self.assertLessEqual(int(info["len"]), 1024)
 
 
+class CancelBackstopAndDrain(HostCase):
+    def cycle(self, n, turn0=1):
+        """n submit-then-cancel pairs: every request id ends up abandoned."""
+        lines = []
+        for i in range(n):
+            lines += ["submit %d %d q" % (turn0 + i, 100 * i), "cancel %d" % (turn0 + i)]
+        return lines
+
+    def test_cancel_in_flight_cancels_once_emits_no_reply_and_keeps_the_id_for_draining(self):
+        rows = self.script(["init 200", "submit 4 1000 q", "cancel 4", "step 1100", "stats", "inflight"])
+        self.assertEqual(rows[2], ["cancel:7A000001", "ok"])
+        self.assertEqual(rows[3], ["rx:7A000001:w0:none", "none"])         # polled with a zero wait, no event
+        st = self.stats(rows[4])
+        self.assertEqual((st["cancelled"], st["abandoned"], st["replied"], st["errors"]), ("1", "1", "0", "0"))
+        self.assertEqual(rows[5], ["0"])
+
+    def test_a_response_for_an_abandoned_id_is_freed_even_30_seconds_later_and_emits_nothing(self):
+        rows = self.script(["init 200", "submit 4 1000 q", "cancel 4", "step 1100", "resp 7A000001 ok too late",
+                            "step 31100", "step 31300", "stats"])
+        self.assertEqual(rows[5], ["rx:7A000001:w0:got", "free:7A000001", "none"])
+        self.assertEqual(rows[6], ["none"])                                # drained: nothing is polled any more
+        st = self.stats(rows[7])
+        self.assertEqual((st["drained"], st["abandoned"], st["replied"]), ("1", "0", "0"))
+
+    def test_four_abandoned_ids_are_all_drained_over_later_steps(self):
+        rows = self.script(["init 200"] + self.cycle(4) + ["stats", "resp 7A000002 err gone", "step 500",
+                                                           "resp 7A000001 ok a", "resp 7A000004 ok b", "step 600",
+                                                           "step 700", "resp 7A000003 okempty", "step 800", "stats"])
+        self.assertEqual(self.stats(rows[9])["abandoned"], "4")
+        self.assertIn("free:7A000002", rows[11])
+        self.assertEqual([c for c in rows[14] if c.startswith("free:")], ["free:7A000001", "free:7A000004"])
+        self.assertIn("free:7A000003", rows[17])
+        last = self.stats(rows[18])
+        self.assertEqual((last["drained"], last["abandoned"], last["drain_lost"], last["replied"]),
+                         ("4", "0", "0", "0"))
+
+    def test_a_ninth_abandoned_id_is_counted_as_drain_lost_and_not_tracked(self):
+        rows = self.script(["init 200"] + self.cycle(9) + ["stats"])
+        st = self.stats(rows[-1])
+        self.assertEqual((st["cancelled"], st["abandoned"], st["drain_lost"]), ("9", "8", "1"))
+        # the lost id (the ninth request) is never polled: its late response stays where it is
+        more = self.script(["init 200"] + self.cycle(9) + ["resp 7A000009 ok x", "step 5000", "stats"])
+        self.assertNotIn("free:7A000009", more[-2])
+        self.assertEqual(self.stats(more[-1])["drained"], "0")
+
+    def test_the_backstop_cancels_at_16_seconds_and_emits_one_timeout_error(self):
+        rows = self.script(["init 200", "submit 6 1000 q", "step 16999", "step 17000", "step 17200", "stats",
+                            "resp 7A000001 ok late", "step 40000", "inflight"])
+        self.assertEqual(rows[2], ["rx:7A000001:w200:none", "none"])
+        self.assertEqual(rows[3], ["rx:7A000001:w200:none", "cancel:7A000001", "event:turn=6:error:TIMEOUT"])
+        self.assertEqual(rows[4], ["rx:7A000001:w0:none", "none"])         # no second timeout
+        st = self.stats(rows[5])
+        self.assertEqual((st["cancelled"], st["errors"], st["abandoned"]), ("1", "1", "1"))
+        self.assertEqual(rows[7], ["rx:7A000001:w0:got", "free:7A000001", "none"])   # the late reply is drained
+
+    def test_an_answer_that_lands_at_the_backstop_is_a_reply_not_a_timeout(self):
+        rows = self.script(["init 200", "submit 6 1000 q", "resp 7A000001 ok just in time", "step 17000"])
+        self.assertEqual(rows[3][-1], "event:turn=6:reply:just in time")
+
+    def test_a_cancel_for_a_turn_that_is_not_in_flight_does_nothing(self):
+        rows = self.script(["init 200", "cancel 4", "submit 5 0 q", "cancel 4", "inflight", "stats"])
+        self.assertEqual(rows[1], ["ok"])
+        self.assertEqual(rows[3], ["ok"])                                  # no cancel call for another turn
+        self.assertEqual(rows[4], ["7A000001"])
+        self.assertEqual(self.stats(rows[5])["cancelled"], "0")
+
+    def test_a_worker_restart_cancels_the_request_in_flight_and_drains_it_without_an_event(self):
+        rows = self.script(["init 200", "submit 4 0 q", "restart", "inflight", "resp 7A000001 ok x", "step 100"])
+        self.assertEqual(rows[2], ["cancel:7A000001", "ok"])
+        self.assertEqual(rows[3], ["0"])
+        self.assertEqual(rows[5], ["rx:7A000001:w0:got", "free:7A000001", "none"])
+
+    def test_a_request_the_glue_posted_under_its_own_id_is_followed_and_drained_by_that_id(self):
+        rows = self.script(["init 200", "submit 4 0 q", "adopt 5", "resp 5 ok adopted", "step 10", "submit 5 20 q",
+                            "adopt 6", "cancel 5", "resp 6 ok x", "step 30"])
+        self.assertEqual(rows[4][-1], "event:turn=4:reply:adopted")
+        self.assertEqual(rows[7], ["cancel:6", "ok"])
+        self.assertEqual(rows[9], ["rx:6:w0:got", "free:6", "none"])
+
+
 if __name__ == "__main__":
     unittest.main()
