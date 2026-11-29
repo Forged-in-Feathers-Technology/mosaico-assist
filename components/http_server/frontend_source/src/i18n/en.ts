@@ -148,7 +148,7 @@ export const en = {
   haBrainBlock: 'Fallback brain',
   haBrainLabel: 'Fallback brain',
   haBrainHint:
-    'Who answers when Home Assistant has no command for what you said. Requests Home Assistant understands but cannot carry out are still answered by Home Assistant.',
+    'Who answers when Home Assistant has no command for what you said, or reads it as a device it cannot find. Requests Home Assistant understands but cannot carry out are still answered by Home Assistant.',
   haBrainAuto: 'Automatic (a Home Assistant AI agent, if it has one)',
   haBrainClaw: 'ESP-Claw agent (on this device)',
   haBrainOff: 'Off',
@@ -158,13 +158,13 @@ export const en = {
   haBrainNoAi:
     'Home Assistant has no AI conversation agent. Add an AI integration such as OpenAI or Ollama in Home Assistant, or use the ESP-Claw agent.',
   haBrainAutoHint:
-    'Uses the first Home Assistant AI agent found. With none, unmatched requests show an error on the screen.',
+    'Uses the first Home Assistant AI agent found. With none, a sentence Home Assistant has no command for shows an error on the screen, and a device it cannot find is answered by Home Assistant.',
   haBrainClawHint:
     'Runs on this device and calls the cloud model you set on the LLM page (OpenAI, Qwen, or a custom compatible URL). It only sees what Home Assistant exposes to Assist, with the limits below.',
   haBrainHaHint:
     'Home Assistant runs the request with its own AI agent. What it can see and control is set in Home Assistant under Voice assistants, Expose. The limits below do not apply to it.',
   haBrainOffHint:
-    'Requests Home Assistant cannot match show an error on the screen.',
+    'A sentence Home Assistant has no command for shows an error on the screen. A device it cannot find is answered by Home Assistant.',
   haBrainNoKey:
     'No API key is set for the ESP-Claw agent. Add one on the LLM page, unless your custom server does not need one.',
   haBrainTrial:
