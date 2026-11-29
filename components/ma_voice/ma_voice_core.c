@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ma_reply.h"
 #include "ma_router.h"
 
 enum { STAGE_STT = 0, STAGE_CONV = 1, STAGE_TTS = 2, STAGE_BRAIN = 3 };
@@ -547,9 +548,8 @@ static void on_stt_text(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t no
 }
 
 /* Speak `text` through the TTS run: the same tail for HA's own text and for a brain's reply. */
-static void begin_tts(ma_voice_core_t *c, const char *text)
+static void begin_tts(ma_voice_core_t *c)
 {
-    copy_text(c->response_text, sizeof c->response_text, text);
     c->stage = STAGE_TTS;
     c->run_active = true;
     c->run_started = false;
@@ -559,14 +559,22 @@ static void begin_tts(ma_voice_core_t *c, const char *text)
     emit_view(c, false, false);
 }
 
-/* The brain's answer is here: the brain timer stops and the TTS leg gets its own 20 s (D-04). */
-static void brain_speak(ma_voice_core_t *c, uint32_t now, const char *text)
+/* The brain's answer is here: it is cut for the ear (D-06), remembered for a follow-up (D-07), the brain
+ * timer stops and the TTS leg gets its own 20 s (D-04). Returns false when nothing speakable is left. */
+static bool brain_speak(ma_voice_core_t *c, uint32_t now, const char *text, const char *conversation_id)
 {
+    if (ma_reply_trim(text, c->cfg.reply_cap_bytes, c->response_text, sizeof c->response_text) == 0) {
+        c->response_text[0] = '\0';
+        return false;
+    }
     c->brain_timer = false;
     c->reply_seen = true;
     c->reply_timer = true;
     c->reply_deadline_ms = now + c->cfg.reply_timeout_ms;
-    begin_tts(c, text);
+    ma_reply_carry_store(&c->carry, c->brain_kind, c->request_text, c->response_text, conversation_id,
+                         now + c->cfg.followup_window_ms);
+    begin_tts(c);
+    return true;
 }
 
 static void enter_brain(ma_voice_core_t *c, uint32_t now, int kind, ma_voice_answerer_t who)
@@ -592,7 +600,9 @@ static void on_brain_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, ui
         fail(c, now, MA_VOICE_ERR_HA_AI_FAILED);
         return;
     }
-    brain_speak(c, now, e->speech);
+    if (!brain_speak(c, now, e->speech, e->conversation_id)) {
+        fail(c, now, MA_VOICE_ERR_HA_AI_FAILED);
+    }
 }
 
 static void on_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t now)
@@ -617,11 +627,14 @@ static void on_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t
             end_turn(c, now, MA_VOICE_OUTCOME_OK, MA_VOICE_ERR_NONE, 0);  /* nothing to say */
             return;
         }
-        begin_tts(c, e->speech);  /* HA's text is spoken as written (D-01): never trimmed */
+        copy_text(c->response_text, sizeof c->response_text, e->speech);  /* spoken as written (D-01): never trimmed */
+        begin_tts(c);
         return;
     case MA_ROUTE_HANDOFF_CLAW: {
         enter_brain(c, now, BRAIN_AGENT, MA_VOICE_ANSWER_AGENT);
-        copy_text(c->agent_text, sizeof c->agent_text, c->request_text);
+        /* D-07: inside the window the agent also gets the last request and answer; nothing else is carried */
+        ma_reply_carry_compose(ma_reply_carry_valid(&c->carry, BRAIN_AGENT, now) ? &c->carry : NULL, c->request_text,
+                               c->agent_text, sizeof c->agent_text);
         c->agent_inflight = true;
         emit_text(c, MA_VOICE_ACT_HANDOFF_AGENT, c->agent_text);
         return;
@@ -633,7 +646,7 @@ static void on_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t
         a.kind = MA_VOICE_ACT_SEND_CONVERSATION;
         a.text = c->request_text;
         a.agent_id = d.agent_id;
-        a.conversation_id = EMPTY;
+        a.conversation_id = ma_reply_carry_valid(&c->carry, BRAIN_HA_AI, now) ? c->carry.conversation_id : EMPTY;
         emit(c, &a);
         return;
     }
@@ -655,7 +668,9 @@ static void on_agent_reply(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t
         fail(c, now, MA_VOICE_ERR_AGENT_UNREACHABLE);
         return;
     }
-    brain_speak(c, now, e->text);
+    if (!brain_speak(c, now, e->text, NULL)) {
+        fail(c, now, MA_VOICE_ERR_AGENT_UNREACHABLE);
+    }
 }
 
 static void on_agent_error(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t now)
@@ -907,10 +922,14 @@ int ma_voice_format_malat(const ma_voice_malat_t *m, char *out, size_t cap)
     put_ms(f[4], sizeof f[4], m->tts_url_ms);
     put_ms(f[5], sizeof f[5], m->first_audio_ms);
     put_ms(f[6], sizeof f[6], m->idle_ms);
+    char be[16];
+    put_ms(be, sizeof be, m->brain_end_ms);
+    const char *const brain = m->brain == BRAIN_AGENT ? "agent" : m->brain == BRAIN_HA_AI ? "ha_ai" : "none";
     int n = snprintf(out, cap,
                      "MALAT turn=%lu outcome=%s press=0 capture_open=%s eos=%s stt_end=%s conv_end=%s tts_url=%s "
-                     "first_audio=%s idle=%s",
-                     (unsigned long)m->turn, outcome_name(m->outcome), f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+                     "first_audio=%s idle=%s brain=%s brain_end=%s",
+                     (unsigned long)m->turn, outcome_name(m->outcome), f[0], f[1], f[2], f[3], f[4], f[5], f[6], brain,
+                     be);
     if (n < 0 || (size_t)n >= cap) {
         if (cap > 0) {
             out[0] = '\0';

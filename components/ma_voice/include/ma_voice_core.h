@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ma_reply.h"   /* ma_reply_carry_t */
 #include "ma_router.h"  /* ma_router_cfg_t */
 #include "ma_tone.h"    /* ma_tone_id_t */
 
@@ -283,6 +284,7 @@ typedef struct ma_voice_core {
     ma_voice_tool_t tool_first;
     ma_voice_tool_t tool_last;
     char agent_text[MA_VOICE_TEXT_MAX];  /* the HANDOFF_AGENT text */
+    ma_reply_carry_t carry;  /* D-07: the last brain turn, RAM only, dropped after followup_window_ms */
     ma_voice_action_t queue[MA_VOICE_ACTIONS_MAX];
     size_t queue_len;
     uint32_t actions_lost;
@@ -322,8 +324,9 @@ const ma_voice_counters_t *ma_voice_core_counters(const ma_voice_core_t *c);
 
 /**
  * `MALAT turn=<n> outcome=<ok|cancel|error_<name>> press=0 capture_open=<ms> eos=<ms> stt_end=<ms>
- *  conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms>` on one line, ms after the press and `-`
- * for a stage not reached. tools/ci/parse_malat.py reads it. Returns the length, or -1 if it
+ *  conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms> brain=<none|ha_ai|agent> brain_end=<ms|->`
+ * on one line, ms after the press and `-` for a stage not reached. The line holds codes and times
+ * only: never request, answer or conversation id text. tools/ci/parse_malat.py reads it. Returns the length, or -1 if it
  * does not fit in `cap` (the output is then empty).
  */
 int ma_voice_format_malat(const ma_voice_malat_t *m, char *out, size_t cap);

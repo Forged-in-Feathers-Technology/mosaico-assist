@@ -19,7 +19,7 @@ COMP = ROOT / "components" / "ma_voice"
 HARNESS = HERE / "ma_voice_host" / "harness.c"
 PROTO = ROOT / "components" / "ma_ha_proto"
 CJSON = HERE / "ma_host" / "cjson"
-SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
+SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", COMP / "ma_reply.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
 INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include", PROTO / "include", CJSON]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
@@ -173,7 +173,7 @@ class HappyPath(VoiceBase):
     def test_the_malat_line_is_exactly_the_agreed_one(self):
         r = self.run_script(HAPPY)
         self.assertEqual(r.malat, ["MALAT turn=1 outcome=ok press=0 capture_open=200 eos=2380 stt_end=2500 "
-                                   "conv_end=2680 tts_url=2890 first_audio=3260 idle=4800"])
+                                   "conv_end=2680 tts_url=2890 first_audio=3260 idle=4800 brain=none brain_end=-"])
 
     def test_the_mapriv_line_and_counters(self):
         r = self.run_script(HAPPY)
@@ -530,7 +530,7 @@ class Contracts(VoiceBase):
     def test_the_malat_line_marks_stages_never_reached_with_a_dash(self):
         r = self.run_script(LINK + "press 0\ntap 50\n")
         self.assertEqual(r.malat, ["MALAT turn=1 outcome=cancel press=0 capture_open=- eos=- stt_end=- conv_end=- "
-                                   "tts_url=- first_audio=- idle=50"])
+                                   "tts_url=- first_audio=- idle=50 brain=none brain_end=-"])
 
 
 STEP1 = "conversation.home_assistant"
@@ -590,6 +590,138 @@ class Handoff(VoiceBase):
         r = self.run_script(LINK + CONV + self.MISS)
         self.assertEqual(r.where("SEND_RUN_TTS"), [])
         self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+
+class Reply(VoiceBase):
+    def trim(self, cap, text, out_size=None):
+        argv = [str(self.binary), "trim", str(cap), text] + ([str(out_size)] if out_size else [])
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        n, _, got = done.stdout.rstrip("\n").partition(":")
+        self.assertEqual(int(n), len(got.encode("utf-8")))
+        return got
+
+    def test_cut_at_the_last_sentence_end_before_the_cap(self):
+        self.assertEqual(self.trim(20, "One. Two two two. Three three."), "One. Two two two.")
+        self.assertEqual(self.trim(20, "Wow! Are you sure? Yes indeed it is."), "Wow! Are you sure?")
+
+    def test_no_sentence_end_cuts_at_the_last_space(self):
+        self.assertEqual(self.trim(12, "alpha beta gamma delta"), "alpha beta")
+        self.assertEqual(self.trim(8, "abcdefghijkl"), "abcdefgh")  # no space at all: the cap itself
+
+    def test_a_decimal_point_is_not_a_sentence_end(self):
+        self.assertEqual(self.trim(12, "It is 21.5 degrees today"), "It is 21.5")
+
+    def test_never_inside_a_utf8_sequence(self):
+        # an emoji (4 bytes) and a CJK character (3 bytes) straddling the cap
+        self.assertEqual(self.trim(10, "abcdefgh\U0001F600tail"), "abcdefgh")
+        self.assertEqual(self.trim(10, "abcdefgh\u4e2dtail"), "abcdefgh")
+        self.assertEqual(self.trim(11, "abcdefgh\u4e2dtail"), "abcdefgh\u4e2d")
+        self.assertEqual(self.trim(100, "abc\U0001F600def", 7), "abc")  # the output buffer bound cuts too
+
+    def test_cjk_full_stops_end_a_sentence(self):
+        for stop in ("\u3002", "\uff01", "\uff1f"):
+            self.assertEqual(self.trim(20, "\u4eca\u65e5" + stop + "\u660e\u65e5\u3082\u3044\u3044\u3067\u3059\u306d"),
+                             "\u4eca\u65e5" + stop)
+
+    def test_markers_are_removed_and_short_text_is_unchanged(self):
+        self.assertEqual(self.trim(300, "**Hello** `there` ### friend"), "Hello there  friend")
+        self.assertEqual(self.trim(300, "Short and sweet."), "Short and sweet.")
+        self.assertEqual(self.trim(16, "Short and sweet."), "Short and sweet.")  # exactly at the cap
+        self.assertEqual(self.trim(300, "***"), "")
+
+    def test_trailing_spaces_go(self):
+        self.assertEqual(self.trim(6, "abc   def ghi"), "abc")
+
+
+class FollowUp(VoiceBase):
+    """D-07: a short RAM-only carry of the last brain turn; nothing in any line or view."""
+
+    @staticmethod
+    def turn(t0, brain, answer_line, request="good name for a cat", miss_json=None):
+        """A whole turn from the press at t0 to the idle view; the miss arrives at t0 + 2680."""
+        t = lambda n: t0 + n
+        lines = ["press %d" % t0, "tone_done LISTEN %d" % t(160), "tick %d" % t(200),
+                 "event RUN_STARTED %d 4 1" % t(210), "event VAD_END %d" % t(2380),
+                 "event STT_TEXT %d %s" % (t(2500), request), "event RUN_END %d" % t(2501),
+                 miss_json or "event CONV_RESULT %d error no_intent_match Sorry" % t(2680), answer_line % t(3000),
+                 "event TTS_URL %d /x.mp3" % t(3200), "event PLAYBACK_STARTED %d" % t(3300),
+                 "event PLAYBACK_DONE %d" % t(4800)]
+        return "\n".join(lines) + "\n"
+
+    def two_claw_turns(self, gap):
+        first = self.turn(0, "claw", "event AGENT_REPLY %d Try Miso.")
+        second = self.turn(gap, "claw", "event AGENT_REPLY %d Sure.", request="and a dog")
+        return self.run_script(CLAW + LINK + first + second)
+
+    def test_a_handoff_inside_the_window_carries_the_last_request_and_answer(self):
+        r = self.two_claw_turns(60000)
+        texts = [a[3].strip('"') for a in r.where("HANDOFF_AGENT")]
+        self.assertEqual(texts[0], "good name for a cat")
+        self.assertEqual(texts[1], "Earlier the user asked: good name for a cat You answered: Try Miso. "
+                                   "Now the user says: and a dog")
+
+    def test_the_window_closes_exactly_180_s_after_the_reply(self):
+        # the first reply arrives at 3000 and the second miss at gap + 2680: delay = gap + 2680 - 3000
+        for delay, carried in ((60000, True), (179999, True), (180000, False), (181000, False)):
+            r = self.two_claw_turns(delay + 320)
+            texts = [a[3].strip('"') for a in r.where("HANDOFF_AGENT")]
+            self.assertEqual(texts[1].startswith("Earlier"), carried, delay)
+            if not carried:
+                self.assertEqual(texts[1], "and a dog")
+
+    def test_a_ha_ai_turn_carries_the_returned_conversation_id_and_drops_it_after_the_window(self):
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Try Miso."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-1"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        for gap, want in ((60000, "c-1"), (200000, "")):
+            r = self.run_script("brain ha conv.x - 0\n" + LINK + self.turn(0, "ha", ai_line) +
+                                self.turn(gap, "ha", ai_line, request="and a dog"))
+            convs = [r.conversation(a) for a in r.where("SEND_CONVERSATION")]
+            ai_calls = [c for c in convs if c[1] == "conv.x"]
+            self.assertEqual([c[2] for c in ai_calls], ["", want], gap)
+
+    def test_a_carry_of_the_other_brain_is_not_used(self):
+        r = self.run_script(CLAW + LINK + self.turn(0, "claw", "event AGENT_REPLY %d Try Miso.") +
+                            "brain ha conv.x - 0\n" + self.turn(60000, "ha", "event AGENT_REPLY %d x", request="more"))
+        ha = [r.conversation(a) for a in r.where("SEND_CONVERSATION") if r.conversation(a)[1] == "conv.x"]
+        self.assertEqual([c[2] for c in ha], [""])
+
+    def test_nothing_of_the_carry_reaches_malat_or_the_views_of_another_turn(self):
+        r = self.two_claw_turns(60000)
+        for line in r.malat:
+            self.assertRegex(line, r"^MALAT turn=\d+ outcome=\S+ press=0 (?:[a-z_]+=(?:\d+|-) ){7}brain=(none|ha_ai|agent) "
+                                   r"brain_end=(\d+|-)$")
+            for secret in ("Miso", "cat", "dog", "Earlier"):
+                self.assertNotIn(secret, line)
+
+    def test_a_cancelled_turn_stores_nothing(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\ntap 2700\n" +
+                            self.turn(60000, "claw", "event AGENT_REPLY %d Sure.", request="again"))
+        self.assertEqual(r.where("HANDOFF_AGENT")[1][3].strip('"'), "again")
+
+    def test_the_malat_line_names_the_brain_and_when_its_reply_came(self):
+        r = self.run_script(CLAW + LINK + self.turn(0, "claw", "event AGENT_REPLY %d Try Miso."))
+        self.assertTrue(r.malat[-1].endswith(" brain=agent brain_end=3000"), r.malat[-1])
+        r = self.run_script(LINK + HAPPY.replace("link 1 0\n", ""))
+        self.assertTrue(r.malat[-1].endswith(" brain=none brain_end=-"), r.malat[-1])
+
+    def test_a_long_brain_reply_is_cut_before_tts_but_ha_speech_never_is(self):
+        long_reply = "Sentence number one is here. " * 20
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\n"
+                            "event AGENT_REPLY 3000 %s\n" % long_reply)
+        spoken = r.where("SEND_RUN_TTS")[0][3].strip('"')
+        self.assertLessEqual(len(spoken.encode()), 300)
+        self.assertTrue(spoken.endswith("here."))
+        ha_text = "Word " * 100
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error failed_to_handle %s\n" % ha_text)
+        self.assertEqual(r.where("SEND_RUN_TTS")[0][3].strip('"'), ha_text)
+
+    def test_a_reply_that_trims_to_nothing_is_unreachable(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\nevent AGENT_REPLY 3000 ***\n")
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertIn("outcome=error_agent_unreachable", r.malat[-1])
 
 
 class BrainStage(VoiceBase):

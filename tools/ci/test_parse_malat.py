@@ -144,6 +144,32 @@ class FirmwareFormatCases(unittest.TestCase):
         self.assertEqual(code, 3)       # the only MAPRIV line has a press: window not proven
 
 
+class BrainFieldCases(unittest.TestCase):
+    """Phase 3 appends brain= and brain_end=; the Phase 2 line shape keeps parsing."""
+
+    def test_a_phase_3_line_with_the_brain_pair_parses(self):
+        log = (malat(1) + " brain=agent brain_end=2750\n" + malat(2) + " brain=none brain_end=-\n" +
+               malat(3) + " brain=ha_ai brain_end=2700\n")
+        code, out, err = run_main(["--format", "json", "-"], log)
+        self.assertEqual(code, 0, err)
+        turns = json.loads(out)["turns"]
+        self.assertEqual([(t["brain"], t["brain_end"]) for t in turns],
+                         [("agent", 2750), ("none", None), ("ha_ai", 2700)])
+
+    def test_a_phase_2_line_without_the_pair_still_parses_with_empty_brain_columns(self):
+        code, out, err = run_main(["--format", "json", "-"], THREE_TURNS)
+        self.assertEqual(code, 0, err)
+        turns = json.loads(out)["turns"]
+        self.assertEqual([(t["brain"], t["brain_end"]) for t in turns], [(None, None)] * 3)
+        code, out, _ = run_main(["-"], THREE_TURNS)
+        self.assertIn("brain_end", out)
+
+    def test_a_bad_brain_name_or_a_half_pair_is_malformed(self):
+        for tail in (" brain=claw brain_end=1", " brain=agent", " brain_end=1", " brain=agent brain_end=x"):
+            code, _, err = run_main(["-"], malat(1) + tail + "\n")
+            self.assertEqual(code, 1, tail)
+
+
 class MalformedCases(unittest.TestCase):
     def assert_bad(self, line, text=None):
         code, out, err = run_main(["-"], line + "\n")

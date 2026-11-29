@@ -6,6 +6,7 @@
  *                                     prints the ma_router_route route: 0 speak HA, 1 handoff to ESP-Claw,
  *                                     2 handoff to a HA AI agent, 3 fail (BRAIN auto|claw|ha|off, "-" no agent;
  *                                     default: claw, ready)
+ *   harness trim CAP TEXT [OUTSIZE]  prints ma_reply_trim(TEXT, CAP) into a buffer of OUTSIZE (default 1100) bytes
  *   harness fuzz SEED COUNT PRESSES   COUNT seeded pseudo-random inputs (PRESSES 0: never a press, 1: presses
  *                                     allowed); prints a FUZZ line with the counters and the violations found
  *
@@ -38,6 +39,7 @@
 #include <string.h>
 
 #include "ma_ha_proto.h"
+#include "ma_reply.h"
 #include "ma_router.h"
 #include "ma_voice_core.h"
 
@@ -548,6 +550,16 @@ int main(int argc, char **argv)
             rc = g_rcfg;
         }
         printf("%d\n", (int)ma_router_route(&in, &rc).route);
+        return 0;
+    }
+    if (argc >= 4 && strcmp(argv[1], "trim") == 0) {
+        char out[1100];
+        size_t out_size = argc >= 5 ? (size_t)strtoul(argv[4], NULL, 10) : sizeof out;
+        if (out_size > sizeof out) {
+            out_size = sizeof out;
+        }
+        const size_t n = ma_reply_trim(argv[3], (size_t)strtoul(argv[2], NULL, 10), out, out_size);
+        printf("%zu:%s\n", n, out);
         return 0;
     }
     if (argc >= 3 && strcmp(argv[1], "run") == 0) {
