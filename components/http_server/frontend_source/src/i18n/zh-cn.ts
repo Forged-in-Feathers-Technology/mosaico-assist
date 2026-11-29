@@ -137,6 +137,26 @@ export const zhCn: Dict = {
   haCauseTimeout: 'Home Assistant 在 10 秒内没有响应。',
   haCauseBusy: '另一个连接测试正在进行。请几秒后重试。',
   haCauseUnknown: '连接测试失败。请检查地址和令牌后重试。',
+  haBrainBlock: '备用智能体',
+  haBrainLabel: '备用智能体',
+  haBrainHint:
+    '当 Home Assistant 没有对应指令时由谁来回答。Home Assistant 理解但无法执行的请求仍由 Home Assistant 自己回答。',
+  haBrainAuto: '自动（如有，使用 Home Assistant 的 AI 代理）',
+  haBrainClaw: 'ESP-Claw 智能体（本设备）',
+  haBrainOff: '关闭',
+  haBrainHaGroup: 'Home Assistant 代理',
+  haBrainNotListed: '{name}（未列出）',
+  haBrainListHint: '测试连接后可列出 Home Assistant 代理。',
+  haBrainNoAi:
+    'Home Assistant 没有 AI 对话代理。请在 Home Assistant 中添加 OpenAI 或 Ollama 等 AI 集成，或使用 ESP-Claw 智能体。',
+  haBrainAutoHint: '使用找到的第一个 Home Assistant AI 代理。没有时，无法匹配的请求会在屏幕上显示错误。',
+  haBrainClawHint:
+    '在本设备上运行，并调用你在 LLM 页面设置的云端模型（OpenAI、Qwen 或自定义兼容地址）。它只能看到 Home Assistant 向 Assist 开放的内容，并受下方限制约束。',
+  haBrainHaHint:
+    '由 Home Assistant 自己的 AI 代理处理请求。它能看到和控制什么，在 Home Assistant 的“语音助手”中的“公开”里设置。下方限制对它不适用。',
+  haBrainOffHint: 'Home Assistant 无法匹配的请求会在屏幕上显示错误。',
+  haBrainNoKey: '尚未为 ESP-Claw 智能体设置 API 密钥。请在 LLM 页面添加，除非你的自定义服务器不需要。',
+  haBrainTrial: '语音不使用 Espressif 试用提供方。请在 LLM 页面选择 OpenAI、Qwen 或自定义地址。',
 
   logsDesc: '仅显示打开此页面后产生的设备日志，不提供历史记录。',
   logsConnecting: '连接中…',
