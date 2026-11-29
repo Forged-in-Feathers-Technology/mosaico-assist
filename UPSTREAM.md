@@ -80,10 +80,11 @@ did it. New files in our own paths (see `tools/ci/fork_allowlist.txt`) do not be
 | components/http_server/frontend_source/src/App.tsx | `HaPage` lazy import and a `<Show when={currentTab() === 'ha'}>` block, inserted lines only | 02-07 |
 | components/http_server/frontend_source/src/components/layout/Sidebar.tsx | `House` icon import, `IconHa`, `'navHa'` in the `LeafNode` label union and one `ha` leaf under System Settings in `NAV_TREE`; inserted lines only | 02-07 |
 | components/http_server/frontend_source/src/state/dirty.ts | `'ha'` added to `TabId` and to the initial dirty map | 02-07 |
-| components/http_server/frontend_source/src/i18n/en.ts | `navHa` and the `ha*` keys for the Home Assistant page, inserted after `navLogs` | 02-07 |
-| components/http_server/frontend_source/src/i18n/zh-cn.ts | the same keys with Chinese translations (the typed `Dict` requires both) | 02-07 |
+| components/http_server/frontend_source/src/i18n/en.ts | `navHa` and the `ha*` keys for the Home Assistant page, inserted after `navLogs`; plan 03-11 adds the `haBrain*` and `haSafety*` keys (Fallback brain and Agent safety blocks), inserted after `haCauseUnknown` | 02-07, 03-11 |
+| components/http_server/frontend_source/src/i18n/zh-cn.ts | the same keys with Chinese translations (the typed `Dict` requires both), including the plan 03-11 `haBrain*` and `haSafety*` keys | 02-07, 03-11 |
 | components/http_server/frontend_source/src/components/ui/Banner.tsx | `kind: 'warning'` (orange text and tint) for the admin-token and no-pipeline notices | 02-07 |
-| components/http_server/frontend_source/dist/index.html.gz | rebuilt with `pnpm build` from the sources above; no dependency change | 02-07 |
+| components/http_server/frontend_source/src/pages/LlmPage.tsx | plan 03-11 (D-10): a `visiblePresets` memo filters the provider preset buttons so `trial` is offered only while `llm_endpoint_provider` is `trial`; the `trial` preset object, its i18n key and `applyPreset` branch stay compiled; one use of `PRESET_BUTTONS.map` changed to `visiblePresets().map` | 03-11 |
+| components/http_server/frontend_source/dist/index.html.gz | rebuilt with `pnpm build` from the sources above; no dependency change; rebuilt again by plan 03-11 for the Fallback brain and Agent safety blocks | 02-07, 03-11 |
 
 `.gitlab-ci.yml` and `.gitlab/` are left in place on purpose: GitHub ignores them and
 keeping them reduces merge conflicts. They contain no upload job.
