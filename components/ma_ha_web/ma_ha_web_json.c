@@ -43,7 +43,27 @@ static const char *brain_name(ma_ha_brain_t b)
     }
 }
 
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
+/* The provider id is shown in a banner: letters, digits and underscore only, at most 31 bytes and
+ * terminated inside the field; anything else is not written (T-03-09). */
+static bool provider_ok(const char *p)
+{
+    size_t n = strnlen(p, 32);
+    if (n >= 32) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        const char c = p[i];
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '_';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
+                        size_t cap)
 {
     if (view == NULL) {
         return emit(NULL, out, cap);
@@ -63,7 +83,10 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
         cJSON_AddBoolToObject(root, "allow_locks", view->allow_locks) == NULL ||
         cJSON_AddBoolToObject(root, "allow_alarm", view->allow_alarm) == NULL ||
         cJSON_AddBoolToObject(root, "allow_covers", view->allow_covers) == NULL ||
-        cJSON_AddBoolToObject(root, "allow_scripts", view->allow_scripts) == NULL) {
+        cJSON_AddBoolToObject(root, "allow_scripts", view->allow_scripts) == NULL ||
+        cJSON_AddBoolToObject(root, "llm_key_set", llm != NULL && llm->llm_key_set) == NULL ||
+        cJSON_AddStringToObject(root, "llm_provider",
+                                llm != NULL && provider_ok(llm->llm_provider) ? llm->llm_provider : "") == NULL) {
         cJSON_Delete(root);
         return emit(NULL, out, cap);
     }
@@ -351,7 +374,7 @@ int ma_ha_web_parse_test_post(const char *body, size_t len, char *url, size_t ur
     return 0;
 }
 
-static cJSON *test_result_object(const ma_ha_test_result_t *r, size_t keep)
+static cJSON *test_result_object(const ma_ha_test_result_t *r, size_t keep, size_t keep_agents)
 {
     const bool done = r->state == MA_HA_TEST_DONE;
     const char *state = r->state == MA_HA_TEST_RUNNING ? "running" : done ? "done" : "idle";
@@ -390,6 +413,30 @@ static cJSON *test_result_object(const ma_ha_test_result_t *r, size_t keep)
         cJSON_Delete(root);
         return NULL;
     }
+    cJSON *agents = cJSON_CreateArray();
+    if (agents == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    cJSON_AddItemToObject(root, "agents", agents);   /* owned by root from here */
+    const bool have_agents = done && r->agents_ok;
+    for (size_t i = 0; have_agents && i < keep_agents; i++) {
+        cJSON *a = cJSON_CreateObject();
+        if (a == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+        cJSON_AddItemToArray(agents, a);
+        if (cJSON_AddStringToObject(a, "id", r->agents.agents[i].id) == NULL ||
+            cJSON_AddStringToObject(a, "name", r->agents.agents[i].name) == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    if (cJSON_AddBoolToObject(root, "agents_ok", have_agents) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
     return root;
 }
 
@@ -399,11 +446,17 @@ int ma_ha_web_build_test_result(const ma_ha_test_result_t *r, char *out, size_t 
         return emit(NULL, out, cap);
     }
     size_t keep = r->list.count < MA_HA_PIPELINES_MAX ? r->list.count : MA_HA_PIPELINES_MAX;
+    size_t keep_agents = r->agents.count < MA_HA_AGENTS_MAX ? r->agents.count : MA_HA_AGENTS_MAX;
     for (;;) {
-        int n = emit(test_result_object(r, keep), out, cap);
-        if (n >= 0 || keep == 0) {
+        int n = emit(test_result_object(r, keep, keep_agents), out, cap);
+        if (n >= 0 || (keep == 0 && keep_agents == 0)) {
             return n;
         }
-        keep--;   /* the escaped names did not fit: leave the last pipeline out and retry */
+        /* The escaped names did not fit: leave the last agent out first, then the last pipeline. */
+        if (keep_agents > 0) {
+            keep_agents--;
+        } else {
+            keep--;
+        }
     }
 }

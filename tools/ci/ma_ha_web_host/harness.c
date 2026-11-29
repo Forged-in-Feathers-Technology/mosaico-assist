@@ -1,10 +1,11 @@
 /* Host harness for components/ma_ha_web (the pure JSON side) and the pure ma_ha_cfg mapping, driven by
  * tools/ci/test_ma_ha_web_host.py. Test data only.
  *
- *   get LOCAL REMOTE ACTIVE TOKEN_SET PIPELINE SENSITIVITY CAP [BRAIN AGENT LOCKS ALARM COVERS SCRIPTS]
+ *   get LOCAL REMOTE ACTIVE TOKEN_SET PIPELINE SENSITIVITY CAP [BRAIN AGENT LOCKS ALARM COVERS SCRIPTS [KEY_SET PROVIDER]]
  *        build_get from a view (- is empty; ACTIVE is local or remote); prints rc, then the body.
  *        The optional tail is the brain (auto, claw, ha, off or a stored byte), the agent and the
- *        four switches (0 or 1); without it the view is a fresh device (brain auto, all off)
+ *        four switches (0 or 1); without it the view is a fresh device (brain auto, all off). The last
+ *        two are llm_key_set (0 or 1) and the provider; without them llm is NULL
  *   apply LOCAL REMOTE ACTIVE TOKEN_SET BODY
  *        the stored state (- is empty) after a POST BODY is parsed and ma_ha_cfg_core_apply runs:
  *        rc, local, remote, active, token_set, erase_token, set_token, changed (connection_changed)
@@ -14,8 +15,9 @@
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
  *   ctype VALUE|-         ma_ha_web_is_json_content_type (- is NULL) -> 1 or 0
  *   tpost                 stdin: one POST /api/ha/test body per line -> rc, err, url, token
- *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...]
- *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name
+ *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...] [@ok] [@ID|NAME ...]
+ *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name. An
+ *        entry that starts with @ is an agent; the bare entry @ok sets agents_ok
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -31,12 +33,12 @@ static const char *dash(const char *v)
 
 static int cmd_get(int argc, char **argv)
 {
-    if (argc != 9 && argc != 15) {
+    if (argc != 9 && argc != 15 && argc != 17) {
         return 2;
     }
     ma_ha_cfg_view_t view;
     memset(&view, 0, sizeof view);
-    if (argc == 15) {
+    if (argc >= 15) {
         view.brain = ma_ha_brain_from_stored((unsigned char)(strcmp(argv[9], "claw") == 0 ? 1
                                              : strcmp(argv[9], "ha") == 0 ? 2
                                              : strcmp(argv[9], "off") == 0 ? 3 : 0));
@@ -54,7 +56,13 @@ static int cmd_get(int argc, char **argv)
     view.eos = strcmp(argv[7], "quick") == 0 ? MA_HA_EOS_QUICK : MA_HA_EOS_DEFAULT;
     size_t cap = (size_t)atoi(argv[8]);
     char *out = malloc(cap + 1);
-    int rc = ma_ha_web_build_get(&view, out, cap);
+    ma_ha_web_llm_t llm;
+    memset(&llm, 0, sizeof llm);
+    if (argc == 17) {
+        llm.llm_key_set = strcmp(argv[15], "1") == 0;
+        snprintf(llm.llm_provider, sizeof llm.llm_provider, "%s", dash(argv[16]));
+    }
+    int rc = ma_ha_web_build_get(&view, argc == 17 ? &llm : NULL, out, cap);
     printf("%d\t%s\n", rc, rc < 0 ? "" : out);
     free(out);
     return 0;
@@ -207,7 +215,25 @@ static int cmd_tresult(int argc, char **argv)
     snprintf(r.ha_version, sizeof r.ha_version, "%s", strcmp(argv[7], "-") ? argv[7] : "");
     snprintf(r.list.preferred, sizeof r.list.preferred, "%s", strcmp(argv[8], "-") ? argv[8] : "");
     size_t cap = (size_t)atoi(argv[9]);
-    for (int i = 10; i < argc && r.list.count < MA_HA_PIPELINES_MAX; i++) {
+    for (int i = 10; i < argc; i++) {
+        if (strcmp(argv[i], "@ok") == 0) {
+            r.agents_ok = true;
+            continue;
+        }
+        if (argv[i][0] == '@') {
+            char *abar = strchr(argv[i], '|');
+            if (abar == NULL || r.agents.count >= MA_HA_AGENTS_MAX) {
+                return 2;
+            }
+            *abar = '\0';
+            snprintf(r.agents.agents[r.agents.count].id, sizeof r.agents.agents[0].id, "%s", argv[i] + 1);
+            snprintf(r.agents.agents[r.agents.count].name, sizeof r.agents.agents[0].name, "%s", abar + 1);
+            r.agents.count++;
+            continue;
+        }
+        if (r.list.count >= MA_HA_PIPELINES_MAX) {
+            return 2;
+        }
         char *bar = strchr(argv[i], '|');
         if (bar == NULL) {
             return 2;

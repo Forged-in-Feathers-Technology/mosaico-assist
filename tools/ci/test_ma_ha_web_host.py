@@ -33,7 +33,7 @@ OTHER = "https" + ":" + "//other.test"
 
 # D-09, D-13: a device that never saved a brain or a switch.
 FRESH = {"brain": "auto", "brain_agent": "", "allow_locks": False, "allow_alarm": False,
-         "allow_covers": False, "allow_scripts": False}
+         "allow_covers": False, "allow_scripts": False, "llm_key_set": False, "llm_provider": ""}
 
 
 def compile_harness(out):
@@ -72,12 +72,15 @@ class HostCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode("utf-8")
 
-    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None):
-        """brain is None (a fresh device) or (brain, agent, locks, alarm, covers, scripts)."""
+    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None, llm=None):
+        """brain is None (a fresh device) or (brain, agent, locks, alarm, covers, scripts); llm is None
+        (the NULL the builder tolerates) or (key_set, provider)."""
         tail = []
         if brain is not None:
             b, agent, *sw = brain
             tail = [b, agent or "-", *("1" if x else "0" for x in sw)]
+            if llm is not None:
+                tail += ["1" if llm[0] else "0", llm[1] or "-"]
         rc, _, body = self.run_bin("get", local or "-", remote or "-", active, "1" if token_set else "0",
                                    pipeline or "-", sens, cap, *tail).rstrip("\n").partition("\t")
         return int(rc), body
@@ -120,7 +123,7 @@ class HostCase(unittest.TestCase):
             rows.append(row)
         return rows
 
-    def tresult(self, state, cause, ok, admin, http, ver, preferred, entries=(), cap=6144):
+    def tresult(self, state, cause, ok, admin, http, ver, preferred, entries=(), cap=8192):
         rc, _, body = self.run_bin("tresult", state, cause, int(ok), int(admin), http, ver or "-",
                                    preferred or "-", cap, *entries).rstrip("\n").partition("\t")
         return int(rc), body
@@ -136,7 +139,8 @@ class GetBody(HostCase):
         self.assertEqual(rc, len(body))
         self.assertEqual(list(json.loads(body)),
                          ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity",
-                          "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts"])
+                          "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts",
+                          "llm_key_set", "llm_provider"])
         self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
                                             "token_set": True, "pipeline": "abc123", "sensitivity": "quick",
                                             **FRESH})
@@ -444,6 +448,39 @@ class BodySize(HostCase):
         self.assertTrue(body)
 
 
+class LlmFields(HostCase):
+    """D-10, D-11: the page sees whether a key is stored and the provider, never the key."""
+
+    def test_key_set_and_provider(self):
+        for key, prov in ((True, "openai"), (False, "trial"), (True, "custom_2")):
+            _, body = self.get(BASE, True, "", "default", brain=("auto", "", False, False, False, False),
+                               llm=(key, prov))
+            data = json.loads(body)
+            self.assertEqual((data["llm_key_set"], data["llm_provider"]), (key, prov))
+            self.assertEqual(list(data)[-2:], ["llm_key_set", "llm_provider"])
+
+    def test_no_llm_struct_reads_as_no_key_and_no_provider(self):
+        data = json.loads(self.get("", False, "", "default")[1])
+        self.assertEqual((data["llm_key_set"], data["llm_provider"]), (False, ""))
+
+    def test_a_provider_with_other_characters_is_not_written(self):
+        for prov in ('a"b', "a b", "a\\b", "a/b", "a.b"):
+            _, body = self.get(BASE, True, "", "default", brain=("auto", "", False, False, False, False),
+                               llm=(True, prov))
+            data = json.loads(body)
+            self.assertEqual((data["llm_key_set"], data["llm_provider"]), (True, ""), prov)
+
+    def test_the_key_and_the_wifi_password_are_not_in_the_source_of_the_get(self):
+        # the GET handler reads app_config_t and zeroes it; the key never reaches a log line or a body
+        web = (WEB / "ma_ha_web.c").read_text()
+        self.assertEqual(web.count("app_config_load"), 1)
+        self.assertIn("memset(cfg, 0, sizeof(*cfg))", web)
+        for line in web.splitlines():
+            if "ESP_LOG" in line:
+                self.assertNotIn("llm_api_key", line)
+                self.assertNotIn("wifi_password", line)
+
+
 class StoredEos(HostCase):
     def test_only_a_stored_one_is_quick(self):
         self.assertEqual(self.run_bin("eos", 1).strip(), "quick")
@@ -492,11 +529,12 @@ class ContentType(HostCase):
             self.assertEqual(self.run_bin("ctype", v).strip(), "0", v)
 
 
-TEST_KEYS = ["state", "ok", "cause", "http_status", "ha_version", "admin", "pipelines", "preferred"]
+TEST_KEYS = ["state", "ok", "cause", "http_status", "ha_version", "admin", "pipelines", "preferred",
+             "agents", "agents_ok"]
 
 
 class TestResultBody(HostCase):
-    def test_a_done_result_has_the_eight_contract_keys_and_no_token(self):
+    def test_a_done_result_has_the_ten_contract_keys_and_no_token(self):
         rc, body = self.tresult("done", "ok", True, False, 200, "2026.11.3", "p1",
                                 ["p1|Home Assistant", "p2|Second", "p3|Dritte"])
         self.assertEqual(rc, len(body))
@@ -506,7 +544,8 @@ class TestResultBody(HostCase):
                                 "ha_version": "2026.11.3", "admin": False, "preferred": "p1",
                                 "pipelines": [{"id": "p1", "name": "Home Assistant"},
                                               {"id": "p2", "name": "Second"},
-                                              {"id": "p3", "name": "Dritte"}]})
+                                              {"id": "p3", "name": "Dritte"}],
+                                "agents": [], "agents_ok": False})
         self.assertNotIn("token", body)
         self.assertNotIn(MARKER, body)
 
@@ -518,6 +557,7 @@ class TestResultBody(HostCase):
             self.assertEqual((data["state"], data["ok"], data["cause"], data["http_status"], data["admin"],
                               data["pipelines"], data["preferred"], data["ha_version"]),
                              (state, False, "", 0, False, [], "", ""))
+            self.assertEqual((data["agents"], data["agents_ok"]), ([], False))
 
     def test_a_failure_and_the_no_pipeline_warning(self):
         data = json.loads(self.tresult("done", "auth_invalid", False, False, 401, None, None)[1])
@@ -540,6 +580,42 @@ class TestResultBody(HostCase):
 
     def test_a_buffer_that_is_too_small_gives_minus_one(self):
         self.assertEqual(self.tresult("done", "ok", True, False, 200, "v", "p", [], cap=20), (-1, ""))
+
+    def test_agents_are_listed_with_agents_ok(self):
+        rc, body = self.tresult("done", "ok", True, False, 200, "v", "p1",
+                                ["p1|One", "@ok", "@conversation.openai|OpenAI", "@conversation.ollama|Ollama"])
+        self.assertEqual(rc, len(body))
+        data = json.loads(body)
+        self.assertEqual(list(data), TEST_KEYS)
+        self.assertEqual(data["agents"], [{"id": "conversation.openai", "name": "OpenAI"},
+                                          {"id": "conversation.ollama", "name": "Ollama"}])
+        self.assertIs(data["agents_ok"], True)
+        self.assertNotIn("conversation.home_assistant", body)
+        self.assertIn('"agents":[{"id":"conversation.openai","name":"OpenAI"},'
+                      '{"id":"conversation.ollama","name":"Ollama"}]', body)
+
+    def test_agents_ok_false_writes_an_empty_array(self):
+        # the agent list failed or was never asked: agents stay empty whatever the buffer held
+        for entries in ([], ["@conversation.openai|OpenAI"]):
+            data = json.loads(self.tresult("done", "ok", True, False, 200, "v", "p", entries)[1])
+            self.assertEqual((data["agents"], data["agents_ok"]), ([], False), entries)
+
+    def test_a_failed_test_has_no_agents(self):
+        data = json.loads(self.tresult("done", "auth_invalid", False, False, 401, None, None)[1])
+        self.assertEqual((data["agents"], data["agents_ok"]), ([], False))
+
+    def test_names_that_do_not_fit_drop_agents_before_pipelines(self):
+        pipes = ["id%d|%s" % (i, "p" * 20) for i in range(3)]
+        agents = ["@conversation.a%d|%s" % (i, "\u00fc" * 30) for i in range(8)]
+        full = len(self.tresult("done", "ok", True, False, 200, "v", "id0", pipes + ["@ok"] + agents)[1])
+        rc, body = self.tresult("done", "ok", True, False, 200, "v", "id0", pipes + ["@ok"] + agents,
+                                cap=full - 150)
+        self.assertGreater(rc, 0)
+        data = json.loads(body)
+        self.assertEqual(len(data["pipelines"]), 3)
+        self.assertLess(len(data["agents"]), 8)
+        self.assertEqual([a["id"] for a in data["agents"]],
+                         ["conversation.a%d" % i for i in range(len(data["agents"]))])
 
 
 class TestPostBody(HostCase):
