@@ -136,8 +136,11 @@ def live_context_shape_ok(text):
             obj = json.loads(text)
         except ValueError:
             return False
+        # Home Assistant 2026.x sends {"result": "<text>"} with no "success" key (live probe
+        # 03-01); "success" stays accepted when present, but only as a bool.
         if (type(obj) is not dict or set(obj) - {"success", "result"}
-                or type(obj.get("success")) is not bool or type(obj.get("result")) is not str):
+                or ("success" in obj and type(obj["success"]) is not bool)
+                or type(obj.get("result")) is not str):
             return False
         text = obj["result"]
     attr_col = None

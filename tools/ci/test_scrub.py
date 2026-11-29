@@ -214,7 +214,8 @@ class LiveContextShape(unittest.TestCase):
 
     def test_the_redacted_form_is_kept_plain_and_json_wrapped(self):
         wrapped = json.dumps({"success": True, "result": self.LINES})
-        for text in (self.LINES, wrapped):
+        bare = json.dumps({"result": self.LINES})   # the form HA really sends (live probe 03-01)
+        for text in (self.LINES, wrapped, bare):
             out = scrub.scrub_json({"result": {"content": [{"type": "text", "text": text}]}})
             self.assertEqual(out["result"]["content"][0]["text"], text)
 
@@ -229,6 +230,8 @@ class LiveContextShape(unittest.TestCase):
             self.LINES.replace("brightness:", "Quentin:"),
             json.dumps({"success": True, "result": self.LINES, "extra": real}),
             json.dumps({"success": True, "result": real}), "what is a good name for a cat",
+            json.dumps({"result": real}), json.dumps({"success": "yes", "result": self.LINES}),
+            json.dumps({"result": self.LINES, "extra": real}),
         ]
         for text in bad:
             self.assertFalse(scrub.live_context_shape_ok(text), text[:60])
