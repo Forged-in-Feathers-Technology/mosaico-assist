@@ -13,6 +13,7 @@
  *   cause STAGE TLS_ERR TLS_STACK CERT HTTP ERRNO AUTH ROOT   cause name
  *   backoff ATTEMPT RAND   ma_backoff_next_ms
  *   build KIND CAP ARGS    run the builder KIND into a CAP-byte buffer; prints rc, then the JSON
+ *                          (conversation: ID TEXT LANG|- AGENT|- [CONVID|-])
  *   frame HANDLER SAMPLES  PCM frame of SAMPLES samples (value i) -> rc and hex of the first 8 bytes
  *   frame-end HANDLER      end frame -> rc and hex
  *   rebase SPEECH BASE     ma_tts_rebase -> ok/reject, target, rebased
@@ -177,9 +178,9 @@ static int cmd_build(int argc, char **argv)
     } else if (strcmp(kind, "run-tts") == 0 && argc >= 4) {   /* ID PIPELINE|- TEXT TIMEOUT */
         rc = ma_ha_build_run_tts(out, cap, (uint32_t)strtoul(argv[0], NULL, 10), or_null(argv[1]), argv[2],
                                  (uint32_t)strtoul(argv[3], NULL, 10));
-    } else if (strcmp(kind, "conversation") == 0 && argc >= 4) {   /* ID TEXT LANG|- AGENT|- */
+    } else if (strcmp(kind, "conversation") == 0 && argc >= 4) {   /* ID TEXT LANG|- AGENT|- [CONVID|-] */
         rc = ma_ha_build_conversation(out, cap, (uint32_t)strtoul(argv[0], NULL, 10), argv[1], or_null(argv[2]),
-                                      or_null(argv[3]));
+                                      or_null(argv[3]), argc >= 5 ? or_null(argv[4]) : NULL);
     } else {
         free(out);
         return 2;

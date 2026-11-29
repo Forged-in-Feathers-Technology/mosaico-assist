@@ -9,6 +9,7 @@
  *   text NOW JSON...
  *   until FROM TO STEP          tick from FROM in STEP ms; stop at the first OPEN
  *   cmd KIND [SUB] [TEXT...]    stt | conv | tts | unsub ; prints id and the built text
+ *   cmd convto AGENT CONVID|- TEXT...   conversation to a chosen agent (CONVID - is none)
  *   abort ID
  *   info
  * Each command prints one line of tab-separated outputs ("none" for no output):
@@ -156,7 +157,17 @@ int main(void)
             }
             ma_ha_link_cmd_t k = MA_LINK_CMD_RUN_STT;
             const char *text = r2;
-            if (strcmp(kind, "conv") == 0) {
+            char to_agent[96] = "";
+            char to_cid[96] = "";
+            if (strcmp(kind, "convto") == 0) {
+                int o3 = 0;
+                sscanf(r2, "%95s %95s%n", to_agent, to_cid, &o3);
+                text = r2 + o3;
+                while (*text == ' ') {
+                    text++;
+                }
+                k = MA_LINK_CMD_CONVERSATION_TO;
+            } else if (strcmp(kind, "conv") == 0) {
                 k = MA_LINK_CMD_CONVERSATION;
             } else if (strcmp(kind, "tts") == 0) {
                 k = MA_LINK_CMD_RUN_TTS;
@@ -166,7 +177,14 @@ int main(void)
             }
             uint32_t id = ma_ha_link_core_cmd_begin(&g_c, k, sub);
             char msg[1024];
-            int len = id != 0 ? ma_ha_link_core_build(&g_c, k, id, text, sub, msg, sizeof msg) : -1;
+            int len = -1;
+            if (id != 0 && k == MA_LINK_CMD_CONVERSATION_TO) {
+                len = ma_ha_link_core_build_conversation_to(&g_c, id, text, to_agent,
+                                                            strcmp(to_cid, "-") == 0 ? NULL : to_cid, msg,
+                                                            sizeof msg);
+            } else if (id != 0) {
+                len = ma_ha_link_core_build(&g_c, k, id, text, sub, msg, sizeof msg);
+            }
             printf("id=%u\ttext=%s\n", id, len > 0 ? msg : "");
             continue;
         }

@@ -219,6 +219,25 @@ class Builders(HostCase):
                          {"id": 6, "type": "assist_pipeline/run", "start_stage": "tts", "end_stage": "tts",
                           "input": {"text": "hello"}, "timeout": 20})
 
+    def test_conversation_carries_a_conversation_id_only_when_it_is_not_empty(self):
+        """D-18 and D-07: the built-in agent addresses step 1; a second conversation carries its id."""
+        builtin = "conversation.home_assistant"
+        none = json.loads(self.build("conversation", 512, 7, "hi", "en", builtin, "-")[1])
+        self.assertEqual(none, {"id": 7, "type": "conversation/process", "text": "hi", "language": "en",
+                                "agent_id": builtin})
+        carried = json.loads(self.build("conversation", 512, 7, "hi", "en", builtin, "c-1")[1])
+        self.assertEqual(carried["conversation_id"], "c-1")
+        self.assertEqual(carried["agent_id"], builtin)
+        empty = json.loads(self.build("conversation", 512, 7, "hi", "en", builtin, "")[1])
+        self.assertNotIn("conversation_id", empty)
+        absent = json.loads(self.build("conversation", 512, 7, "hi", "en", builtin)[1])
+        self.assertNotIn("conversation_id", absent)
+
+    def test_the_built_in_agent_id_is_defined_in_the_header(self):
+        header = (COMP / "include" / "ma_ha_proto.h").read_text()
+        self.assertIn('#define MA_HA_BUILTIN_AGENT', header)
+        self.assertIn('"conversation.home_assistant"', header)
+
     def test_utf8_text_round_trips_unchanged_through_the_tts_builder(self):
         text = "Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 \u2014 \u65e5\u672c\u8a9e \u2603 \u00e9 \"q\" \\ tab\t"
         rc, body = self.build("run-tts", 1024, 6, "-", text, 20)

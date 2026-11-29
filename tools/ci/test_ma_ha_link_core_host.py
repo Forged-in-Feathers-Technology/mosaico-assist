@@ -168,8 +168,9 @@ class SessionTracer(HostCase):
         stt = json.loads(fields(rows[8])[1].split("=", 1)[1])
         self.assertEqual(stt["pipeline"], "p2")
         conv = json.loads(fields(rows[9])[1].split("=", 1)[1])
+        # D-18: step 1 is the built-in intent engine, never the pipeline's engine (conversation.llm).
         self.assertEqual((conv["text"], conv["language"], conv["agent_id"]),
-                         ("hello", "de", "conversation.llm"))
+                         ("hello", "de", "conversation.home_assistant"))
 
     def test_an_empty_or_unknown_stored_pipeline_uses_the_preferred_and_run_commands_omit_the_field(self):
         for stored in ("", "gone"):
@@ -238,6 +239,53 @@ class SessionTracer(HostCase):
                             "text 30 " + AUTH_OK, "text 40 " + bad, "info"])
         self.assertEqual(fields(rows[6]), ["close", "status:HA_DOWN"])
         self.assertEqual(self.info(rows[7])["phase"], "idle")
+
+
+def sent_json(row):
+    """The JSON a `cmd` row printed (second tab field, after text=)."""
+    return json.loads(fields(row)[1].split("=", 1)[1])
+
+
+class AgentRouting(HostCase):
+    """D-18, D-02, D-07, RTR-04: step 1 is always the built-in engine; a second conversation reaches a
+    chosen agent and carries the conversation id."""
+
+    def up_with_llm_engine(self):
+        entries = [entry("p9", "conversation.openai", "en")]
+        return ["init 7 0", "cfg 0 1 p9", "wifi 0 1", "open 10", "text 20 " + AUTH_REQUIRED,
+                "text 30 " + AUTH_OK, "text 40 " + list_result(1, entries, preferred="p9")]
+
+    def test_step_1_addresses_the_built_in_agent_even_when_the_pipeline_engine_is_an_llm(self):
+        rows = self.script(self.up_with_llm_engine() + ["info", "cmd conv turn on the lamp"])
+        self.assertEqual(self.info(rows[7])["engine"], "conversation.openai")
+        conv = sent_json(rows[8])
+        self.assertEqual(conv["agent_id"], "conversation.home_assistant")
+        self.assertEqual((conv["language"], conv["text"]), ("en", "turn on the lamp"))
+        self.assertNotIn("conversation_id", conv)
+
+    def test_a_conversation_to_a_chosen_agent_carries_agent_language_and_conversation_id(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai c-1 what is a cat"])
+        sent = sent_json(rows[7])
+        self.assertEqual(sent["type"], "conversation/process")
+        self.assertEqual((sent["agent_id"], sent["language"], sent["conversation_id"], sent["text"]),
+                         ("conversation.openai", "en", "c-1", "what is a cat"))
+
+    def test_a_conversation_to_an_agent_without_a_conversation_id_omits_the_key(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai - hello"])
+        sent = sent_json(rows[7])
+        self.assertEqual(sent["agent_id"], "conversation.openai")
+        self.assertNotIn("conversation_id", sent)
+
+    def test_the_result_of_a_conversation_to_an_agent_reaches_the_consumer_by_command_id(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai c-1 hi",
+                                                        "text 60 " + ok_result(2), "info"])
+        self.assertTrue(fields(rows[7])[0].startswith("id=2"))
+        self.assertEqual(rows[8], "deliver:result:2")
+        self.assertEqual(self.info(rows[9])["pending"], "0")    # a one-shot command frees its slot
+
+    def test_a_conversation_to_an_agent_is_refused_before_up(self):
+        rows = self.script(["init 7 0", "cfg 0 1", "wifi 0 1", "cmd convto conversation.openai - hi"])
+        self.assertEqual(fields(rows[3])[0], "id=0")
 
 
 class Reconnect(HostCase):
