@@ -306,8 +306,12 @@ class FaceModelCases(unittest.TestCase):
 
     def test_error_ids_match_the_voice_core_enum(self):
         header = (ROOT / "components" / "ma_voice" / "include" / "ma_voice_core.h").read_text()
-        voice = re.findall(r"MA_VOICE_ERR_(\w+)", header)
-        names = [n for n in voice if n != "NONE"]
+        # Phase 3 appended ids after BUSY; they map to face ids explicitly in plan 03-09, never by number.
+        body = re.search(r"typedef enum \{(.*?)\} ma_voice_error_t;", header, re.S).group(1)
+        voice = re.findall(r"MA_VOICE_ERR_(\w+)", body)
+        names = [n for n in voice if n != "NONE"][:6]  # NOTHING_HEARD to BUSY
+        self.assertEqual(names[0], "NOTHING_HEARD")
+        self.assertEqual(names[-1], "BUSY")
         model = MODEL_H.read_text()
         for index, name in enumerate(dict.fromkeys(names), start=1):
             self.assertRegex(model, r"MA_FACE_ERR_%s = %d," % (name, index))

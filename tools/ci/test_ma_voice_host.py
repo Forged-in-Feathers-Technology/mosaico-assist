@@ -5,6 +5,7 @@ The real sources are compiled with the host C compiler and driven through tools/
 harness.c on a fake clock: no sound, no socket, no Home Assistant, no board. The script format and
 the action lines are described at the top of the harness.
 """
+import json
 import re
 import shutil
 import subprocess
@@ -589,6 +590,141 @@ class Handoff(VoiceBase):
         r = self.run_script(LINK + CONV + self.MISS)
         self.assertEqual(r.where("SEND_RUN_TTS"), [])
         self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+
+class BrainStage(VoiceBase):
+    MISS = "event CONV_RESULT 2680 error no_intent_match whatever\n"
+
+    def test_the_reply_timer_does_not_cover_the_brain_stage_and_restarts_on_the_reply(self):
+        base = "cfg reply_timeout_ms 3000\n" + CLAW + LINK + CONV + self.MISS
+        r = self.run_script(base + "tick 6000\ntick 9000\n")  # the 20 s timer (here 3 s) would have fired at 5380
+        self.assertEqual([a for a in r.acts if a[0] >= 6000], [])
+        r = self.run_script(base + "event AGENT_REPLY 7000 Hi.\ntick 9999\ntick 10000\n")
+        self.assertEqual([a for a in r.acts if a[0] == 9999], [])
+        self.assertIn("outcome=error_too_long", r.malat[-1])
+
+    def test_the_brain_is_chosen_at_the_press_and_a_running_turn_keeps_its_own(self):
+        r = self.run_script(LINK + TONE + "brain claw - - 1\n" + "event VAD_END 2380\nevent STT_TEXT 2500 hi\n"
+                            "event RUN_END 2501\n" + self.MISS)
+        self.assertEqual(r.where("HANDOFF_AGENT"), [])  # the press saw brain off
+        self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+    def test_a_tool_event_without_a_record_and_events_outside_a_handoff_change_nothing(self):
+        r = self.run_script(CLAW + LINK + TEXT + "event AGENT_TOOL 2600 read t ok\nevent AGENT_REPLY 2610 hi\n"
+                            "event AGENT_ERROR 2620 unreachable\n")
+        self.assertEqual([a for a in r.acts if a[0] > 2500], [])
+        r = self.run_script(CLAW + LINK + TEXT + "event RUN_END 2501\n" + self.MISS + "tap 2700\nevent AGENT_TOOL 2800 read t ok\n")
+        self.assertEqual(r.cnt["stale"], 1)
+
+    def test_ha_ai_second_conversation_carries_no_id_yet_and_names_the_agent(self):
+        r = self.run_script("brain ha conv.x - 0\n" + LINK + CONV + self.MISS)
+        step2 = r.where("SEND_CONVERSATION")[1]
+        self.assertEqual(r.conversation(step2), ("hello", "conv.x", ""))
+
+
+GOLDEN = HERE / "ma_voice_host" / "golden" / "routing.jsonl"
+ROUTE_ANSWERER = {0: "ha", 1: "agent", 2: "ha_ai", 3: "none"}
+GOLDEN_NAMES = """open-claw open-auto-ha-ai open-ha-agent open-off open-auto-none open-claw-not-ready open-ha-builtin-agent
+unknown-spoken nonexistent-spoken timer-failed-to-handle-spoken fuzzy-empty-success-silent action-done-spoken
+query-answer-spoken error-unknown-code-spoken error-missing-code-spoken no-intent-empty-speech-handoff
+speech-trap-sorry-spoken odd-case-code-spoken odd-case-type-spoken blank-stt whitespace-stt cancel-during-brain
+brain-timeout-14999 brain-timeout-15000 late-reply-after-cancel agent-key-rejected agent-unreachable ha-ai-error-result
+ha-ai-ws-failure link-down-during-brain tool-lines-frozen""".split()
+
+
+class GoldenRouting(VoiceBase):
+    """RTR-01: raw conversation/process JSON -> ma_ha_parse_conversation -> router -> turn core, on a fake clock."""
+
+    @classmethod
+    def cases(cls):
+        return [json.loads(line) for line in GOLDEN.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def play(self, case):
+        d = Path(self.tmp.name)
+        main, second = d / "conv_main.json", d / "conv_second.json"
+        lines = ["brain " + case["brain"], "link 1 0", "press 0", "tone_done LISTEN 160", "tick 200",
+                 "event RUN_STARTED 210 4 1", "event VAD_END 2380", "event STT_TEXT 2500 " + case["stt_text"]]
+        if case["conversation_json"] is not None:
+            main.write_text(json.dumps(case["conversation_json"]), encoding="utf-8")
+            lines += ["event RUN_END 2501", "event CONV_JSON 2680 %s" % main]
+        if "second_json" in case:
+            second.write_text(json.dumps(case["second_json"]), encoding="utf-8")
+        lines += [ln.replace("{json}", str(second)) for ln in case.get("second", [])]
+        return self.run_script("\n".join(lines))
+
+    def test_the_corpus_has_the_named_cases(self):
+        names = [c["name"] for c in self.cases()]
+        self.assertGreaterEqual(len(names), 28)
+        self.assertEqual(len(names), len(set(names)))
+        for name in GOLDEN_NAMES:
+            self.assertIn(name, names)
+
+    def check(self, case):
+        e = case["expect"]
+        r = self.play(case)
+        post = [a for a in r.acts if a[0] >= 2680] if case["conversation_json"] is not None else r.acts
+        # the route as the router decided it from the parsed JSON
+        if e["route"] is None:
+            self.assertEqual(r.routes, [])
+        else:
+            self.assertEqual(r.routes[0][0], e["route"], "route")
+        # who answered: the first view after the result (the idle view when nothing was said)
+        views = [r.view(a) for a in post if a[2] == "VIEW"]
+        if case["conversation_json"] is not None:
+            self.assertEqual(views[0]["ans"], e["answerer"], "answerer")
+        # how it ended
+        if e.get("outcome") == "running":
+            self.assertEqual(r.malat, [])
+        else:
+            outcome = r.malat[-1].split()[2].split("=")[1]
+            want = "error_" + e["error"] if e["error"] != "none" else e.get("outcome", "ok")
+            self.assertEqual(outcome, want, "outcome")
+        # what was spoken, and by whom
+        tts = r.where("SEND_RUN_TTS")
+        if e["tts_source"] == "none":
+            self.assertEqual(tts, [], "no TTS")
+        else:
+            self.assertEqual([r.compact(a) for a in tts], ["SEND_RUN_TTS(%s)" % e["tts_text"]], "TTS text")
+        counts = {}
+        for a in post:
+            counts[a[2]] = counts.get(a[2], 0) + 1
+        for kind, n in e.get("actions", {}).items():
+            self.assertEqual(counts.get(kind, 0), n, kind)
+        if "agent" in case:
+            conv = [r.conversation(a) for a in post if a[2] == "SEND_CONVERSATION"]
+            self.assertEqual([c[1] for c in conv], [case["agent"]])
+        if "stale" in e:
+            self.assertEqual(r.cnt["stale"], e["stale"], "stale events")
+        if "view" in e:
+            v = [r.view(a) for a in r.where("VIEW")][-1]
+            self.assertEqual((v["tools"], v["first"], v["last"]), (e["view"]["tools"], e["view"]["first"], e["view"]["last"]))
+        return r, post
+
+    def test_every_golden_case(self):
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                self.check(case)
+
+    def test_invariant_one_badge_per_route_and_one_brain_tts_or_an_error_without_tts(self):
+        seen = set()
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                r, post = self.check(case)
+                if not r.routes:
+                    continue
+                route, _ = r.routes[0]
+                seen.add(route)
+                views = [r.view(a) for a in post if a[2] == "VIEW"]
+                self.assertEqual(views[0]["ans"], ROUTE_ANSWERER[route])
+                if route in (1, 2):
+                    tts = r.where("SEND_RUN_TTS")
+                    ended_ok = r.malat and "outcome=ok" in r.malat[-1]
+                    self.assertEqual(len(tts), 1 if ended_ok else 0)
+                    for a in tts:  # RTR-02: HA's step-1 speech never reaches TTS on a handoff
+                        self.assertNotIn("redacted", a[3])
+                        self.assertNotIn("Sorry", a[3])
+                    self.assertTrue(r.where("HANDOFF_AGENT") or r.where("SEND_CONVERSATION")[1:])
+        self.assertEqual(seen, {0, 1, 2, 3}, "the corpus must exercise every route")
 
 
 class SourceRules(unittest.TestCase):
