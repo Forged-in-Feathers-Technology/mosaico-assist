@@ -1,0 +1,14 @@
+# parse_malat.py table of the leg B boot (release candidate built from 7eecdcb), scrubbed log
+# command: python3 tools/ci/parse_malat.py "$L/p3-13/legB.scrubbed.log"
+# one voice turn in this boot (the SC1 re-run); other legs had no saved log
+
+turn  outcome  eos_to_first_audio  eos_to_stt_end  stt_end_to_conv_end  conv_end_to_tts_url  tts_url_to_first_audio  brain  brain_end  in_summary
+----  -------  ------------------  --------------  -------------------  -------------------  ----------------------  -----  ---------  ----------
+   1  ok                     4676              51                   54                 3729                     842  agent       7816         yes
+
+summary over 1 ok turn with every stage present (ms)
+  eos_to_first_audio       median 4676  max 4676
+  eos_to_stt_end           median 51  max 51
+  stt_end_to_conv_end      median 54  max 54
+  conv_end_to_tts_url      median 3729  max 3729
+  tts_url_to_first_audio   median 842  max 842

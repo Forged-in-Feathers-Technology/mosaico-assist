@@ -1,0 +1,37 @@
+# Agent evidence from the leg B boot (release candidate built from 7eecdcb), scrubbed logs
+# sources: $L/p3-13/legB.scrubbed.log and $L/p3-13/webchat.scrubbed.log (a second live
+# follow of the same boot, running to 583 s). The two follows hold the same one voice turn.
+# Legs C to L had no saved log, so their turns are not in this file.
+
+## MAAGENT lines (turn, brain, outcome, brain_ms, tools)
+MAAGENT req=2046820353 turn=1 event=post code=0 ms=0
+MAAGENT req=2046820353 turn=1 event=reply code=0 ms=3657
+MAAGENT turn=1 brain=agent outcome=ok brain_ms=3668 tools=0 dropped=0
+
+The turn is the SC1 re-run ("tell me a fun fact about owls"): brain=agent, outcome=ok,
+brain_ms=3668 (under the 15,000 ms limit), no tool call. No MAAGENT drain_lost line appears in
+either follow.
+
+## MATOOL stack marks and the tool.pre to tool.post delta
+not measured: the only logged turn made no tool call (tools=0), and the SC4 and blocked-call
+turns of leg E were run without a saved log, so no MATOOL line (stack_hw, stack_pre) and no
+tool.pre / tool.post pair exists.
+
+## MAFPS during the thinking agent
+The agent thought from 27,835 ms to 31,493 ms after boot (MAAGENT post to reply). The MAFPS
+window that holds that span:
+MAFPS frames=295 window_ms=10000 anim_ms=6736 peak_anims=3   (window ending at 33,158 ms)
+measured: 43.8 fps by the Phase 2 metric (frames / animation time), 29.5 fps over the whole
+10 s window. The window also holds the end of listening and the brain hand-off; no window holds
+only the thinking state.
+Over all 37 windows of the boot: median 21.6 fps, minimum 12.5, maximum 56.4, 9 windows at 30
+or more (frames / animation time); peak_anims at most 3.
+
+## MAFACE object count
+not measured: no MAFACE line was logged in this boot.
+
+## Internal memory (MAMEM, parse_mem.py)
+healthy:     int_free 93,255 B, int_largest 31,744 B
+turn.start:  int_free 100,063 B, int_largest 31,744 B
+turn.end:    int_free 97,175 B, int_largest 31,744 B
+Phase 2 reference at healthy: free 103,011 B, largest 36,864 B.

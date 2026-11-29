@@ -1,0 +1,15 @@
+# MAPRIV lines and parse_malat.py --check-privacy result, leg B boot (release candidate from 7eecdcb), scrubbed log
+#
+network egress capture not run (user skipped leg I, 2026-11-29); no pcap and no egress.json exist
+
+## MAPRIV lines (the boot has one press, so it is not an idle boot)
+MAPRIV boot_s=37 presses=1 turns=1 subscriber_opens=1 frames_sent=192
+
+## python3 tools/ci/parse_malat.py --check-privacy "$L/p3-13/legB.scrubbed.log"
+privacy: INCOMPLETE
+  MAPRIV lines with presses=0: 0, of which boot_s >= 300: 0
+  no MAPRIV line with presses=0 reached boot_s=300; keep the device idle that long and log again
+rc=3
+
+The idle boot of leg I (at least 300 s without a press) was not run, so the privacy check is
+INCOMPLETE (rc=3), not PASS. SC6 stays open.

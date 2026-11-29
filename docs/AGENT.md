@@ -142,6 +142,7 @@ voice request, even into the 15 second limit. The device runs one voice turn at 
 
 ## HTTPS
 
-The voice loop works over `https://` with a publicly trusted certificate. The agent's Home
-Assistant tools over `https://` are checked at the Phase 3 hardware checkpoint, which writes its
-result into this paragraph. Until then, treat that path as not yet tested.
+The voice loop works over `https://` with a publicly trusted certificate. For the agent's Home
+Assistant tools over `https://`, HTTPS not tested: the optional HTTPS leg of the Phase 3 hardware
+checkpoint (2026-11-29) was not run, and every agent tool call there used the plain `http://`
+address. Treat the tools over `https://` as unverified and use the local `http://` address.
