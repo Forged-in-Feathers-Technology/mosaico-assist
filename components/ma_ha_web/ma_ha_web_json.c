@@ -33,6 +33,16 @@ static int emit(cJSON *root, char *out, size_t cap)
     return rc;
 }
 
+static const char *brain_name(ma_ha_brain_t b)
+{
+    switch (b) {
+    case MA_HA_BRAIN_CLAW: return "claw";
+    case MA_HA_BRAIN_HA:   return "ha";
+    case MA_HA_BRAIN_OFF:  return "off";
+    default:               return "auto";
+    }
+}
+
 int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
 {
     if (view == NULL) {
@@ -47,7 +57,13 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap)
         cJSON_AddBoolToObject(root, "token_set", view->token_set) == NULL ||
         cJSON_AddStringToObject(root, "pipeline", view->pipeline) == NULL ||
         cJSON_AddStringToObject(root, "sensitivity",
-                                view->eos == MA_HA_EOS_QUICK ? "quick" : "default") == NULL) {
+                                view->eos == MA_HA_EOS_QUICK ? "quick" : "default") == NULL ||
+        cJSON_AddStringToObject(root, "brain", brain_name(view->brain)) == NULL ||
+        cJSON_AddStringToObject(root, "brain_agent", view->brain_agent) == NULL ||
+        cJSON_AddBoolToObject(root, "allow_locks", view->allow_locks) == NULL ||
+        cJSON_AddBoolToObject(root, "allow_alarm", view->allow_alarm) == NULL ||
+        cJSON_AddBoolToObject(root, "allow_covers", view->allow_covers) == NULL ||
+        cJSON_AddBoolToObject(root, "allow_scripts", view->allow_scripts) == NULL) {
         cJSON_Delete(root);
         return emit(NULL, out, cap);
     }
@@ -83,6 +99,30 @@ static bool token_chars_ok(const char *t)
     return true;
 }
 
+/* An agent id: no quote, backslash or byte below 0x20 (it is sent in a JSON string), and never the
+ * built-in agent, which the router already tries first (D-11). Empty is fine: it means "the first
+ * agent HA lists". */
+static bool agent_id_ok(const char *a)
+{
+    for (const char *p = a; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == '"' || c == '\\') {
+            return false;
+        }
+    }
+    return strcmp(a, MA_HA_BUILTIN_AGENT) != 0;
+}
+
+/* A JSON boolean only: 1, "true" and null are refused (D-13). */
+static bool get_bool(const cJSON *item, bool *dst)
+{
+    if (!cJSON_IsBool(item)) {
+        return false;
+    }
+    *dst = cJSON_IsTrue(item);
+    return true;
+}
+
 bool ma_ha_web_is_json_content_type(const char *value)
 {
     static const char want[] = "application/json";
@@ -115,6 +155,12 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
     static const char *const f_token = "token";
     static const char *const f_pipeline = "pipeline";
     static const char *const f_sens = "sensitivity";
+    static const char *const f_brain = "brain";
+    static const char *const f_brain_agent = "brain_agent";
+    static const char *const f_locks = "allow_locks";
+    static const char *const f_alarm = "allow_alarm";
+    static const char *const f_covers = "allow_covers";
+    static const char *const f_scripts = "allow_scripts";
     if (out == NULL) {
         return MA_HA_WEB_ERR_JSON;
     }
@@ -186,6 +232,44 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
             bad = f_sens;
         }
     }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_brain)) != NULL) {
+        const char *v = cJSON_IsString(item) ? item->valuestring : NULL;
+        if (v != NULL && strcmp(v, "auto") == 0) {
+            out->brain = MA_HA_BRAIN_AUTO;
+        } else if (v != NULL && strcmp(v, "claw") == 0) {
+            out->brain = MA_HA_BRAIN_CLAW;
+        } else if (v != NULL && strcmp(v, "ha") == 0) {
+            out->brain = MA_HA_BRAIN_HA;
+        } else if (v != NULL && strcmp(v, "off") == 0) {
+            out->brain = MA_HA_BRAIN_OFF;
+        } else {
+            bad = f_brain;
+        }
+        out->has_brain = (bad == NULL);
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_brain_agent)) != NULL) {
+        if (!copy_str(item, out->brain_agent, sizeof(out->brain_agent)) ||
+            !agent_id_ok(out->brain_agent)) {
+            bad = f_brain_agent;
+        }
+        out->has_brain_agent = true;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_locks)) != NULL) {
+        out->has_allow_locks = get_bool(item, &out->allow_locks);
+        bad = out->has_allow_locks ? NULL : f_locks;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_alarm)) != NULL) {
+        out->has_allow_alarm = get_bool(item, &out->allow_alarm);
+        bad = out->has_allow_alarm ? NULL : f_alarm;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_covers)) != NULL) {
+        out->has_allow_covers = get_bool(item, &out->allow_covers);
+        bad = out->has_allow_covers ? NULL : f_covers;
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_scripts)) != NULL) {
+        out->has_allow_scripts = get_bool(item, &out->allow_scripts);
+        bad = out->has_allow_scripts ? NULL : f_scripts;
+    }
     cJSON_Delete(root);
     if (bad != NULL) {
         memset(out, 0, sizeof(*out));
@@ -199,13 +283,16 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
 
 int ma_ha_web_build_error(const char *field, char *out, size_t cap)
 {
-    char code[40];
+    char code[48];
     if (field == NULL) {
         snprintf(code, sizeof(code), "invalid_json");
     } else if (strcmp(field, "url") == 0 || strcmp(field, "url_local") == 0 ||
                strcmp(field, "url_remote") == 0 || strcmp(field, "active") == 0 ||
                strcmp(field, "token") == 0 || strcmp(field, "pipeline") == 0 ||
-               strcmp(field, "sensitivity") == 0) {
+               strcmp(field, "sensitivity") == 0 || strcmp(field, "brain") == 0 ||
+               strcmp(field, "brain_agent") == 0 || strcmp(field, "allow_locks") == 0 ||
+               strcmp(field, "allow_alarm") == 0 || strcmp(field, "allow_covers") == 0 ||
+               strcmp(field, "allow_scripts") == 0) {
         /* Only the known field names are ever written; anything else is not echoed. */
         snprintf(code, sizeof(code), "%s_invalid", field);
     } else {

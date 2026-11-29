@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /* Longest POST body accepted, in bytes. */
-#define MA_HA_WEB_BODY_MAX 1024
+#define MA_HA_WEB_BODY_MAX 2048
 
 /* Negative return codes of ma_ha_web_parse_post. */
 #define MA_HA_WEB_ERR_JSON   (-1)   /* not JSON, or not an object */
@@ -30,8 +30,9 @@ extern "C" {
 bool ma_ha_web_is_json_content_type(const char *value);
 
 /*
- * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline
- * and sensitivity, in that order. Returns the length, or -1 when it does not fit in cap (out is
+ * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline,
+ * sensitivity, brain ("auto", "claw", "ha" or "off"), brain_agent and the four booleans
+ * allow_locks, allow_alarm, allow_covers, allow_scripts, in that order. Returns the length, or -1 when it does not fit in cap (out is
  * then empty).
  */
 int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap);
@@ -39,9 +40,12 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap);
 /*
  * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative
  * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
- * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline"
- * or "sensitivity". Any subset may be present; keys other than those (including the old "url")
- * are ignored.
+ * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline",
+ * "sensitivity", "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers" or
+ * "allow_scripts". brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
+ * backslash or control character, never conversation.home_assistant; the switches are JSON
+ * booleans only. There is no field for an MCP server switch (D-19). Any subset may be present;
+ * keys other than those (including the old "url") are ignored.
  */
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field);

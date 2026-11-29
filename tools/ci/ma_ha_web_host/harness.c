@@ -1,12 +1,15 @@
 /* Host harness for components/ma_ha_web (the pure JSON side) and the pure ma_ha_cfg mapping, driven by
  * tools/ci/test_ma_ha_web_host.py. Test data only.
  *
- *   get LOCAL REMOTE ACTIVE TOKEN_SET PIPELINE SENSITIVITY CAP
- *        build_get from a view (- is empty; ACTIVE is local or remote); prints rc, then the body
+ *   get LOCAL REMOTE ACTIVE TOKEN_SET PIPELINE SENSITIVITY CAP [BRAIN AGENT LOCKS ALARM COVERS SCRIPTS]
+ *        build_get from a view (- is empty; ACTIVE is local or remote); prints rc, then the body.
+ *        The optional tail is the brain (auto, claw, ha, off or a stored byte), the agent and the
+ *        four switches (0 or 1); without it the view is a fresh device (brain auto, all off)
  *   apply LOCAL REMOTE ACTIVE TOKEN_SET BODY
  *        the stored state (- is empty) after a POST BODY is parsed and ma_ha_cfg_core_apply runs:
- *        rc, local, remote, active, token_set, erase_token, set_token
+ *        rc, local, remote, active, token_set, erase_token, set_token, changed (connection_changed)
  *   post                  stdin: one POST body per line -> rc, err_field, then the update fields
+ *   brain STORED|-        ma_ha_brain_from_stored (- is a missing key) -> auto, claw, ha or off
  *   eos STORED|-          ma_ha_eos_from_stored (- is a missing key) -> default or quick
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
  *   ctype VALUE|-         ma_ha_web_is_json_content_type (- is NULL) -> 1 or 0
@@ -28,11 +31,21 @@ static const char *dash(const char *v)
 
 static int cmd_get(int argc, char **argv)
 {
-    if (argc != 9) {
+    if (argc != 9 && argc != 15) {
         return 2;
     }
     ma_ha_cfg_view_t view;
     memset(&view, 0, sizeof view);
+    if (argc == 15) {
+        view.brain = ma_ha_brain_from_stored((unsigned char)(strcmp(argv[9], "claw") == 0 ? 1
+                                             : strcmp(argv[9], "ha") == 0 ? 2
+                                             : strcmp(argv[9], "off") == 0 ? 3 : 0));
+        snprintf(view.brain_agent, sizeof view.brain_agent, "%s", dash(argv[10]));
+        view.allow_locks = strcmp(argv[11], "1") == 0;
+        view.allow_alarm = strcmp(argv[12], "1") == 0;
+        view.allow_covers = strcmp(argv[13], "1") == 0;
+        view.allow_scripts = strcmp(argv[14], "1") == 0;
+    }
     snprintf(view.url_local, sizeof view.url_local, "%s", dash(argv[2]));
     snprintf(view.url_remote, sizeof view.url_remote, "%s", dash(argv[3]));
     view.active = strcmp(argv[4], "remote") == 0 ? MA_HA_SLOT_REMOTE : MA_HA_SLOT_LOCAL;
@@ -49,7 +62,7 @@ static int cmd_get(int argc, char **argv)
 
 static int cmd_apply(int argc, char **argv)
 {
-    if (argc != 7) {
+    if (argc != 7 && argc != 8) {
         return 2;
     }
     ma_ha_cfg_view_t view;
@@ -58,16 +71,38 @@ static int cmd_apply(int argc, char **argv)
     snprintf(view.url_remote, sizeof view.url_remote, "%s", dash(argv[3]));
     view.active = strcmp(argv[4], "remote") == 0 ? MA_HA_SLOT_REMOTE : MA_HA_SLOT_LOCAL;
     view.token_set = strcmp(argv[5], "1") == 0;
+    if (argc == 8) {   /* PRIOR: brain|agent|locks|alarm|covers|scripts, the stored view before the POST */
+        char prior[160];
+        snprintf(prior, sizeof prior, "%s", argv[7]);
+        char *f[6] = {0};
+        char *save = NULL;
+        for (int i = 0; i < 6; i++) {
+            f[i] = strtok_r(i == 0 ? prior : NULL, "|", &save);
+            if (f[i] == NULL) {
+                return 2;
+            }
+        }
+        view.brain = strcmp(f[0], "claw") == 0 ? MA_HA_BRAIN_CLAW : strcmp(f[0], "ha") == 0
+                     ? MA_HA_BRAIN_HA : strcmp(f[0], "off") == 0 ? MA_HA_BRAIN_OFF : MA_HA_BRAIN_AUTO;
+        snprintf(view.brain_agent, sizeof view.brain_agent, "%s", dash(f[1]));
+        view.allow_locks = f[2][0] == '1';
+        view.allow_alarm = f[3][0] == '1';
+        view.allow_covers = f[4][0] == '1';
+        view.allow_scripts = f[5][0] == '1';
+    }
     ma_ha_cfg_update_t u;
     const char *bad = NULL;
     int rc = ma_ha_web_parse_post(argv[6], strlen(argv[6]), &u, &bad);
-    ma_ha_cfg_effect_t fx = {false, false};
+    ma_ha_cfg_effect_t fx = {false, false, false};
     if (rc == 0) {
         fx = ma_ha_cfg_core_apply(&view, &u);
     }
-    printf("rc=%d\tlocal=%s\tremote=%s\tactive=%s\ttoken_set=%d\terase=%d\tset=%d\n", rc,
+    printf("rc=%d\tlocal=%s\tremote=%s\tactive=%s\ttoken_set=%d\terase=%d\tset=%d\tchanged=%d"
+           "\tbrain=%d\tagent=%s\tlocks=%d\talarm=%d\tcovers=%d\tscripts=%d\n", rc,
            view.url_local, view.url_remote, view.active == MA_HA_SLOT_REMOTE ? "remote" : "local",
-           view.token_set, fx.erase_token, fx.set_token);
+           view.token_set, fx.erase_token, fx.set_token, fx.connection_changed, (int)view.brain,
+           view.brain_agent, view.allow_locks, view.allow_alarm, view.allow_covers,
+           view.allow_scripts);
     return 0;
 }
 
@@ -83,9 +118,13 @@ static int cmd_post(void)
         const char *bad = NULL;
         int rc = ma_ha_web_parse_post(line, n, &u, &bad);
         printf("rc=%d\terr=%s\tlocal=%d:%s\tremote=%d:%s\tactive=%d:%d\ttoken=%d:%s\t"
-               "pipeline=%d:%s\teos=%d:%d\n", rc, bad ? bad : "", u.has_url_local, u.url_local,
+               "pipeline=%d:%s\teos=%d:%d\tbrain=%d:%d\tagent=%d:%s\tlocks=%d:%d\talarm=%d:%d\t"
+               "covers=%d:%d\tscripts=%d:%d\n", rc, bad ? bad : "", u.has_url_local, u.url_local,
                u.has_url_remote, u.url_remote, u.has_active, (int)u.active, u.has_token, u.token,
-               u.has_pipeline, u.pipeline, u.has_eos, (int)u.eos);
+               u.has_pipeline, u.pipeline, u.has_eos, (int)u.eos, u.has_brain, (int)u.brain,
+               u.has_brain_agent, u.brain_agent, u.has_allow_locks, u.allow_locks,
+               u.has_allow_alarm, u.allow_alarm, u.has_allow_covers, u.allow_covers,
+               u.has_allow_scripts, u.allow_scripts);
     }
     return 0;
 }
@@ -113,6 +152,20 @@ static int cmd_eos(int argc, char **argv)
         e = ma_ha_eos_from_stored((unsigned char)atoi(argv[2]));
     }
     printf("%s\n", e == MA_HA_EOS_QUICK ? "quick" : "default");
+    return 0;
+}
+
+static int cmd_brain(int argc, char **argv)
+{
+    if (argc != 3) {
+        return 2;
+    }
+    ma_ha_brain_t b = MA_HA_BRAIN_AUTO;
+    if (strcmp(argv[2], "-") != 0) {
+        b = ma_ha_brain_from_stored((unsigned char)atoi(argv[2]));
+    }
+    printf("%s\n", b == MA_HA_BRAIN_CLAW ? "claw" : b == MA_HA_BRAIN_HA ? "ha"
+           : b == MA_HA_BRAIN_OFF ? "off" : "auto");
     return 0;
 }
 
@@ -184,6 +237,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "post") == 0) {
         return cmd_post();
+    }
+    if (strcmp(argv[1], "brain") == 0) {
+        return cmd_brain(argc, argv);
     }
     if (strcmp(argv[1], "eos") == 0) {
         return cmd_eos(argc, argv);

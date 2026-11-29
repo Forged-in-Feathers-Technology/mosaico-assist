@@ -1,7 +1,9 @@
 /*
  * ma_ha_cfg: the Home Assistant settings, stored in their own NVS namespace "ma_ha" (D-16), never
  * in app_config_t. Keys: url_local, url_remote, token, pipeline (strings), active (u8, 0 local,
- * 1 remote) and eos (u8, 0 default, 1 quick). There are two saved addresses and ONE token bound to
+ * 1 remote) and eos (u8, 0 default, 1 quick). Phase 3 adds the fallback brain (brain u8,
+ * brain_agent string) and the four SAFE-02 switches (allow_locks, allow_alarm, allow_covers,
+ * allow_scripts, u8 each, off unless a stored 1; D-09, D-11, D-13, D-20). There are two saved addresses and ONE token bound to
  * both; the link uses the active address. The old single key "url" is moved into url_local once
  * by ma_ha_cfg_init (active stays local) and erased.
  *
@@ -25,6 +27,21 @@ extern "C" {
 #define MA_HA_CFG_TOKEN_MAX     400   /* longest token accepted, in bytes */
 #define MA_HA_CFG_TOKEN_CAP     (MA_HA_CFG_TOKEN_MAX + 1)
 #define MA_HA_CFG_PIPELINE_CAP  64    /* pipeline id, with the terminating NUL */
+#define MA_HA_CFG_AGENT_CAP     64    /* conversation agent id, with the terminating NUL */
+
+/* Which brain answers when Home Assistant does not understand (D-09, D-11). Any stored value
+ * other than 0..3 reads as auto; a missing key is auto. */
+typedef enum {
+    MA_HA_BRAIN_AUTO = 0,
+    MA_HA_BRAIN_CLAW = 1,
+    MA_HA_BRAIN_HA = 2,
+    MA_HA_BRAIN_OFF = 3,
+} ma_ha_brain_t;
+
+static inline ma_ha_brain_t ma_ha_brain_from_stored(unsigned char stored)
+{
+    return stored <= (unsigned char)MA_HA_BRAIN_OFF ? (ma_ha_brain_t)stored : MA_HA_BRAIN_AUTO;
+}
 
 /* End-of-speech sensitivity. Any stored value other than 1 reads as default. */
 typedef enum {
@@ -58,6 +75,12 @@ typedef struct {
     char pipeline[MA_HA_CFG_PIPELINE_CAP];
     ma_ha_eos_t eos;
     bool token_set;
+    ma_ha_brain_t brain;
+    char brain_agent[MA_HA_CFG_AGENT_CAP];   /* "" = the first agent HA lists (plan 03-08) */
+    bool allow_locks;     /* off unless a stored 1 (D-13) */
+    bool allow_alarm;
+    bool allow_covers;
+    bool allow_scripts;   /* script, scene, button, input_button and automation (D-20) */
 } ma_ha_cfg_view_t;
 
 /* The address of the active slot ("" when it is empty). */
@@ -76,18 +99,34 @@ typedef struct {
     bool has_token;
     bool has_pipeline;
     bool has_eos;
+    bool has_brain;
+    bool has_brain_agent;
+    bool has_allow_locks;
+    bool has_allow_alarm;
+    bool has_allow_covers;
+    bool has_allow_scripts;
     char url_local[MA_HA_CFG_URL_CAP];
     char url_remote[MA_HA_CFG_URL_CAP];
     ma_ha_slot_t active;
     char token[MA_HA_CFG_TOKEN_CAP];
     char pipeline[MA_HA_CFG_PIPELINE_CAP];
     ma_ha_eos_t eos;
+    ma_ha_brain_t brain;
+    char brain_agent[MA_HA_CFG_AGENT_CAP];
+    bool allow_locks;
+    bool allow_alarm;
+    bool allow_covers;
+    bool allow_scripts;
 } ma_ha_cfg_update_t;
 
 /* What the store must do with the token after ma_ha_cfg_core_apply. */
 typedef struct {
     bool erase_token;   /* the stored token is dropped (CR-01) */
     bool set_token;     /* u->token replaces it (the update carried a new one) */
+    /* url_local, url_remote, active, the token, pipeline or eos changed: the link must reconnect.
+     * A save of only brain, brain_agent or a switch leaves it false (UI-SPEC: those take effect on
+     * the next turn). A new token always counts: the stored one cannot be compared. */
+    bool connection_changed;
 } ma_ha_cfg_effect_t;
 
 /* Pure, no IDF call (host-tested): apply u to *state as a save would. Sets the flagged fields of
@@ -116,8 +155,9 @@ esp_err_t ma_ha_cfg_copy_token(char *out, size_t cap);
  * a save that only switches the active slot never does (CR-01). */
 esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u);
 
-/* Called once after each successful save, after the NVS commit and outside the lock, from the
- * task that saved. Pass NULL to clear. */
+/* Called once after each successful save that changed a connection field (effect
+ * connection_changed), after the NVS commit and outside the lock, from the task that saved. A save
+ * of only brain, brain_agent or a switch does not call it. Pass NULL to clear. */
 void ma_ha_cfg_set_change_cb(void (*cb)(void *ctx), void *ctx);
 
 #ifdef __cplusplus

@@ -31,6 +31,11 @@ CLOUD = "https" + ":" + "//cloud.test"
 OTHER = "https" + ":" + "//other.test"
 
 
+# D-09, D-13: a device that never saved a brain or a switch.
+FRESH = {"brain": "auto", "brain_agent": "", "allow_locks": False, "allow_alarm": False,
+         "allow_covers": False, "allow_scripts": False}
+
+
 def compile_harness(out):
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
@@ -67,19 +72,27 @@ class HostCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode("utf-8")
 
-    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local"):
+    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None):
+        """brain is None (a fresh device) or (brain, agent, locks, alarm, covers, scripts)."""
+        tail = []
+        if brain is not None:
+            b, agent, *sw = brain
+            tail = [b, agent or "-", *("1" if x else "0" for x in sw)]
         rc, _, body = self.run_bin("get", local or "-", remote or "-", active, "1" if token_set else "0",
-                                   pipeline or "-", sens, cap).rstrip("\n").partition("\t")
+                                   pipeline or "-", sens, cap, *tail).rstrip("\n").partition("\t")
         return int(rc), body
 
-    def apply(self, local, remote, active, token_set, body):
-        """The stored state after one POST body, through the real parser and ma_ha_cfg_core_apply."""
+    def apply(self, local, remote, active, token_set, body, prior=None):
+        """The stored state after one POST body, through the real parser and ma_ha_cfg_core_apply.
+        prior is the stored brain block "brain|agent|locks|alarm|covers|scripts" (default: a fresh device)."""
         raw = body if isinstance(body, str) else json.dumps(body)
-        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw)
+        extra = [prior] if prior is not None else []
+        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw, *extra)
         row = dict(kv.partition("=")[::2] for kv in line.rstrip("\n").split("\t"))
         row["rc"] = int(row["rc"])
-        for k in ("token_set", "erase", "set"):
+        for k in ("token_set", "erase", "set", "changed", "locks", "alarm", "covers", "scripts"):
             row[k] = row[k] == "1"
+        row["brain"] = ["auto", "claw", "ha", "off"][int(row["brain"])]
         return row
 
     def post(self, bodies):
@@ -122,9 +135,11 @@ class GetBody(HostCase):
         rc, body = self.get(BASE, True, "abc123", "quick", remote=CLOUD, active="remote")
         self.assertEqual(rc, len(body))
         self.assertEqual(list(json.loads(body)),
-                         ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity"])
+                         ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity",
+                          "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts"])
         self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
-                                            "token_set": True, "pipeline": "abc123", "sensitivity": "quick"})
+                                            "token_set": True, "pipeline": "abc123", "sensitivity": "quick",
+                                            **FRESH})
 
     def test_get_never_has_a_token_key_or_the_planted_value(self):
         # The store fixture holds MARKER as the token; the view carries only token_set.
@@ -136,7 +151,8 @@ class GetBody(HostCase):
     def test_get_of_an_empty_store_is_defaults(self):
         _, body = self.get("", False, "", "default")
         self.assertEqual(json.loads(body), {"url_local": "", "url_remote": "", "active": "local",
-                                            "token_set": False, "pipeline": "", "sensitivity": "default"})
+                                            "token_set": False, "pipeline": "", "sensitivity": "default",
+                                            **FRESH})
 
     def test_a_buffer_that_is_too_small_gives_minus_one(self):
         self.assertEqual(self.get(BASE, True, "", "default", cap=20), (-1, ""))
@@ -280,6 +296,154 @@ class PostValidation(HostCase):
         self.assertEqual((row["rc"], row["pipeline"]), (0, "1:p1"))
 
 
+# The longest POST the page can send: both addresses, a 400-byte token, a pipeline id, a 63-byte agent id
+# and every switch.
+def full_post():
+    long = "http" + ":" + "//" + "h" * 180 + ".test"
+    return {"url_local": long, "url_remote": long, "active": "remote", "token": "t" * 400,
+            "pipeline": "p" * 63, "sensitivity": "quick", "brain": "ha", "brain_agent": "a" * 63,
+            "allow_locks": True, "allow_alarm": True, "allow_covers": True, "allow_scripts": True}
+
+
+class BrainAndSwitches(HostCase):
+    """D-09, D-11, D-13, D-20: the fallback brain and the four SAFE-02 switches."""
+
+    def test_a_posted_brain_and_switch_come_back_in_get(self):
+        row, = self.post([{"brain": "claw", "allow_locks": True}])
+        self.assertEqual((row["rc"], row["brain"], row["locks"], row["alarm"], row["covers"], row["scripts"]),
+                         (0, "1:1", "1:1", "0:0", "0:0", "0:0"))
+        # the stored view after that POST, then GET (the harness drives the same two real functions)
+        st = self.apply(BASE, "", "local", True, {"brain": "claw", "allow_locks": True})
+        self.assertEqual((st["brain"], st["locks"], st["alarm"], st["covers"], st["scripts"]),
+                         ("claw", True, False, False, False))
+        _, body = self.get(BASE, True, "", "default", brain=("claw", "", True, False, False, False))
+        data = json.loads(body)
+        self.assertEqual((data["brain"], data["allow_locks"], data["allow_alarm"], data["allow_covers"],
+                          data["allow_scripts"]), ("claw", True, False, False, False))
+
+    def test_every_brain_name_and_an_agent_roundtrip(self):
+        for name in ("auto", "claw", "ha", "off"):
+            st = self.apply(BASE, "", "local", True, {"brain": name, "brain_agent": "conversation.openai"})
+            self.assertEqual((st["rc"], st["brain"], st["agent"]), (0, name, "conversation.openai"), name)
+            _, body = self.get(BASE, True, "", "default",
+                               brain=(name, "conversation.openai", False, False, False, False))
+            self.assertEqual((json.loads(body)["brain"], json.loads(body)["brain_agent"]),
+                             (name, "conversation.openai"))
+
+    def test_a_fresh_device_is_auto_and_every_switch_is_off(self):
+        _, body = self.get("", False, "", "default")
+        data = json.loads(body)
+        for k, v in FRESH.items():
+            self.assertEqual(data[k], v, k)
+        # the switches are JSON booleans, never 0 or 1
+        self.assertIs(data["allow_scripts"], False)
+
+    def test_a_stored_brain_byte_outside_0_to_3_reads_as_auto(self):
+        self.assertEqual(self.run_bin("brain", "-").strip(), "auto")
+        for stored, want in ((0, "auto"), (1, "claw"), (2, "ha"), (3, "off")):
+            self.assertEqual(self.run_bin("brain", stored).strip(), want, stored)
+        for stored in (4, 7, 128, 255):
+            self.assertEqual(self.run_bin("brain", stored).strip(), "auto", stored)
+
+    def test_each_bad_value_rejects_the_whole_post_with_its_field(self):
+        valid = {"url_local": BASE, "pipeline": "p1", "brain": "ha", "brain_agent": "conversation.openai",
+                 "allow_locks": True, "allow_alarm": False, "allow_covers": True, "allow_scripts": False}
+        cases = [("brain", {"brain": "Claw"}), ("brain", {"brain": "none"}), ("brain", {"brain": ""}),
+                 ("brain", {"brain": 1}), ("brain", {"brain": True}), ("brain", {"brain": None}),
+                 ("brain_agent", {"brain_agent": "conversation.home_assistant"}),
+                 ("brain_agent", {"brain_agent": "a" * 64}), ("brain_agent", {"brain_agent": 'a"b'}),
+                 ("brain_agent", {"brain_agent": "a\\b"}), ("brain_agent", {"brain_agent": "a\nb"}),
+                 ("brain_agent", {"brain_agent": "a\u0001b"}), ("brain_agent", {"brain_agent": 7}),
+                 ("allow_locks", {"allow_locks": 1}), ("allow_locks", {"allow_locks": "true"}),
+                 ("allow_alarm", {"allow_alarm": 0}), ("allow_alarm", {"allow_alarm": None}),
+                 ("allow_covers", {"allow_covers": "true"}), ("allow_covers", {"allow_covers": [True]}),
+                 ("allow_scripts", {"allow_scripts": 1}), ("allow_scripts", {"allow_scripts": "false"})]
+        for field, patch in cases:
+            row, = self.post([{**valid, **patch}])
+            self.assertEqual((row["rc"], row["err"]), (-2, field), patch)
+            for k in ("local", "remote", "token", "pipeline", "agent"):
+                self.assertTrue(row[k].startswith("0:"), (k, patch))
+            for k in ("brain", "locks", "alarm", "covers", "scripts"):
+                self.assertEqual(row[k], "0:0", (k, patch))
+            # and the stored view does not change
+            st = self.apply(BASE, "", "local", True, {**valid, **patch}, prior="off|conversation.x|1|0|0|1")
+            self.assertEqual((st["rc"], st["brain"], st["agent"], st["locks"], st["scripts"], st["changed"]),
+                             (-2, "off", "conversation.x", True, True, False), patch)
+
+    def test_the_agent_limits_are_inclusive_and_empty_clears(self):
+        row, = self.post([{"brain_agent": "a" * 63}])
+        self.assertEqual((row["rc"], row["agent"]), (0, "1:" + "a" * 63))
+        row, = self.post([{"brain_agent": ""}])
+        self.assertEqual((row["rc"], row["agent"]), (0, "1:"))
+
+    def test_error_bodies_name_each_new_field(self):
+        for f in ("brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts"):
+            self.assertEqual(json.loads(self.error(f)[1]), {"error": f + "_invalid"})
+
+    def test_no_mcp_server_field_in_get_or_post(self):
+        # D-19 drops the switch: GET never carries it and a POST of it is ignored like any unknown key.
+        _, body = self.get(BASE, True, "", "default", brain=("auto", "", False, False, False, False))
+        self.assertNotIn("mcp", body)
+        row, = self.post([{"mcp_server": True}])
+        self.assertEqual(row["rc"], 0)
+        self.assertEqual((row["brain"], row["locks"], row["alarm"], row["covers"], row["scripts"]),
+                         ("0:0",) * 5)
+
+
+class ConnectionChanged(HostCase):
+    """UI-SPEC save rule: only a connection field reconnects the link."""
+
+    def test_brain_agent_and_switch_saves_do_not_reconnect(self):
+        for body in ({"brain": "claw"}, {"brain_agent": "conversation.openai"}, {"allow_locks": True},
+                     {"allow_alarm": True}, {"allow_covers": True}, {"allow_scripts": True},
+                     {"brain": "off", "brain_agent": "x", "allow_locks": True, "allow_scripts": True}):
+            row = self.apply(BASE, CLOUD, "local", True, body)
+            self.assertEqual((row["rc"], row["changed"], row["erase"], row["set"]), (0, False, False, False), body)
+
+    def test_each_connection_field_reconnects(self):
+        for body in ({"url_local": OTHER, "token": "tok"}, {"url_remote": BASE}, {"active": "remote"},
+                     {"token": "newtoken"}, {"pipeline": "p9"}, {"sensitivity": "quick"},
+                     {"url_local": OTHER}):   # the last one also erases the token
+            row = self.apply(BASE, CLOUD, "local", True, body)
+            self.assertEqual((row["rc"], row["changed"]), (0, True), body)
+
+    def test_the_same_values_do_not_reconnect(self):
+        row = self.apply(BASE, CLOUD, "local", True, {"url_local": BASE, "url_remote": CLOUD, "active": "local",
+                                                      "sensitivity": "default", "pipeline": ""})
+        self.assertEqual((row["rc"], row["changed"]), (0, False))
+
+    def test_a_mixed_save_reconnects_once_and_keeps_the_brain_fields(self):
+        row = self.apply(BASE, CLOUD, "local", True, {"active": "remote", "brain": "ha", "allow_scripts": True},
+                         prior="auto|-|0|0|0|0")
+        self.assertEqual((row["changed"], row["brain"], row["scripts"], row["active"]), (True, "ha", True, "remote"))
+
+    def test_an_untouched_field_keeps_its_stored_value(self):
+        row = self.apply(BASE, CLOUD, "local", True, {"allow_locks": False}, prior="claw|conversation.x|1|1|1|1")
+        self.assertEqual((row["brain"], row["agent"], row["locks"], row["alarm"], row["covers"], row["scripts"]),
+                         ("claw", "conversation.x", False, True, True, True))
+
+
+class BodySize(HostCase):
+    def test_the_fullest_post_fits_the_body_cap(self):
+        raw = json.dumps(full_post())
+        self.assertGreater(len(raw), 1000)
+        self.assertLessEqual(len(raw), 2048)   # MA_HA_WEB_BODY_MAX
+        row, = self.post([raw])
+        self.assertEqual((row["rc"], row["brain"], row["agent"], row["scripts"]),
+                         (0, "1:2", "1:" + "a" * 63, "1:1"))
+
+    def test_the_body_cap_value(self):
+        header = (WEB / "include" / "ma_ha_web_json.h").read_text()
+        self.assertIn("#define MA_HA_WEB_BODY_MAX 2048", header)
+        # the largest accepted body still fits the GET buffer the page reads back (GET_BODY_CAP, ma_ha_web.c)
+        cap = int([ln for ln in (WEB / "ma_ha_web.c").read_text().splitlines()
+                   if ln.startswith("#define GET_BODY_CAP")][0].split()[2])
+        p = full_post()
+        _, body = self.get(p["url_local"], True, p["pipeline"], "quick", cap=cap, remote=p["url_remote"],
+                           active="remote", brain=("ha", p["brain_agent"], True, True, True, True))
+        self.assertTrue(body)
+
+
 class StoredEos(HostCase):
     def test_only_a_stored_one_is_quick(self):
         self.assertEqual(self.run_bin("eos", 1).strip(), "quick")
@@ -292,7 +456,8 @@ class StoredEos(HostCase):
 
 class ErrorBodies(HostCase):
     def test_error_bodies_name_the_field_only(self):
-        for field in ("url", "url_local", "url_remote", "active", "token", "pipeline", "sensitivity"):
+        for field in ("url", "url_local", "url_remote", "active", "token", "pipeline", "sensitivity", "brain",
+                      "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts"):
             rc, body = self.error(field)
             self.assertEqual(rc, len(body))
             self.assertEqual(json.loads(body), {"error": field + "_invalid"})
