@@ -205,6 +205,43 @@ class GoldenHaJson(unittest.TestCase):
         self.assertNotEqual(out["entity_id"], HELPER)
 
 
+class LiveContextShape(unittest.TestCase):
+    """Plan 03-01: a shape-redacted GetLiveContext answer survives, nothing real does."""
+    LINES = ("Live Context: An overview of the areas and the devices in this smart home:\n"
+             "- names: Name 1\n  domain: lock\n  state: 'locked'\n  areas: Area 1\n"
+             "  attributes:\n    brightness: [[value]]\n    - [[value]]\n"
+             "- names: Name 2\n  domain: light\n  state: 'off'\n")
+
+    def test_the_redacted_form_is_kept_plain_and_json_wrapped(self):
+        wrapped = json.dumps({"success": True, "result": self.LINES})
+        for text in (self.LINES, wrapped):
+            out = scrub.scrub_json({"result": {"content": [{"type": "text", "text": text}]}})
+            self.assertEqual(out["result"]["content"][0]["text"], text)
+
+    def test_a_real_value_in_any_position_is_not_kept(self):
+        real = "Quentin Marlowe"
+        bad = [
+            self.LINES.replace("Name 1", real), self.LINES.replace("Area 1", real),
+            self.LINES.replace("[[value]]", real, 1), self.LINES.replace("'locked'", real),
+            self.LINES.replace("domain: lock", "domain: Lock Up"),
+            self.LINES + real + "\n", self.LINES.replace("- names", "- " + real + ": x"),
+            self.LINES.replace("names: Name 1", "friendly_name: Name 1"),
+            self.LINES.replace("brightness:", "Quentin:"),
+            json.dumps({"success": True, "result": self.LINES, "extra": real}),
+            json.dumps({"success": True, "result": real}), "what is a good name for a cat",
+        ]
+        for text in bad:
+            self.assertFalse(scrub.live_context_shape_ok(text), text[:60])
+            out = scrub.scrub_json({"text": text})
+            self.assertNotIn("Quentin", json.dumps(out))
+            self.assertRegex(out["text"], r"^\[\[redacted:\d+\]\]$")
+
+    def test_other_keys_are_unchanged(self):
+        out = scrub.scrub_json({"utterance": self.LINES, "message": "what is a good name for a cat"})
+        self.assertRegex(out["utterance"], r"^\[\[redacted:\d+\]\]$")
+        self.assertRegex(out["message"], r"^\[\[redacted:\d+\]\]$")
+
+
 class NumbersByteEqual(unittest.TestCase):
     def test_timing_fields_are_byte_equal_in_file_output(self):
         raw = ('{"id": 5, "type": "event", "event": {"type": "stt-end", "t_mono_s": 1732483929.123456, '

@@ -19,8 +19,10 @@ Safety (D-05 to D-08, T-01-60, T-01-61)
   * every outbound JSON-RPC message, on both paths, goes through ha_guard.check_jsonrpc first:
     the only tools/call it lets through is intent__HassTurnOn / intent__HassTurnOff (the names
     Home Assistant lists) with arguments exactly
-    {"name": <helper name>, "domain": ["input_boolean"]}, after the exposure record check.
-    GetLiveContext and every other tool name are refused and never reach the network;
+    {"name": <helper name>, "domain": ["input_boolean"]}, after the exposure record check, and
+    the one read-only homeassistant__GetLiveContext with empty arguments (D-21, command
+    read-live-context). The bare name GetLiveContext and every other tool name are refused and
+    never reach the network;
   * tools/call is raw path only (see README): the client path stops after tools/list;
   * the token comes only from ha_env; no output of this script holds it, a host, an address,
     an entity (other than counts) or a name from the home;
@@ -36,6 +38,8 @@ Usage (run with .local/venv-ha/bin/python from the repository folder)
   mcp_control.py host        the whole host experiment, then the scrubbed fixtures
   mcp_control.py listed-calls  the helper pair with the names the server lists (after the guard accepts them)
   mcp_control.py fixtures    rewrite the fixtures from the private record of the last run
+  mcp_control.py read-live-context  one read-only GetLiveContext call (D-21): the full answer
+                             privately under .local/p3-01/, a shape-redacted fixture in the repo
 Nothing here prints a body, a name, an address or a credential.
 """
 import argparse
@@ -74,10 +78,24 @@ MAX_BODY = 4 * 1024 * 1024
 # domain from the scrubber's own list (or one of the three generic owners below).
 KNOWN_TOOL = re.compile(r"^(?:Hass[A-Z][A-Za-z]{2,40}|GetLiveContext|GetDateTime)$")
 GENERIC_OWNERS = frozenset(("intent", "homeassistant", "assist", "conversation"))
+PROBE_DIR_NAME = "p3-01"
+LIVE_CONTEXT_FIXTURE = "raw-http-tools_call-live-context.json"
+LIVE_CONTEXT_HEADER = "Live Context: An overview of the areas and the devices in this smart home:"
+_NAME_KEYS = frozenset(("names", "name", "aliases"))
+_AREA_KEYS = frozenset(("areas", "area", "floor"))
+_ENUM_KEYS = frozenset(("domain", "state"))
+_ENTRY_KEYS = _NAME_KEYS | _AREA_KEYS | _ENUM_KEYS | {"attributes"}
+_KEYLINE = re.compile(r"( {0,24})(- )?([a-z_]{1,40}):(?: (.*))?")
+_ENUM_VALUE = re.compile(r"'?[a-z_]{1,24}'?")
+VALUE = "[[value]]"
 
 
 class ControlError(Exception):
     """Something in the experiment failed. The message holds no value from the home."""
+
+
+class NotListed(ControlError):
+    """tools/list does not name the exact read-only probe tool; nothing was called."""
 
 
 # ------------------------------------------------------------------ messages
@@ -568,8 +586,8 @@ def refusals(env, gate=None):
     target = {"name": env.helper_name, "domain": [ha_guard.HELPER_DOMAIN]}
     cases = [
         ("live-context", request_message("tools/call", 1, {"name": "GetLiveContext", "arguments": {}})),
-        ("live-context-listed", request_message("tools/call", 1, {
-            "name": "homeassistant__GetLiveContext", "arguments": {}})),
+        ("live-context-args", request_message("tools/call", 1, {
+            "name": ha_guard.READ_PROBE_TOOL, "arguments": {"name": "x"}})),
         ("bare-name", request_message("tools/call", 2, {"name": BARE_ON, "arguments": dict(target)})),
         ("other-owner", request_message("tools/call", 2, {
             "name": "light__HassTurnOn", "arguments": dict(target)})),
@@ -672,6 +690,135 @@ def listed_calls(env, *, gate=None, directory=FIXTURE_DIR):
     return ev
 
 
+def _placeholder(table, label, value):
+    """`Name N` / `Area N`, numbered in order of first appearance; equal values share one."""
+    key = value.strip().strip("'\"")
+    if key not in table:
+        table[key] = "%s %d" % (label, len(table) + 1)
+    return table[key]
+
+
+def _redact_lines(text):
+    """The line-based shape redaction of the yaml-like Live Context text. Keys, indentation,
+    entry boundaries, domain values and state values (one lower-case word) survive; names,
+    aliases, areas and every attribute value become placeholders; every other line becomes
+    [[value]]. The output always satisfies scrub.live_context_shape_ok."""
+    names, areas, out, attr_col = {}, {}, [], None
+    for line in text.split("\n"):
+        if line == "" or line == LIVE_CONTEXT_HEADER:
+            out.append(line)
+            continue
+        m = _KEYLINE.fullmatch(line)
+        if not m:
+            indent = re.match(r" *", line).group(0)[:24]
+            dash = "- " if line[len(re.match(r" *", line).group(0)):].startswith("- ") else ""
+            out.append(indent + dash + VALUE)
+            continue
+        prefix = m.group(1) + (m.group(2) or "")
+        col, key, value = len(prefix), m.group(3), m.group(4)
+        if attr_col is not None and col > attr_col:      # inside attributes: keep the key only
+            out.append("%s%s:%s" % (prefix, key, " " + VALUE if value else ""))
+            continue
+        attr_col = None
+        if key == "attributes":
+            attr_col = col
+            out.append(prefix + "attributes:")
+        elif key not in _ENTRY_KEYS:
+            out.append(m.group(1) + (m.group(2) or "") + VALUE)
+        elif not value:
+            out.append("%s%s:" % (prefix, key))
+        elif key in _NAME_KEYS:
+            out.append("%s%s: %s" % (prefix, key, _placeholder(names, "Name", value)))
+        elif key in _AREA_KEYS:
+            out.append("%s%s: %s" % (prefix, key, _placeholder(areas, "Area", value)))
+        elif key in _ENUM_KEYS and _ENUM_VALUE.fullmatch(value):
+            out.append("%s%s: %s" % (prefix, key, value))
+        else:
+            out.append("%s%s: %s" % (prefix, key, VALUE))
+    return "\n".join(out)
+
+
+def shape_redact_live_context(text):
+    """Keep the structure of a GetLiveContext text and drop every real value (D-16, A1).
+    Home Assistant's MCP server puts the yaml-like text inside {"success": bool, "result":
+    "<text>"}; that wrapper is kept (other members are dropped) and the result is redacted."""
+    if type(text) is not str:
+        raise ControlError("the live context answer has no text")
+    if text.startswith("{"):
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            obj = None
+        if type(obj) is dict:
+            out = {}
+            if type(obj.get("success")) is bool:
+                out["success"] = obj["success"]
+            if type(obj.get("result")) is str:
+                out["result"] = _redact_lines(obj["result"])
+            return json.dumps(out)
+    return _redact_lines(text)
+
+
+def redact_live_context_answer(answer):
+    """A copy of the raw answer body with every text block shape-redacted and
+    structuredContent dropped (noted by a flag). Returns (body, stats)."""
+    body = json.loads(json.dumps(answer.get("body")))
+    result = (body or {}).get("result") if type(body) is dict else None
+    if type(result) is not dict or type(result.get("content")) is not list:
+        raise ControlError("the live context answer has no content list")
+    stats = {"blocks": 0, "text_bytes": 0, "json_wrapped": False}
+    for item in result["content"]:
+        if type(item) is dict and type(item.get("text")) is str:
+            stats["blocks"] += 1
+            stats["text_bytes"] += len(item["text"].encode("utf-8"))
+            stats["json_wrapped"] = stats["json_wrapped"] or item["text"].startswith("{")
+            item["text"] = shape_redact_live_context(item["text"])
+        elif type(item) is dict:
+            item.pop("text", None)
+    if "structuredContent" in result:
+        del result["structuredContent"]
+        result["structured_content_dropped"] = True
+    return body, stats
+
+
+def read_live_context(env, *, gate=None, directory=FIXTURE_DIR, private_dir=None, lock_path=None):
+    """The one read-only probe (D-21): initialize, notifications/initialized, tools/list, and
+    one tools/call of homeassistant__GetLiveContext with {}; nothing else is sent. Stops before
+    the call (NotListed) when tools/list lacks the exact tool name. The full answer is kept
+    privately (mode 600); the fixture gets the shape-redacted form. Returns the stats dict."""
+    def post(message):
+        return raw_jsonrpc(env, "http", ASSIST_PATH, message, gate=gate)
+
+    scrub = ha_env.load_repo_module("scrub", "tools", "ci", "scrub.py")
+    message = request_message("tools/call", 3, {"name": ha_guard.READ_PROBE_TOOL, "arguments": {}})
+    ha_guard.check_jsonrpc(message, env, gate=gate)   # no exposure record: refuse before any request
+    with ha_guard.acquire_lock(lock_path, wait=120):
+        init = post(initialize_message(1))
+        if init["status"] != 200:
+            raise ControlError("initialize answered %s" % init["status"])
+        post(notification_message("notifications/initialized"))
+        listing = post(request_message("tools/list", 2))
+        if ha_guard.READ_PROBE_TOOL not in tool_names(listing):
+            raise NotListed("live context tool not listed")
+        answer = post(message)
+    private = Path(private_dir) if private_dir is not None else ha_env.local_dir() / PROBE_DIR_NAME
+    private.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(private, 0o700)
+    write_private(private / "live-context.raw.json",
+                  json.dumps(step_record("raw-http", "tools_call_live_context", "http",
+                                         public_request(message), answer), sort_keys=True) + "\n")
+    if answer["status"] != 200:
+        raise ControlError("tools/call answered %s" % answer["status"])
+    body, stats = redact_live_context_answer(answer)
+    record = step_record("raw-http", "tools_call_live_context", "http", public_request(message),
+                         dict(answer, body=body))
+    for item in body["result"]["content"]:
+        if type(item) is dict and type(item.get("text")) is str and not scrub.live_context_shape_ok(item["text"]):
+            raise ControlError("the redacted text would not survive the scrub check; nothing written")
+    write_fixture(Path(directory) / LIVE_CONTEXT_FIXTURE, record, env.helper_entity, deny_values(env))
+    return stats
+
+
 def rebuild_fixtures(env, directory=FIXTURE_DIR):
     """Rewrite every fixture from the private records of the runs (no network)."""
     deny = deny_values(env)
@@ -702,7 +849,8 @@ def summary_lines(ev):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("command", choices=("refusals", "host", "fixtures", "listed-calls"))
+    parser.add_argument("command", choices=("refusals", "host", "fixtures", "listed-calls",
+                                                   "read-live-context"))
     args = parser.parse_args(argv)
     try:
         env = ha_env.load()
@@ -712,6 +860,12 @@ def main(argv=None):
             return 0
         if args.command == "fixtures":
             print("rebuilt %d fixtures" % rebuild_fixtures(env))
+            return 0
+        if args.command == "read-live-context":
+            stats = read_live_context(env)
+            print("text blocks = %d, text bytes = %d, json wrapped = %s"
+                  % (stats["blocks"], stats["text_bytes"], stats["json_wrapped"]))
+            print("read-live-context: ok, redacted fixture written")
             return 0
         if args.command == "listed-calls":
             ev = listed_calls(env)
@@ -723,6 +877,9 @@ def main(argv=None):
             print(line)
         return 0
     except ha_guard.StateDiffError:
+        return 3
+    except NotListed as error:
+        print("mcp_control: %s" % error, file=sys.stderr)
         return 3
     except (ControlError, ha_guard.Refused, ha_guard.HaError, ha_env.HaEnvError) as error:
         print("mcp_control: %s" % ha_env_safe(env if "env" in locals() else None, error), file=sys.stderr)

@@ -21,7 +21,10 @@ What is allowed (everything else is refused, with a short code)
               tools/call of intent__HassTurnOn or intent__HassTurnOff (the names Home Assistant
               2026.11 lists: owner domain, two underscores, intent; the bare names are not
               accepted) whose arguments are exactly
-              {"name": <HA_HELPER_NAME, exact>, "domain": ["input_boolean"]}
+              {"name": <HA_HELPER_NAME, exact>, "domain": ["input_boolean"]};
+              and, as the one read-only probe (D-21, plan 03-01), tools/call of
+              homeassistant__GetLiveContext with empty arguments {} (class read; the bare name
+              GetLiveContext and any non-empty arguments stay refused)
   WebSocket   auth/current_user, get_config, ping, assist_pipeline/pipeline/list,
               assist_pipeline/pipeline/get, conversation/process, assist_pipeline/run
   conversation/process, and assist_pipeline/run from start_stage intent, need a text that
@@ -66,6 +69,8 @@ import ha_env
 
 # Exact strings, compared with `in` on a tuple of str: no prefix, case, space or look-alike match.
 HELPER_ACTUATORS = ("intent__HassTurnOn", "intent__HassTurnOff")
+# D-21: the one read-only tool call admitted besides the helper pair; empty arguments only.
+READ_PROBE_TOOL = "homeassistant__GetLiveContext"
 HELPER_DOMAIN = "input_boolean"
 ACTUATION_CLASSES = ("helper", "none", "open")
 MAX_EXPOSURE_AGE_S = 24 * 3600
@@ -416,6 +421,14 @@ def _check_run(args, env, gate, utterances, utterance_id):
 def _check_tools_call(args, env, gate):
     _keys(args, ("name", "arguments"))
     tool = args["name"]
+    if type(tool) is str and tool == READ_PROBE_TOOL:
+        arguments = args["arguments"]
+        if type(arguments) is not dict:
+            raise Refused("bad-args-type")
+        if len(arguments) != 0:
+            raise Refused("bad-args")
+        gate.check(env)
+        return "read"
     if type(tool) is not str or tool not in HELPER_ACTUATORS:
         raise Refused("tool-not-allowed")
     arguments = args["arguments"]
