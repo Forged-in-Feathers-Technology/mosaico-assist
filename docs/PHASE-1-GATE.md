@@ -86,7 +86,7 @@ was reviewed and CI was green. This closing change was its own pull request (#4,
 3. **SYSTEM image space.** 86,016 bytes free; the 1.18 MB font alone does not free enough for either model.
 4. **Internal RAM.** 92,207 bytes free at `healthy` and a largest block of 31,744 bytes. The UI start alone takes 35,844 bytes and 32,768 bytes of the largest block. TLS state is not yet costed.
 5. **MCP client.** Phase 3 builds its own JSON-RPC client; the SDK manager must be re-tested before it is used.
-6. **Router.** Design B; hand off on all of `no_intent_match`, `no_valid_targets` and `failed_to_handle`; Home Assistant also matches loosely, so error codes alone miss some matches.
+6. **Router.** Design B; only `no_intent_match` hands off to the fallback brain, while `no_valid_targets` and `failed_to_handle` are spoken as Home Assistant wrote them (superseded by Phase 3 D-01; the spike 03 reading handed off on all three, and the spike `DECISION.md` is left as captured). Phase 3 D-01 was amended on 2026-11-29: `no_valid_targets` also hands off, and is spoken as written only when no brain can answer. Home Assistant also matches loosely, so error codes alone miss some matches.
 
 ## Open questions from 01-RESEARCH.md
 
@@ -98,7 +98,7 @@ was reviewed and CI was green. This closing change was its own pull request (#4,
 | 4 | Answered: yes. The container holds IDF `2b10d12` and component manager 3.1.2, proved locally and in CI (`docs/evidence/build/README.md`). |
 | 5 | Answered: the helper was not exposed at first, then the user exposed it and the action payload was captured. The preferred pipeline uses Home Assistant Cloud for speech to text and text to speech and the built-in conversation agent; `prefer_local_intents` is off (`spikes/03-ha-payloads/DECISION.md`). |
 | 6 | Answered: `package_irisfw.py` stops with a KeyError without a `ui_apps` entry, but with GSP off a `ui_apps` image is still produced, byte-identical to the product's; the vendor stage refuses 0 bytes and accepts 4,096 bytes (host only). Moot while GSP stays on (`spikes/02-ui-stack/DECISION.md`). |
-| 7 | Answered: yes. A miss arrives as `no_intent_match`, `no_valid_targets` or `failed_to_handle`; the router hands off on all three (`spikes/03-ha-payloads/DECISION.md`). |
+| 7 | Answered: yes. A miss arrives as `no_intent_match`, `no_valid_targets` or `failed_to_handle`; `no_intent_match` and (since the 2026-11-29 D-01 amendment) `no_valid_targets` hand off, and `failed_to_handle` is spoken as Home Assistant wrote it (superseded by Phase 3 D-01; the spike 03 reading handed off on all three, see `spikes/03-ha-payloads/DECISION.md`, left as captured). |
 | 8 | Open. The user said on 2026-11-26 that Espressif has not been asked yet; `LICENSES.md` says "not asked as of 2026-11-26". Espressif's stated aim for the Mosaico is broad developer access, a reason to expect a yes, not an answer. Owner: the user; must be settled before any public binary (Phase 5). |
 
 ## Assumptions A1 to A17

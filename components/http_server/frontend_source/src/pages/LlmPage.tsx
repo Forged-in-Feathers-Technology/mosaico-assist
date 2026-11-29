@@ -295,6 +295,13 @@ export const LlmPage: Component = () => {
   const [validationError, setValidationError] = createSignal<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = createSignal(false);
   const [selectedPreset, setSelectedPreset] = createSignal<PresetKey | null>(null);
+  // D-10: the voice agent must not be pointed at the vendor trial provider from this page, so
+  // the trial preset is offered only while it is the configured provider (kept compiled).
+  const visiblePresets = createMemo(() =>
+    PRESET_BUTTONS.filter(
+      (key) => key !== 'trial' || tab.form.llm_endpoint_provider === 'trial',
+    ),
+  );
   const providerLinks = createMemo(() => {
     const key = selectedPreset();
     return key ? getProviderLinks(key) : undefined;
@@ -405,7 +412,7 @@ export const LlmPage: Component = () => {
                 {t('llmFillDefaults') as string}
               </div>
               <div class="flex flex-wrap gap-2">
-                {PRESET_BUTTONS.map((key) => (
+                {visiblePresets().map((key) => (
                   <Button
                     size="sm"
                     variant="secondary"

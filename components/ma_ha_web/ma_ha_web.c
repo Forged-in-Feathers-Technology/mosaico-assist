@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app_config.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "ma_ha_cfg.h"
 #include "ma_ha_link.h"
@@ -11,12 +13,13 @@
 
 static const char *TAG = "ma_ha_web";
 
-/* Two urls and the pipeline escaped to \uXXXX in the worst case, plus the fixed keys. */
+/* Two urls, the pipeline and the agent id escaped to \uXXXX in the worst case, plus the fixed
+ * keys (the new brain, switch and llm keys add well under 300 bytes). */
 #define GET_BODY_CAP 4096
 #define ERR_BODY_CAP 64
-/* Eight keys, up to 16 pipelines of two 63-byte fields (escaped worst case does not fit; the
- * builder then leaves trailing entries out). */
-#define TEST_BODY_CAP 6144
+/* Ten keys, up to 16 pipelines and 8 agents of two 63-byte fields (escaped worst case does not
+ * fit; the builder then leaves trailing entries out, agents first). */
+#define TEST_BODY_CAP 8192
 
 static esp_err_t send_json(httpd_req_t *req, const char *status, const char *body, size_t len)
 {
@@ -91,6 +94,42 @@ static esp_err_t send_request_timeout(httpd_req_t *req)
     return httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, NULL);
 }
 
+/* Whether the on-device agent has an LLM key and which provider it uses, for the page banners
+ * (D-10, D-11). The key itself is never copied out: app_config_t is loaded into PSRAM, two facts
+ * are read, and the whole struct (it also holds the LLM key and the Wi-Fi password) is zeroed
+ * before it is freed (T-03-09). A failed load reports no key and no provider. */
+static void read_llm(ma_ha_web_llm_t *llm)
+{
+    memset(llm, 0, sizeof(*llm));
+    app_config_t *cfg = heap_caps_calloc(1, sizeof(*cfg), MALLOC_CAP_SPIRAM);
+    if (cfg == NULL) {
+        cfg = heap_caps_calloc(1, sizeof(*cfg), MALLOC_CAP_INTERNAL);
+    }
+    if (cfg == NULL) {
+        ESP_LOGW(TAG, "llm status: out of memory");
+        return;
+    }
+    const esp_err_t err = app_config_load(cfg);
+    if (err == ESP_OK) {
+        llm->llm_key_set = cfg->llm_api_key[0] != '\0';
+        const char *p = cfg->llm_endpoint_provider;
+        size_t n = strnlen(p, sizeof(cfg->llm_endpoint_provider));
+        bool ok = n > 0 && n < sizeof(llm->llm_provider);
+        for (size_t i = 0; ok && i < n; i++) {
+            const char c = p[i];
+            ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                 c == '_';
+        }
+        if (ok) {
+            memcpy(llm->llm_provider, p, n);
+        }
+    } else {
+        ESP_LOGW(TAG, "llm status: load failed: %s", esp_err_to_name(err));
+    }
+    memset(cfg, 0, sizeof(*cfg));
+    heap_caps_free(cfg);
+}
+
 static esp_err_t ha_get_handler(httpd_req_t *req)
 {
     ma_ha_cfg_view_t *view = calloc(1, sizeof(*view));
@@ -101,7 +140,9 @@ static esp_err_t ha_get_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     esp_err_t err = ma_ha_cfg_get(view);
-    int n = (err == ESP_OK) ? ma_ha_web_build_get(view, body, GET_BODY_CAP) : -1;
+    ma_ha_web_llm_t llm;
+    read_llm(&llm);
+    int n = (err == ESP_OK) ? ma_ha_web_build_get(view, &llm, body, GET_BODY_CAP) : -1;
     esp_err_t rc;
     if (n < 0) {
         ESP_LOGW(TAG, "get failed: %s", esp_err_to_name(err));

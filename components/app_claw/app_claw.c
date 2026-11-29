@@ -172,6 +172,37 @@ static const claw_core_context_provider_t s_app_claw_skills_list_provider = {
 };
 #endif
 
+#if CONFIG_APP_CLAW_CAP_CORE
+/* Plan 03-07 (RTR-03, D-06): the root core takes its context providers at creation and is full and
+ * started when app_claw_start returns, so the voice agent's system-prompt block cannot be added
+ * later. This base provider is always present and asks the hook ma_agent installs; with no hook, or
+ * when the hook has nothing for the request, it contributes nothing (ESP_ERR_NOT_FOUND). */
+static claw_core_context_provider_collect_fn volatile s_ma_voice_collect;
+static void *volatile s_ma_voice_collect_ctx;
+
+esp_err_t app_claw_set_voice_context_hook(claw_core_context_provider_collect_fn collect, void *user_ctx);
+esp_err_t app_claw_set_voice_context_hook(claw_core_context_provider_collect_fn collect, void *user_ctx)
+{
+    s_ma_voice_collect_ctx = user_ctx;
+    s_ma_voice_collect = collect;
+    return ESP_OK;
+}
+
+static esp_err_t app_claw_ma_voice_collect(const claw_core_request_t *request, claw_core_context_t *out_context, void *user_ctx)
+{
+    claw_core_context_provider_collect_fn collect = s_ma_voice_collect;
+
+    (void)user_ctx;
+    return collect ? collect(request, out_context, s_ma_voice_collect_ctx) : ESP_ERR_NOT_FOUND;
+}
+
+static const claw_core_context_provider_t s_app_claw_ma_voice_provider = {
+    .name = "MA Voice",
+    .collect = app_claw_ma_voice_collect,
+    .flags = CLAW_CORE_CONTEXT_PROVIDER_FLAG_REQUEST_START_ONLY,
+};
+#endif
+
 #if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE && CONFIG_APP_CLAW_CAP_LUA
 static char *app_claw_split_job_field(char **cursor)
 {
@@ -649,7 +680,8 @@ static esp_err_t init_memory(const app_claw_config_t *config, const app_claw_sto
             .max_tokens = (uint32_t)strtoul(config->llm_max_tokens, NULL, 10),
             .image_max_bytes = (size_t)strtoul(config->llm_default_image_max_bytes, NULL, 10),
             .supports_tools = app_claw_bool_is_true(config->llm_supports_tools),
-            .supports_vision = app_claw_bool_is_true(config->llm_supports_vision),
+            /* SAFE-04 (plan 03-10): never send an image to the cloud model, whatever NVS or the LLM page store. */
+            .supports_vision = false,
             .image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only),
         },
 #if CONFIG_APP_CLAW_MEMORY_MODE_FULL
@@ -741,7 +773,8 @@ static void app_claw_fill_core_config(const app_claw_config_t *config, claw_core
     core_config->max_tokens = (uint32_t)strtoul(config->llm_max_tokens, NULL, 10);
     core_config->image_max_bytes = (size_t)strtoul(config->llm_default_image_max_bytes, NULL, 10);
     core_config->supports_tools = app_claw_bool_is_true(config->llm_supports_tools);
-    core_config->supports_vision = app_claw_bool_is_true(config->llm_supports_vision);
+    /* SAFE-04 (plan 03-10): forced off in source; the stored llm_supports_vision value is ignored. */
+    core_config->supports_vision = false;
     core_config->image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only);
     core_config->instance_id = 0;
     core_config->system_prompt = APP_SYSTEM_PROMPT;
@@ -930,6 +963,7 @@ esp_err_t app_claw_start(const app_claw_config_t *config, claw_hw_registry_handl
 #if CONFIG_APP_CLAW_CAP_SKILL_MGR
             s_app_claw_skills_list_provider,
 #endif
+            s_app_claw_ma_voice_provider,
         };
         const char *root_agent_id = NULL;
 

@@ -138,6 +138,13 @@ jobs:
           python3 tools/ci/check_fork.py \
             || { echo "::error title=Fork discipline::a path outside the allowlist changed, a pin drifted, or an upstream-owned file was edited without a row in UPSTREAM.md; the VIOLATION lines above name each one"; exit 1; }
 
+      # The HA token has a short list of readers (RESEARCH Pitfall 8): the link, its test and
+      # the one HA tool client. A new capability, Lua binding or service must not read it.
+      - name: HA token readers (CFG-01, RTR-05)
+        run: |
+          python3 tools/ci/check_token_callers.py \
+            || { echo "::error title=HA token readers::ma_ha_cfg_copy_token is referenced outside the allowed files; the [token-reader] lines above name each file (the line content is never printed)"; exit 1; }
+
       # Strict since the Phase 1 close-out: every spike has a decision record, so a
       # pending row is an error.
       - name: Spike decision records

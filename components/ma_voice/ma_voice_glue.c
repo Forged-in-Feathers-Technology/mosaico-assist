@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "ma_face.h"
+#include "ma_voice_map.h"
 #include "ma_voice_priv.h"
 
 static const char *TAG = "ma_voice_glue";
@@ -70,7 +71,16 @@ void ma_voice_glue_apply_view(const ma_voice_view_t *v, uint32_t turn_id)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_view->turn = map_turn(v->turn_state);
     s_view->muted = v->muted;
-    s_view->error_id = (int)v->error;  /* ma_voice_error_t 1..6 equal ma_face_error_t 1..6 */
+    s_view->error_id = ma_voice_map_error(v->error);  /* explicit: Phase 3 ids are not the voice values */
+    s_view->answerer = ma_voice_map_answerer(v->answerer);
+    s_view->handoff = v->handoff;
+    s_view->tool_count = v->tool_count;
+    s_view->tool_a_kind = ma_voice_map_tool_kind(v->tool_first.kind);
+    strlcpy(s_view->tool_a_name, v->tool_first.name, sizeof s_view->tool_a_name);
+    strlcpy(s_view->tool_a_outcome, v->tool_first.outcome, sizeof s_view->tool_a_outcome);
+    s_view->tool_b_kind = ma_voice_map_tool_kind(v->tool_last.kind);
+    strlcpy(s_view->tool_b_name, v->tool_last.name, sizeof s_view->tool_b_name);
+    strlcpy(s_view->tool_b_outcome, v->tool_last.outcome, sizeof s_view->tool_b_outcome);
     strlcpy(s_view->request_text, v->request_text != NULL ? v->request_text : "", sizeof s_view->request_text);
     strlcpy(s_view->response_text, v->response_text != NULL ? v->response_text : "", sizeof s_view->response_text);
     s_view->clear_caption = v->clear_caption;

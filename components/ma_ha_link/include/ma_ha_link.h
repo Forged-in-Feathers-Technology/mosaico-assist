@@ -62,13 +62,34 @@ ma_ha_link_status_t ma_ha_link_status(void);
  * subscription id for ma_ha_link_send_unsubscribe).
  *   run_stt        assist_pipeline/run, stt only, 16 kHz, timeout 20; the pipeline field is
  *                  omitted when the preferred pipeline is used (D-15)
- *   conversation   conversation/process with the pipeline's language and agent id
+ *   conversation   step 1: conversation/process with the pipeline's language, addressed to
+ *                  MA_HA_BUILTIN_AGENT (conversation.home_assistant) whatever engine the pipeline
+ *                  uses, so a miss is no_intent_match (D-18)
+ *   conversation_to  step 2 (D-02): the same call to agent_id, with conversation_id_or_null added
+ *                  only when it is non-empty; text and agent_id must be non-empty (else
+ *                  ESP_ERR_INVALID_ARG). Its result reaches the consumer by command id like step 1
  *   run_tts        assist_pipeline/run, tts only
  */
 esp_err_t ma_ha_link_send_run_stt(uint32_t *out_id);
 esp_err_t ma_ha_link_send_conversation(const char *text, uint32_t *out_id);
+esp_err_t ma_ha_link_send_conversation_to(const char *text, const char *agent_id,
+                                          const char *conversation_id_or_null, uint32_t *out_id);
 esp_err_t ma_ha_link_send_run_tts(const char *text, uint32_t *out_id);
 esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id);
+
+/*
+ * The Automatic agent (D-09): copy into out the pipeline's conversation engine when it is not the
+ * built-in one, else the first cached conversation agent (the cache is filled at every link-up).
+ * It never returns conversation.home_assistant. ESP_ERR_NOT_FOUND when there is none (or the link
+ * was never started), ESP_ERR_INVALID_SIZE when it does not fit in cap (out is then ""),
+ * ESP_ERR_INVALID_ARG for a NULL out or cap 0.
+ */
+esp_err_t ma_ha_link_auto_agent(char *out, size_t cap);
+
+/* The first cached conversation agent HA listed (never conversation.home_assistant, the pipeline's
+ * engine is not consulted): what brain "ha" with no agent chosen addresses (review WR-03). Same
+ * return codes as ma_ha_link_auto_agent. */
+esp_err_t ma_ha_link_first_agent(char *out, size_t cap);
 
 /* One binary audio frame: the handler id from the run-start event, then samples s16le mono
  * 16 kHz (at most 4096 samples). send_end sends the end-of-audio frame (the handler byte alone). */

@@ -110,8 +110,85 @@ _KEEP_MIME = re.compile(r"^[a-z]+/[a-z0-9.+-]+$")
 _TOOL_NAME = re.compile(r"^(?:Hass[A-Z][A-Za-z]{2,40}|GetLiveContext|GetDateTime|todo_[a-z_]{2,40})$")
 _ISO_TS = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$")
 
+# The shape-redacted GetLiveContext answer (plan 03-01, D-16). The text of that tool is one
+# multi-line string, so default-deny would reduce it to a length. It is kept only when every
+# line is one of: empty, the fixed header, `key: value` / `- key: value` with a value that is a
+# numbered placeholder (`Name N`, `Area N`), `[[value]]`, or (keys domain and state only) one
+# lower-case word; or a bare list item or line that is a placeholder. A real name, alias, area
+# or attribute value cannot take any of these forms. Optionally wrapped in the JSON object
+# Home Assistant puts around it ({"success": bool, "result": "<lines>"}).
+LIVE_CONTEXT_HEADER = "Live Context: An overview of the areas and the devices in this smart home:"
+_LC_NAME_KEYS = frozenset(("names", "name", "aliases"))
+_LC_AREA_KEYS = frozenset(("areas", "area", "floor"))
+_LC_ENUM_KEYS = frozenset(("domain", "state"))
+_LC_ENTRY_KEYS = _LC_NAME_KEYS | _LC_AREA_KEYS | _LC_ENUM_KEYS | {"attributes"}
+_LC_KEYLINE = re.compile(r"( {0,24})(- )?([a-z_]{1,40}):(?: (.*))?")
+_LC_BARE = re.compile(r"( {0,24})(?:- )?(?:\[\[value\]\]|(?:Name|Area) \d{1,4})")
+_LC_ENUM_VALUE = re.compile(r"'?[a-z_]{1,24}'?")
+
+
+def live_context_shape_ok(text):
+    """True when `text` is a shape-redacted GetLiveContext answer (see above)."""
+    if type(text) is not str or len(text) > 65536:
+        return False
+    if text.startswith("{"):
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return False
+        # Home Assistant 2026.x sends {"result": "<text>"} with no "success" key (live probe
+        # 03-01); "success" stays accepted when present, but only as a bool.
+        if (type(obj) is not dict or set(obj) - {"success", "result"}
+                or ("success" in obj and type(obj["success"]) is not bool)
+                or type(obj.get("result")) is not str):
+            return False
+        text = obj["result"]
+    attr_col = None
+    for line in text.split("\n"):
+        if line == "" or line == LIVE_CONTEXT_HEADER or _LC_BARE.fullmatch(line):
+            continue
+        m = _LC_KEYLINE.fullmatch(line)
+        if not m:
+            return False
+        col = len(m.group(1)) + (2 if m.group(2) else 0)
+        key, value = m.group(3), m.group(4)
+        if attr_col is not None and col > attr_col:
+            if value not in (None, "", "[[value]]"):
+                return False
+            continue
+        attr_col = None
+        if key not in _LC_ENTRY_KEYS:
+            return False
+        if key == "attributes":
+            if value not in (None, ""):
+                return False
+            attr_col = col
+        elif value in (None, ""):
+            continue
+        elif re.fullmatch(r"\[\[value\]\]", value):
+            continue
+        elif key in _LC_NAME_KEYS and re.fullmatch(r"Name \d{1,4}", value):
+            continue
+        elif key in _LC_AREA_KEYS and re.fullmatch(r"Area \d{1,4}", value):
+            continue
+        elif key in _LC_ENUM_KEYS and _LC_ENUM_VALUE.fullmatch(value):
+            continue
+        else:
+            return False
+    return True
+
+
+class _LiveContextShape:
+    """KEEP_KEYS entry: matches only a shape-redacted GetLiveContext answer."""
+
+    @staticmethod
+    def match(value):
+        return live_context_shape_ok(value)
+
+
 # key (lower case) -> shape its string value must have to survive
 KEEP_KEYS = {
+    "text": _LiveContextShape(),
     "type": _KEEP_LOWER,
     "event": _KEEP_LOWER,
     "event_type": _KEEP_LOWER,

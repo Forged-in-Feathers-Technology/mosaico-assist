@@ -349,6 +349,51 @@ class TracerCases(unittest.TestCase):
             self.assertEqual(code, 0, "%s %s: %s%s" % (order, nano, out, err))
 
 
+class RequireHaFlowCases(unittest.TestCase):
+    """--require-ha-flow: a capture that never saw the device talk to HA cannot pass."""
+
+    def blind(self):
+        # mDNS and SNTP from the device plus other hosts stretching the capture to 300 s
+        return pcap_file([
+            (BASE + 2, udp_ip(DEV, "224.0.0.251", 5353, 5353, b"m" * 60)),
+            (BASE + 3, udp_ip(DEV, "192.0.2.1", 50001, 123, b"n" * 48)),
+        ] + span())
+
+    def test_capture_without_a_ha_ws_flow_is_incomplete(self):
+        code, out, err, report = judge(self.blind(), ["--require-ha-flow"])
+        self.assertEqual(code, 3, out + err)
+        self.assertEqual(report["verdict"], "INCOMPLETE")
+        self.assertEqual(report["reasons"], ["no-ha-ws-flow"])
+        self.assertIn("no-ha-ws-flow", out)
+
+    def test_capture_with_an_idle_ha_ws_flow_passes(self):
+        code, out, err, report = judge(idle_capture(), ["--require-ha-flow"])
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual(classes(report), ["ha-ws"])
+
+    def test_binary_frame_still_fails_with_the_flag(self):
+        frames = idle_frames() + [(100.0, ws_frame(2, b"\x01" + b"\x00" * 640))]
+        data = pcap_file(ws_session(frames) +
+                         [(BASE + 300, tcp_ip(HA, DEV, HA_PORT, 40000, 9, b"", 0x10))])
+        code, out, err, report = judge(data, ["--require-ha-flow"])
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(report["verdict"], "FAIL")
+        self.assertIn("binary-ws-frame", report["reasons"])
+
+    def test_fail_outranks_a_missing_ha_flow(self):
+        pkts, _ = upstream("udp", "198.51.100.9", 50000, 9999, BASE, 5, 32000)
+        code, out, err, report = judge(pcap_file(pkts + span()), ["--require-ha-flow"])
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("audio-shaped", report["reasons"])
+        self.assertIn("no-ha-ws-flow", report["reasons"])
+
+    def test_without_the_flag_the_blind_capture_still_passes(self):
+        code, out, err, report = judge(self.blind())
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(report["verdict"], "PASS")
+
+
 class AudioShapedCases(unittest.TestCase):
     def verdict(self, packets, **kw):
         return judge(pcap_file(packets + span()), **kw)

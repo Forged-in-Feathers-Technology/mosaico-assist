@@ -4,7 +4,10 @@
 The firmware prints one MALAT line per finished voice turn, in milliseconds after the press
 (`-` for a stage the turn never reached):
 
-  MALAT turn=<n> outcome=<ok|cancel|error_<name>> press=<n> capture_open=<ms> eos=<ms> stt_end=<ms> conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms>
+  MALAT turn=<n> outcome=<ok|cancel|error_<name>> press=<n> capture_open=<ms> eos=<ms> stt_end=<ms> conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms> [brain=<none|ha_ai|agent> brain_end=<ms|->]
+
+The trailing brain pair is Phase 3 (which fallback brain answered, and when its reply arrived);
+a Phase 2 line without it still parses and its brain columns read `-`.
 
 and MAPRIV lines carrying the privacy counters (boot_s is seconds since boot):
 
@@ -55,13 +58,14 @@ _MS = r"([0-9]+|-)"
 MALAT_RE = re.compile(
     r"MALAT turn=" + _N + r" outcome=(ok|cancel|error_[a-z0-9_]+) press=" + _N +
     r" capture_open=" + _MS + r" eos=" + _MS + r" stt_end=" + _MS + r" conv_end=" + _MS +
-    r" tts_url=" + _MS + r" first_audio=" + _MS + r" idle=" + _MS + r"\s*")
+    r" tts_url=" + _MS + r" first_audio=" + _MS + r" idle=" + _MS +
+    r"(?: brain=(none|ha_ai|agent) brain_end=" + _MS + r")?\s*")
 MAPRIV_RE = re.compile(
     r"MAPRIV boot_s=" + _N + r" presses=" + _N + r" turns=" + _N +
     r" subscriber_opens=" + _N + r" frames_sent=" + _N + r"\s*")
 
 MALAT_FIELDS = ("turn", "outcome", "press", "capture_open", "eos", "stt_end", "conv_end",
-                "tts_url", "first_audio", "idle")
+                "tts_url", "first_audio", "idle", "brain", "brain_end")
 MAPRIV_FIELDS = ("boot_s", "presses", "turns", "subscriber_opens", "frames_sent")
 STAGES = ("eos", "stt_end", "conv_end", "tts_url", "first_audio")
 DELTAS = (("eos_to_stt_end", "eos", "stt_end"),
@@ -96,9 +100,9 @@ def parse_malat_line(text, lineno):
                          "decimals or - for a stage): %r" % (" ".join(MALAT_FIELDS), text))
     row = {}
     for name, raw in zip(MALAT_FIELDS, found.groups()):
-        if name == "outcome":
-            row[name] = raw
-        elif raw == "-":
+        if name in ("outcome", "brain"):
+            row[name] = raw  # brain is None for a Phase 2 line
+        elif raw is None or raw == "-":
             if name in ("turn", "press"):
                 raise ParseError(lineno, "%s cannot be -" % name)
             row[name] = None
@@ -198,7 +202,7 @@ def _cell(value):
 
 
 def format_table(result):
-    columns = ("turn", "outcome") + METRICS + ("in_summary",)
+    columns = ("turn", "outcome") + METRICS + ("brain", "brain_end", "in_summary")
     table = [list(columns)]
     for row in result["turns"]:
         table.append([("yes" if row[c] else "no") if c == "in_summary" else _cell(row[c])

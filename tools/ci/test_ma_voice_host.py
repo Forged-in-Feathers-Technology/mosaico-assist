@@ -5,6 +5,7 @@ The real sources are compiled with the host C compiler and driven through tools/
 harness.c on a fake clock: no sound, no socket, no Home Assistant, no board. The script format and
 the action lines are described at the top of the harness.
 """
+import json
 import re
 import shutil
 import subprocess
@@ -16,21 +17,31 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 COMP = ROOT / "components" / "ma_voice"
 HARNESS = HERE / "ma_voice_host" / "harness.c"
-SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c"]
-INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include"]
+PROTO = ROOT / "components" / "ma_ha_proto"
+CJSON = HERE / "ma_host" / "cjson"
+SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", COMP / "ma_reply.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
+INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include", PROTO / "include", CJSON]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
-VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) req="(.*?)" resp="(.*)"$')
+VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) ans=(\w+) handoff=(\d) '
+                  r'tools=(\d+) first=(\S+) last=(\S+) req="(.*?)" resp="(.*)"$')
+CONVERSATION = re.compile(r'^"(.*)" agent=(\S*) conv=(\S*)$')
 
 
 def compile_harness(out):
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
         raise AssertionError("no C compiler (gcc or cc) on PATH: this test cannot run")
+    cjson_obj = Path(out).parent / "cJSON.o"
+    # cJSON is third-party code kept byte for byte: it is built without the strict flags.
+    done = subprocess.run([cc, "-std=gnu11", "-O1", "-w", "-I", str(CJSON), "-c", str(CJSON / "cJSON.c"),
+                           "-o", str(cjson_obj)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise AssertionError("cJSON compile failed:\n%s%s" % (done.stdout, done.stderr))
     cmd = [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-Wshadow"]
     for inc in INCLUDES:
         cmd += ["-I", str(inc)]
-    cmd += [*map(str, SOURCES), str(HARNESS), "-lm", "-o", str(out)]
+    cmd += [*map(str, SOURCES), str(HARNESS), str(cjson_obj), "-lm", "-o", str(out)]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
         raise AssertionError("compile failed:\n%s%s" % (done.stdout, done.stderr))
@@ -44,6 +55,7 @@ class Result:
         self.cnt = {}
         self.mapriv = None
         self.fwd = []
+        self.routes = []    # (route, fail) from every CONV_JSON
         for ln in self.lines:
             m = ACTION.match(ln)
             if m:
@@ -54,6 +66,9 @@ class Result:
                 self.cnt = {k: int(v) for k, v in (kv.split("=") for kv in ln.split()[1:])}
             elif ln.startswith("MAPRIV "):
                 self.mapriv = ln
+            elif ln.startswith("ROUTE "):
+                kv = dict(x.split("=") for x in ln.split()[1:])
+                self.routes.append((int(kv["route"]), int(kv["fail"])))
             elif ln.startswith("F t="):
                 self.fwd.append(ln.endswith("fwd=1"))
 
@@ -63,7 +78,9 @@ class Result:
         if kind == "VIEW":
             v = VIEW.match(rest)
             return "VIEW(%s)" % v.group(1)
-        if kind in ("PLAY_TONE", "SEND_CONVERSATION", "SEND_RUN_TTS"):
+        if kind == "SEND_CONVERSATION":
+            return "SEND_CONVERSATION(%s)" % CONVERSATION.match(rest).group(1)
+        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT"):
             return "%s(%s)" % (kind, rest.strip('"'))
         if kind == "PLAY_URL":
             return "PLAY_URL"
@@ -72,7 +89,13 @@ class Result:
     def view(self, act):
         m = VIEW.match(act[3])
         return {"state": m.group(1), "muted": m.group(2) == "1", "link": m.group(3) == "1", "err": m.group(4),
-                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "req": m.group(7), "resp": m.group(8)}
+                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "ans": m.group(7),
+                "handoff": m.group(8) == "1", "tools": int(m.group(9)), "first": m.group(10), "last": m.group(11),
+                "req": m.group(12), "resp": m.group(13)}
+
+    def conversation(self, act):
+        """(text, agent_id, conversation_id) of a SEND_CONVERSATION action."""
+        return CONVERSATION.match(act[3]).groups()
 
     def kinds(self, since=0):
         return [self.compact(a) for a in self.acts if a[0] >= since]
@@ -150,7 +173,7 @@ class HappyPath(VoiceBase):
     def test_the_malat_line_is_exactly_the_agreed_one(self):
         r = self.run_script(HAPPY)
         self.assertEqual(r.malat, ["MALAT turn=1 outcome=ok press=0 capture_open=200 eos=2380 stt_end=2500 "
-                                   "conv_end=2680 tts_url=2890 first_audio=3260 idle=4800"])
+                                   "conv_end=2680 tts_url=2890 first_audio=3260 idle=4800 brain=none brain_end=-"])
 
     def test_the_mapriv_line_and_counters(self):
         r = self.run_script(HAPPY)
@@ -167,12 +190,60 @@ class HappyPath(VoiceBase):
 
 
 class Router(VoiceBase):
-    def test_every_conversation_outcome_is_spoken_by_ha_in_phase_2(self):
-        cases = [("Turned on the lamp", "action_done", "-"), ("Sorry, I couldn't understand that", "error", "no_intent_match"),
-                 ("", "error", "no_valid_targets"), ("x", "error", "failed_to_handle")]
-        for speech, rtype, code in cases:
-            done = subprocess.run([str(self.binary), "route", speech, rtype, code], capture_output=True, text=True)
-            self.assertEqual(done.stdout.strip(), "0", (speech, rtype, code))
+    def route(self, speech, rtype, code, *brain):
+        done = subprocess.run([str(self.binary), "route", speech, rtype, code, *brain], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_only_the_structured_miss_hands_off(self):
+        # (speech, type, code, expected route) with brain claw ready
+        for speech, rtype, code, want in [
+                ("Turned on the lamp", "action_done", "-", "0"),
+                ("Sorry, I couldn't understand that", "error", "no_intent_match", "1"),
+                ("", "error", "no_valid_targets", "1"), ("x", "error", "failed_to_handle", "0"),
+                ("x", "error", "No_Valid_Targets", "0"), ("x", "error", "no_valid_targets ", "0"),
+                ("x", "query_answer", "no_valid_targets", "0"),
+                ("x", "error", "No_Intent_Match", "0"), ("x", "Error", "no_intent_match", "0"),
+                ("x", "action_done", "no_intent_match", "0"), ("x", "error", "no_intent_match ", "0")]:
+            self.assertEqual(self.route(speech, rtype, code), want, (speech, rtype, code))
+
+    def test_the_decision_never_reads_the_speech(self):
+        for speech in ("", "Sorry, I couldn't understand that", "I did not understand", "no_intent_match"):
+            self.assertEqual(self.route(speech, "error", "no_intent_match"), "1", speech)
+            self.assertEqual(self.route(speech, "error", "failed_to_handle"), "0", speech)
+            self.assertEqual(self.route(speech, "error", "no_valid_targets"), "1", speech)
+
+    def test_the_brain_rules(self):
+        miss = ("x", "error", "no_intent_match")
+        for brain, want in [(("off", "-", "-", "1"), "3"), (("claw", "-", "-", "0"), "3"), (("claw", "-", "-", "1"), "1"),
+                            (("ha", "conv.x", "-", "0"), "2"), (("ha", "-", "-", "0"), "3"),
+                            (("ha", "conversation.home_assistant", "-", "0"), "3"),
+                            (("auto", "-", "conv.y", "0"), "2"), (("auto", "-", "-", "1"), "3"),
+                            (("auto", "-", "conversation.home_assistant", "0"), "3")]:
+            self.assertEqual(self.route(*miss, *brain), want, brain)
+
+    def test_brain_ha_with_no_agent_chosen_uses_the_first_agent_ha_lists(self):
+        # WR-03: ma_ha_cfg.h and ma_ha_web_json.c document "" as "the first agent HA lists"
+        for code, none_left in (("no_intent_match", "3"), ("no_valid_targets", "0")):
+            miss = ("x", "error", code)
+            for brain, want in [(("ha", "-", "-", "0", "conv.first"), "2"),
+                                (("ha", "-", "conv.auto", "0", "conv.first"), "2"),
+                                (("ha", "conv.x", "-", "0", "conv.first"), "2"),
+                                (("ha", "-", "-", "0", "-"), none_left),
+                                (("ha", "conversation.home_assistant", "-", "0", "conv.first"), none_left),
+                                (("auto", "-", "-", "0", "conv.first"), none_left),
+                                (("off", "-", "-", "0", "conv.first"), none_left)]:
+                self.assertEqual(self.route(*miss, *brain), want, (code, brain))
+
+    def test_a_device_miss_goes_to_a_brain_and_is_spoken_by_ha_when_none_can_answer(self):
+        # D-01 amended: no_valid_targets takes a brain like a miss; where a miss would FAIL, HA speaks
+        miss = ("x", "error", "no_valid_targets")
+        for brain, want in [(("off", "-", "-", "1"), "0"), (("claw", "-", "-", "0"), "0"), (("claw", "-", "-", "1"), "1"),
+                            (("ha", "conv.x", "-", "0"), "2"), (("ha", "-", "-", "0"), "0"),
+                            (("ha", "conversation.home_assistant", "-", "0"), "0"),
+                            (("auto", "-", "conv.y", "0"), "2"), (("auto", "-", "-", "1"), "0"),
+                            (("auto", "-", "conversation.home_assistant", "0"), "0")]:
+            self.assertEqual(self.route(*miss, *brain), want, brain)
 
 
 # ---- scripts that bring a turn to a given state; each ends with the clock at T ----
@@ -362,7 +433,7 @@ class Errors(VoiceBase):
 
     def test_blank_speech_skips_tts_and_ends_quietly(self):
         for speech in ("", "  "):
-            r = self.run_script(LINK + CONV + "event CONV_RESULT 2680 error no_intent_match %s\n" % speech)
+            r = self.run_script(LINK + CONV + "event CONV_RESULT 2680 error failed_to_handle %s\n" % speech)
             self.assertEqual(r.where("SEND_RUN_TTS"), [])
             after = [r.compact(a) for a in r.acts if a[0] == 2680]
             self.assertEqual(after, ["VIEW(idle)"])
@@ -477,7 +548,7 @@ class Contracts(VoiceBase):
             "160", "1160").replace("tick 200", "tick 1200").replace("210", "1210") + "event VAD_END 3000\n"
             "event STT_TEXT 3100 second\nevent RUN_END 3101\n")
         conv = r.where("SEND_CONVERSATION")
-        self.assertEqual([(a[1], a[3]) for a in conv], [(2, '"second"')])
+        self.assertEqual([(a[1], r.conversation(a)) for a in conv], [(2, ("second", STEP1, ""))])
         for a in r.acts:
             if a[0] >= 1000:
                 self.assertEqual(a[1], 2)
@@ -485,7 +556,383 @@ class Contracts(VoiceBase):
     def test_the_malat_line_marks_stages_never_reached_with_a_dash(self):
         r = self.run_script(LINK + "press 0\ntap 50\n")
         self.assertEqual(r.malat, ["MALAT turn=1 outcome=cancel press=0 capture_open=- eos=- stt_end=- conv_end=- "
-                                   "tts_url=- first_audio=- idle=50"])
+                                   "tts_url=- first_audio=- idle=50 brain=none brain_end=-"])
+
+
+STEP1 = "conversation.home_assistant"
+# the brain verb comes first: it applies from the next press
+CLAW = "brain claw - - 1\n"
+
+
+class Handoff(VoiceBase):
+    MISS = ("event CONV_RESULT 2680 error no_intent_match Sorry, I couldn't understand that\n")
+    REPLY = "event AGENT_REPLY 3000 Try Miso.\n"
+
+    def test_step_1_addresses_the_builtin_agent_with_no_conversation_id(self):
+        r = self.run_script(LINK + TEXT + "event RUN_END 2501\n")
+        self.assertEqual(r.conversation(r.where("SEND_CONVERSATION")[0]), ("hello", STEP1, ""))
+
+    def test_a_miss_goes_to_the_agent_and_back_to_ha_tts_without_ha_s_apology(self):
+        script = (CLAW + LINK + CONV + self.MISS + self.REPLY +
+                  "event TTS_URL 3200 /x.mp3\nevent PLAYBACK_STARTED 3300\nevent PLAYBACK_DONE 4800\n")
+        r = self.run_script(script)
+        kinds = kinds_from(r, 2680)
+        self.assertEqual(kinds, ["VIEW(thinking)", "HANDOFF_AGENT(hello)", "SEND_RUN_TTS(Try Miso.)", "VIEW(thinking)",
+                                 "PLAY_URL", "VIEW(speaking)", "VIEW(idle)"])
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)
+        self.assertNotIn("PLAY_TONE", [a[2] for a in r.acts if a[0] >= 2680])
+        views = [r.view(a) for a in r.where("VIEW") if a[0] >= 2680]
+        self.assertTrue(all(v["ans"] == "agent" and v["handoff"] for v in views))
+        self.assertIn("outcome=ok", r.malat[-1])
+
+    def test_the_handoff_turn_is_in_flight_until_the_reply_and_the_view_says_so_first(self):
+        r = self.run_script(CLAW + LINK + CONV + self.MISS)
+        acts = [a for a in r.acts if a[0] == 2680]
+        self.assertEqual([r.compact(a) for a in acts], ["VIEW(thinking)", "HANDOFF_AGENT(hello)"])
+        v = r.view(acts[0])
+        self.assertEqual((v["ans"], v["handoff"], v["err"]), ("agent", True, "none"))
+
+    def test_ha_s_own_refusals_are_spoken_as_written_with_any_brain(self):
+        for brain in ("claw - - 1", "ha conv.x - 0", "auto - conv.y 0", "off - - 0"):
+            for code, speech in (("failed_to_handle", "Timers are not supported"),):
+                r = self.run_script("brain %s\n" % brain + LINK + CONV +
+                                    "event CONV_RESULT 2680 error %s %s\n" % (code, speech))
+                self.assertEqual([r.compact(a) for a in r.where("SEND_RUN_TTS")], ["SEND_RUN_TTS(%s)" % speech])
+                self.assertEqual(r.where("HANDOFF_AGENT"), [])
+                self.assertEqual(len(r.where("SEND_CONVERSATION")), 1)  # only step 1
+                self.assertEqual(r.view([a for a in r.acts if a[0] == 2680 and a[2] == "VIEW"][-1])["ans"], "ha")
+
+    def test_a_device_miss_hands_off_with_a_brain_and_is_never_spoken_then(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_valid_targets No such device\n")
+        self.assertEqual([r.compact(a) for a in r.where("HANDOFF_AGENT")], ["HANDOFF_AGENT(hello)"])
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+
+    def test_a_device_miss_without_a_ready_brain_is_spoken_as_written(self):
+        for brain in ("off - - 0", "claw - - 0", "auto - - 0", "ha - - 0"):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + "event CONV_RESULT 2680 error no_valid_targets No such lamp\n")
+            self.assertEqual([r.compact(a) for a in r.where("SEND_RUN_TTS")], ["SEND_RUN_TTS(No such lamp)"], brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
+            self.assertEqual(r.view([a for a in r.acts if a[0] == 2680 and a[2] == "VIEW"][-1])["ans"], "ha", brain)
+
+    def test_a_brain_that_is_off_or_not_ready_ends_the_miss_without_speech(self):
+        for brain, err in (("off - - 0", "no_brain"), ("claw - - 0", "agent_no_key"), ("auto - - 0", "no_brain"),
+                           ("ha - - 0", "no_brain"), ("ha conversation.home_assistant - 0", "no_brain")):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + self.MISS)
+            self.assertEqual(r.where("SEND_RUN_TTS"), [], brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
+            self.assertIn("PLAY_TONE(ERROR)", kinds_from(r, 2680))
+            self.assertEqual(r.view([a for a in r.where("VIEW")][-1])["err"], err, brain)
+            self.assertIn("outcome=error_" + err, r.malat[-1])
+
+    def test_without_a_brain_call_the_default_is_off_and_never_hangs(self):
+        r = self.run_script(LINK + CONV + self.MISS)
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+
+class Reply(VoiceBase):
+    def trim(self, cap, text, out_size=None):
+        argv = [str(self.binary), "trim", str(cap), text] + ([str(out_size)] if out_size else [])
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        n, _, got = done.stdout.rstrip("\n").partition(":")
+        self.assertEqual(int(n), len(got.encode("utf-8")))
+        return got
+
+    def test_cut_at_the_last_sentence_end_before_the_cap(self):
+        self.assertEqual(self.trim(20, "One. Two two two. Three three."), "One. Two two two.")
+        self.assertEqual(self.trim(20, "Wow! Are you sure? Yes indeed it is."), "Wow! Are you sure?")
+
+    def test_no_sentence_end_cuts_at_the_last_space(self):
+        self.assertEqual(self.trim(12, "alpha beta gamma delta"), "alpha beta")
+        self.assertEqual(self.trim(8, "abcdefghijkl"), "abcdefgh")  # no space at all: the cap itself
+
+    def test_a_decimal_point_is_not_a_sentence_end(self):
+        self.assertEqual(self.trim(12, "It is 21.5 degrees today"), "It is 21.5")
+
+    def test_never_inside_a_utf8_sequence(self):
+        # an emoji (4 bytes) and a CJK character (3 bytes) straddling the cap
+        self.assertEqual(self.trim(10, "abcdefgh\U0001F600tail"), "abcdefgh")
+        self.assertEqual(self.trim(10, "abcdefgh\u4e2dtail"), "abcdefgh")
+        self.assertEqual(self.trim(11, "abcdefgh\u4e2dtail"), "abcdefgh\u4e2d")
+        self.assertEqual(self.trim(100, "abc\U0001F600def", 7), "abc")  # the output buffer bound cuts too
+
+    def test_cjk_full_stops_end_a_sentence(self):
+        for stop in ("\u3002", "\uff01", "\uff1f"):
+            self.assertEqual(self.trim(20, "\u4eca\u65e5" + stop + "\u660e\u65e5\u3082\u3044\u3044\u3067\u3059\u306d"),
+                             "\u4eca\u65e5" + stop)
+
+    def test_markers_are_removed_and_short_text_is_unchanged(self):
+        self.assertEqual(self.trim(300, "**Hello** `there` ### friend"), "Hello there  friend")
+        self.assertEqual(self.trim(300, "Short and sweet."), "Short and sweet.")
+        self.assertEqual(self.trim(16, "Short and sweet."), "Short and sweet.")  # exactly at the cap
+        self.assertEqual(self.trim(300, "***"), "")
+
+    def test_trailing_spaces_go(self):
+        self.assertEqual(self.trim(6, "abc   def ghi"), "abc")
+
+
+class FollowUp(VoiceBase):
+    """D-07: a short RAM-only carry of the last brain turn; nothing in any line or view."""
+
+    @staticmethod
+    def turn(t0, brain, answer_line, request="good name for a cat", miss_json=None):
+        """A whole turn from the press at t0 to the idle view; the miss arrives at t0 + 2680."""
+        t = lambda n: t0 + n
+        lines = ["press %d" % t0, "tone_done LISTEN %d" % t(160), "tick %d" % t(200),
+                 "event RUN_STARTED %d 4 1" % t(210), "event VAD_END %d" % t(2380),
+                 "event STT_TEXT %d %s" % (t(2500), request), "event RUN_END %d" % t(2501),
+                 miss_json or "event CONV_RESULT %d error no_intent_match Sorry" % t(2680), answer_line % t(3000),
+                 "event TTS_URL %d /x.mp3" % t(3200), "event PLAYBACK_STARTED %d" % t(3300),
+                 "event PLAYBACK_DONE %d" % t(4800)]
+        return "\n".join(lines) + "\n"
+
+    def two_claw_turns(self, gap):
+        first = self.turn(0, "claw", "event AGENT_REPLY %d Try Miso.")
+        second = self.turn(gap, "claw", "event AGENT_REPLY %d Sure.", request="and a dog")
+        return self.run_script(CLAW + LINK + first + second)
+
+    def test_a_handoff_inside_the_window_carries_the_last_request_and_answer(self):
+        r = self.two_claw_turns(60000)
+        texts = [a[3].strip('"') for a in r.where("HANDOFF_AGENT")]
+        self.assertEqual(texts[0], "good name for a cat")
+        self.assertEqual(texts[1], "Earlier the user asked: good name for a cat You answered: Try Miso. "
+                                   "Now the user says: and a dog")
+
+    def test_the_window_closes_exactly_180_s_after_the_reply(self):
+        # the first reply arrives at 3000 and the second miss at gap + 2680: delay = gap + 2680 - 3000
+        for delay, carried in ((60000, True), (179999, True), (180000, False), (181000, False)):
+            r = self.two_claw_turns(delay + 320)
+            texts = [a[3].strip('"') for a in r.where("HANDOFF_AGENT")]
+            self.assertEqual(texts[1].startswith("Earlier"), carried, delay)
+            if not carried:
+                self.assertEqual(texts[1], "and a dog")
+
+    def test_a_ha_ai_turn_carries_the_returned_conversation_id_and_drops_it_after_the_window(self):
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Try Miso."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-1"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        for gap, want in ((60000, "c-1"), (200000, "")):
+            r = self.run_script("brain ha conv.x - 0\n" + LINK + self.turn(0, "ha", ai_line) +
+                                self.turn(gap, "ha", ai_line, request="and a dog"))
+            convs = [r.conversation(a) for a in r.where("SEND_CONVERSATION")]
+            ai_calls = [c for c in convs if c[1] == "conv.x"]
+            self.assertEqual([c[2] for c in ai_calls], ["", want], gap)
+
+    def test_a_conversation_id_never_follows_a_change_of_ha_agent(self):
+        # WR-04: the carry is keyed on brain kind AND agent id; HA's ids are not scoped to one agent
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Try Miso."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-1"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        for first, second, want in (("ha conv.a - 0", "ha conv.b - 0", ""),          # dropdown switched
+                                    ("auto - conv.a 0", "auto - conv.b 0", ""),      # Automatic re-picked
+                                    ("ha conv.a - 0", "auto - conv.a 0", "c-1"),     # same agent, other mode
+                                    ("ha - - 0 conv.a", "ha conv.a - 0", "c-1"),     # first-listed, then chosen
+                                    ("ha conv.a - 0", "ha conv.a - 0", "c-1")):
+            r = self.run_script("brain %s\n" % first + LINK + self.turn(0, "ha", ai_line) +
+                                "brain %s\n" % second + self.turn(60000, "ha", ai_line, request="and a dog"))
+            convs = [r.conversation(a) for a in r.where("SEND_CONVERSATION")]
+            ai_calls = [c for c in convs if c[1] != STEP1]
+            self.assertEqual(len(ai_calls), 2, (first, second))
+            self.assertEqual(ai_calls[1][2], want, (first, second))
+
+    def test_after_an_agent_switch_the_new_agents_id_is_carried_to_it(self):
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Ok."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-b"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        r = self.run_script("brain ha conv.a - 0\n" + LINK + self.turn(0, "ha", ai_line) +
+                            "brain ha conv.b - 0\n" + self.turn(60000, "ha", ai_line, request="b one") +
+                            self.turn(120000, "ha", ai_line, request="b two"))
+        ai_calls = [r.conversation(a) for a in r.where("SEND_CONVERSATION") if r.conversation(a)[1] != STEP1]
+        self.assertEqual([(c[1], c[2]) for c in ai_calls], [("conv.a", ""), ("conv.b", ""), ("conv.b", "c-b")])
+
+    def test_a_carry_of_the_other_brain_is_not_used(self):
+        r = self.run_script(CLAW + LINK + self.turn(0, "claw", "event AGENT_REPLY %d Try Miso.") +
+                            "brain ha conv.x - 0\n" + self.turn(60000, "ha", "event AGENT_REPLY %d x", request="more"))
+        ha = [r.conversation(a) for a in r.where("SEND_CONVERSATION") if r.conversation(a)[1] == "conv.x"]
+        self.assertEqual([c[2] for c in ha], [""])
+
+    def test_nothing_of_the_carry_reaches_malat_or_the_views_of_another_turn(self):
+        r = self.two_claw_turns(60000)
+        for line in r.malat:
+            self.assertRegex(line, r"^MALAT turn=\d+ outcome=\S+ press=0 (?:[a-z_]+=(?:\d+|-) ){7}brain=(none|ha_ai|agent) "
+                                   r"brain_end=(\d+|-)$")
+            for secret in ("Miso", "cat", "dog", "Earlier"):
+                self.assertNotIn(secret, line)
+
+    def test_a_cancelled_turn_stores_nothing(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\ntap 2700\n" +
+                            self.turn(60000, "claw", "event AGENT_REPLY %d Sure.", request="again"))
+        self.assertEqual(r.where("HANDOFF_AGENT")[1][3].strip('"'), "again")
+
+    def test_the_malat_line_names_the_brain_and_when_its_reply_came(self):
+        r = self.run_script(CLAW + LINK + self.turn(0, "claw", "event AGENT_REPLY %d Try Miso."))
+        self.assertTrue(r.malat[-1].endswith(" brain=agent brain_end=3000"), r.malat[-1])
+        r = self.run_script(LINK + HAPPY.replace("link 1 0\n", ""))
+        self.assertTrue(r.malat[-1].endswith(" brain=none brain_end=-"), r.malat[-1])
+
+    def test_a_long_brain_reply_is_cut_before_tts_but_ha_speech_never_is(self):
+        long_reply = "Sentence number one is here. " * 20
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\n"
+                            "event AGENT_REPLY 3000 %s\n" % long_reply)
+        spoken = r.where("SEND_RUN_TTS")[0][3].strip('"')
+        self.assertLessEqual(len(spoken.encode()), 300)
+        self.assertTrue(spoken.endswith("here."))
+        ha_text = "Word " * 100
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error failed_to_handle %s\n" % ha_text)
+        self.assertEqual(r.where("SEND_RUN_TTS")[0][3].strip('"'), ha_text)
+
+    def test_a_reply_that_trims_to_nothing_is_unreachable(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_intent_match x\nevent AGENT_REPLY 3000 ***\n")
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertIn("outcome=error_agent_unreachable", r.malat[-1])
+
+
+class BrainStage(VoiceBase):
+    MISS = "event CONV_RESULT 2680 error no_intent_match whatever\n"
+
+    def test_the_reply_timer_does_not_cover_the_brain_stage_and_restarts_on_the_reply(self):
+        base = "cfg reply_timeout_ms 3000\n" + CLAW + LINK + CONV + self.MISS
+        r = self.run_script(base + "tick 6000\ntick 9000\n")  # the 20 s timer (here 3 s) would have fired at 5380
+        self.assertEqual([a for a in r.acts if a[0] >= 6000], [])
+        r = self.run_script(base + "event AGENT_REPLY 7000 Hi.\ntick 9999\ntick 10000\n")
+        self.assertEqual([a for a in r.acts if a[0] == 9999], [])
+        self.assertIn("outcome=error_too_long", r.malat[-1])
+
+    def test_the_brain_is_chosen_at_the_press_and_a_running_turn_keeps_its_own(self):
+        r = self.run_script(LINK + TONE + "brain claw - - 1\n" + "event VAD_END 2380\nevent STT_TEXT 2500 hi\n"
+                            "event RUN_END 2501\n" + self.MISS)
+        self.assertEqual(r.where("HANDOFF_AGENT"), [])  # the press saw brain off
+        self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+    def test_a_tool_event_without_a_record_and_events_outside_a_handoff_change_nothing(self):
+        r = self.run_script(CLAW + LINK + TEXT + "event AGENT_TOOL 2600 read t ok\nevent AGENT_REPLY 2610 hi\n"
+                            "event AGENT_ERROR 2620 unreachable\n")
+        self.assertEqual([a for a in r.acts if a[0] > 2500], [])
+        r = self.run_script(CLAW + LINK + TEXT + "event RUN_END 2501\n" + self.MISS + "tap 2700\nevent AGENT_TOOL 2800 read t ok\n")
+        self.assertEqual(r.cnt["stale"], 1)
+
+    def test_ha_ai_second_conversation_carries_no_id_yet_and_names_the_agent(self):
+        r = self.run_script("brain ha conv.x - 0\n" + LINK + CONV + self.MISS)
+        step2 = r.where("SEND_CONVERSATION")[1]
+        self.assertEqual(r.conversation(step2), ("hello", "conv.x", ""))
+
+    def test_brain_ha_with_no_agent_saved_addresses_the_first_listed_agent_and_a_chosen_one_wins(self):
+        # WR-03: the empty brain_agent is the first agent HA lists, never the Automatic agent
+        for brain, agent in (("ha - conv.auto 0 conv.first", "conv.first"), ("ha conv.x conv.auto 0 conv.first", "conv.x")):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + self.MISS)
+            convs = r.where("SEND_CONVERSATION")
+            self.assertEqual(len(convs), 2, brain)
+            self.assertEqual(r.conversation(convs[1]), ("hello", agent, ""), brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
+
+
+GOLDEN = HERE / "ma_voice_host" / "golden" / "routing.jsonl"
+ROUTE_ANSWERER = {0: "ha", 1: "agent", 2: "ha_ai", 3: "none"}
+GOLDEN_NAMES = """open-claw open-auto-ha-ai open-ha-agent open-off open-auto-none open-claw-not-ready open-ha-builtin-agent
+unknown-handoff nonexistent-handoff nonexistent-no-brain-spoken general-question-device-miss-handoff timer-failed-to-handle-spoken fuzzy-empty-success-silent action-done-spoken
+query-answer-spoken error-unknown-code-spoken error-missing-code-spoken no-intent-empty-speech-handoff
+speech-trap-sorry-spoken odd-case-code-spoken odd-case-type-spoken blank-stt whitespace-stt cancel-during-brain
+brain-timeout-14999 brain-timeout-15000 late-reply-after-cancel agent-key-rejected agent-unreachable ha-ai-error-result
+ha-ai-ws-failure link-down-during-brain tool-lines-frozen""".split()
+
+
+class GoldenRouting(VoiceBase):
+    """RTR-01: raw conversation/process JSON -> ma_ha_parse_conversation -> router -> turn core, on a fake clock."""
+
+    @classmethod
+    def cases(cls):
+        return [json.loads(line) for line in GOLDEN.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def play(self, case):
+        d = Path(self.tmp.name)
+        main, second = d / "conv_main.json", d / "conv_second.json"
+        lines = ["brain " + case["brain"], "link 1 0", "press 0", "tone_done LISTEN 160", "tick 200",
+                 "event RUN_STARTED 210 4 1", "event VAD_END 2380", "event STT_TEXT 2500 " + case["stt_text"]]
+        if case["conversation_json"] is not None:
+            main.write_text(json.dumps(case["conversation_json"]), encoding="utf-8")
+            lines += ["event RUN_END 2501", "event CONV_JSON 2680 %s" % main]
+        if "second_json" in case:
+            second.write_text(json.dumps(case["second_json"]), encoding="utf-8")
+        lines += [ln.replace("{json}", str(second)) for ln in case.get("second", [])]
+        return self.run_script("\n".join(lines))
+
+    def test_the_corpus_has_the_named_cases(self):
+        names = [c["name"] for c in self.cases()]
+        self.assertGreaterEqual(len(names), 28)
+        self.assertEqual(len(names), len(set(names)))
+        for name in GOLDEN_NAMES:
+            self.assertIn(name, names)
+
+    def check(self, case):
+        e = case["expect"]
+        r = self.play(case)
+        post = [a for a in r.acts if a[0] >= 2680] if case["conversation_json"] is not None else r.acts
+        # the route as the router decided it from the parsed JSON
+        if e["route"] is None:
+            self.assertEqual(r.routes, [])
+        else:
+            self.assertEqual(r.routes[0][0], e["route"], "route")
+        # who answered: the first view after the result (the idle view when nothing was said)
+        views = [r.view(a) for a in post if a[2] == "VIEW"]
+        if case["conversation_json"] is not None:
+            self.assertEqual(views[0]["ans"], e["answerer"], "answerer")
+        # how it ended
+        if e.get("outcome") == "running":
+            self.assertEqual(r.malat, [])
+        else:
+            outcome = r.malat[-1].split()[2].split("=")[1]
+            want = "error_" + e["error"] if e["error"] != "none" else e.get("outcome", "ok")
+            self.assertEqual(outcome, want, "outcome")
+        # what was spoken, and by whom
+        tts = r.where("SEND_RUN_TTS")
+        if e["tts_source"] == "none":
+            self.assertEqual(tts, [], "no TTS")
+        else:
+            self.assertEqual([r.compact(a) for a in tts], ["SEND_RUN_TTS(%s)" % e["tts_text"]], "TTS text")
+        counts = {}
+        for a in post:
+            counts[a[2]] = counts.get(a[2], 0) + 1
+        for kind, n in e.get("actions", {}).items():
+            self.assertEqual(counts.get(kind, 0), n, kind)
+        if "agent" in case:
+            conv = [r.conversation(a) for a in post if a[2] == "SEND_CONVERSATION"]
+            self.assertEqual([c[1] for c in conv], [case["agent"]])
+        if "stale" in e:
+            self.assertEqual(r.cnt["stale"], e["stale"], "stale events")
+        if "view" in e:
+            v = [r.view(a) for a in r.where("VIEW")][-1]
+            self.assertEqual((v["tools"], v["first"], v["last"]), (e["view"]["tools"], e["view"]["first"], e["view"]["last"]))
+        return r, post
+
+    def test_every_golden_case(self):
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                self.check(case)
+
+    def test_invariant_one_badge_per_route_and_one_brain_tts_or_an_error_without_tts(self):
+        seen = set()
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                r, post = self.check(case)
+                if not r.routes:
+                    continue
+                route, _ = r.routes[0]
+                seen.add(route)
+                views = [r.view(a) for a in post if a[2] == "VIEW"]
+                self.assertEqual(views[0]["ans"], ROUTE_ANSWERER[route])
+                if route in (1, 2):
+                    tts = r.where("SEND_RUN_TTS")
+                    ended_ok = r.malat and "outcome=ok" in r.malat[-1]
+                    self.assertEqual(len(tts), 1 if ended_ok else 0)
+                    for a in tts:  # RTR-02: HA's step-1 speech never reaches TTS on a handoff
+                        self.assertNotIn("redacted", a[3])
+                        self.assertNotIn("Sorry", a[3])
+                    self.assertTrue(r.where("HANDOFF_AGENT") or r.where("SEND_CONVERSATION")[1:])
+        self.assertEqual(seen, {0, 1, 2, 3}, "the corpus must exercise every route")
 
 
 class SourceRules(unittest.TestCase):
@@ -493,7 +940,12 @@ class SourceRules(unittest.TestCase):
         for src in SOURCES:
             self.assertEqual(len(re.findall(r'#include\s*[<"](esp_|freertos)', src.read_text())), 0, src.name)
         self.assertFalse((COMP / "idf_component.yml").exists())
-        self.assertIn("MA_ROUTE_SPEAK_HA", (COMP / "ma_router.c").read_text())
+        router = (COMP / "ma_router.c").read_text()
+        self.assertIn("MA_ROUTE_SPEAK_HA", router)
+        self.assertIn("no_intent_match", router)
+        # D-01: an exact compare of the structured fields, no text heuristic of any kind
+        self.assertEqual(re.findall(r"strstr|strcasecmp|strncasecmp|strcasestr", router), [])
+        self.assertIn("strcmp", router)
 
 
 if __name__ == "__main__":

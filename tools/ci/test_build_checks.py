@@ -453,6 +453,24 @@ class BuildInsideCases(TreeCase):
                 self.assertNotIn("IDF_ARGS", line)
                 self.assertNotIn("${idf[@]}", line)
 
+    def test_safe_by_default_check_runs_after_the_build_and_maps_failure_to_26(self):
+        # D-17: every product build judges its resolved sdkconfig; a standalone spike project
+        # has no such file and is skipped like the lock check.
+        text = (HERE / "build_inside.sh").read_text(encoding="utf-8")
+        step = text.index('echo "==> Check: safe-by-default resolved sdkconfig"')
+        self.assertGreater(step, text.index('logged "${idf[@]}" build'))
+        self.assertGreater(step, text.index('echo "==> Check: dependencies.lock unchanged"'))
+        self.assertLess(step, text.index("package_iris.sh\" \"$build_abs\""))
+        body = text[step:text.index("irisfw_args=()")]
+        self.assertIn("check_sdkconfig_safe.py", body)
+        self.assertIn('--sdkconfig "$ROOT/sdkconfig"', body)
+        self.assertIn("components/app_claw/Kconfig", body)
+        self.assertIn('if [[ -n "$PROJECT_DIR" ]]', body)
+        self.assertRegex(body, r"safe_rc=\$\?")
+        self.assertRegex(body, r"exit 26\b")
+        self.assertNotIn("|| true", body)
+        self.assertIn("(D-17; exit 26)", text.split("set -euo pipefail")[0], "the header lists exit 26")
+
     def test_docker_build_runs_the_script_at_work(self):
         text = (HERE.parent / "host/docker_build.sh").read_text(encoding="utf-8")
         self.assertIn('--volume "$SRC:/work" --workdir /work', text)

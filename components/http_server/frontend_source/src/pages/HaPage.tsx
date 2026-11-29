@@ -5,6 +5,8 @@ import {
   fetchHaTest,
   saveHa,
   startHaTest,
+  type HaAgent,
+  type HaBrain,
   type HaPatch,
   type HaPipeline,
   type HaSensitivity,
@@ -19,6 +21,7 @@ import { SelectInput, TextInput } from '../components/ui/FormField';
 import { Button } from '../components/ui/Button';
 import { SavePanel } from '../components/ui/SavePanel';
 import { Banner } from '../components/ui/Banner';
+import { Switch } from '../components/ui/Switch';
 import { t } from '../i18n';
 import type { Dict } from '../i18n/en';
 import { useDirtyTracker } from '../state/dirty';
@@ -31,6 +34,12 @@ type HaForm = {
   token: string;
   pipeline: string;
   sensitivity: HaSensitivity;
+  brain: HaBrain;
+  brain_agent: string;
+  allow_locks: boolean;
+  allow_alarm: boolean;
+  allow_covers: boolean;
+  allow_scripts: boolean;
 };
 
 const POLL_MS = 500;
@@ -91,7 +100,18 @@ const BLANK: HaSettings = {
   token_set: false,
   pipeline: '',
   sensitivity: 'default',
+  brain: 'auto',
+  brain_agent: '',
+  allow_locks: false,
+  allow_alarm: false,
+  allow_covers: false,
+  allow_scripts: false,
+  llm_key_set: false,
+  llm_provider: '',
 };
+
+/* The brain select holds one string: a plain brain name, or ha:<agent id> for a listed agent. */
+const HA_PREFIX = 'ha:';
 
 export const HaPage: Component = () => {
   const [base, setBase] = createSignal<HaSettings>(BLANK);
@@ -102,6 +122,12 @@ export const HaPage: Component = () => {
     token: '',
     pipeline: '',
     sensitivity: 'default',
+    brain: 'auto',
+    brain_agent: '',
+    allow_locks: false,
+    allow_alarm: false,
+    allow_covers: false,
+    allow_scripts: false,
   });
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
@@ -119,6 +145,12 @@ export const HaPage: Component = () => {
       token: '',
       pipeline: settings.pipeline,
       sensitivity: settings.sensitivity,
+      brain: settings.brain,
+      brain_agent: settings.brain_agent,
+      allow_locks: settings.allow_locks,
+      allow_alarm: settings.allow_alarm,
+      allow_covers: settings.allow_covers,
+      allow_scripts: settings.allow_scripts,
     });
   };
 
@@ -138,6 +170,18 @@ export const HaPage: Component = () => {
     void load();
   });
 
+  // The agent id only counts while Home Assistant is the chosen brain.
+  const brainDirty = () =>
+    form.brain !== base().brain || (form.brain === 'ha' && form.brain_agent !== base().brain_agent);
+  // Only these fields make the device reconnect to Home Assistant (ma_ha_cfg connection_changed).
+  const connectionDirty = () =>
+    form.url_local !== base().url_local ||
+    form.url_remote !== base().url_remote ||
+    form.active !== base().active ||
+    form.token !== '' ||
+    form.pipeline !== base().pipeline ||
+    form.sensitivity !== base().sensitivity;
+
   const dirty = createMemo(
     () =>
       form.url_local !== base().url_local ||
@@ -145,7 +189,12 @@ export const HaPage: Component = () => {
       form.active !== base().active ||
       form.token !== '' ||
       form.pipeline !== base().pipeline ||
-      form.sensitivity !== base().sensitivity,
+      form.sensitivity !== base().sensitivity ||
+      brainDirty() ||
+      form.allow_locks !== base().allow_locks ||
+      form.allow_alarm !== base().allow_alarm ||
+      form.allow_covers !== base().allow_covers ||
+      form.allow_scripts !== base().allow_scripts,
   );
   useDirtyTracker('ha', dirty);
 
@@ -178,6 +227,14 @@ export const HaPage: Component = () => {
     if (form.token !== '') patch.token = form.token.trim();
     if (form.pipeline !== base().pipeline) patch.pipeline = form.pipeline;
     if (form.sensitivity !== base().sensitivity) patch.sensitivity = form.sensitivity;
+    if (brainDirty()) {
+      patch.brain = form.brain;
+      if (form.brain === 'ha') patch.brain_agent = form.brain_agent;
+    }
+    if (form.allow_locks !== base().allow_locks) patch.allow_locks = form.allow_locks;
+    if (form.allow_alarm !== base().allow_alarm) patch.allow_alarm = form.allow_alarm;
+    if (form.allow_covers !== base().allow_covers) patch.allow_covers = form.allow_covers;
+    if (form.allow_scripts !== base().allow_scripts) patch.allow_scripts = form.allow_scripts;
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
     setError(null);
@@ -197,6 +254,8 @@ export const HaPage: Component = () => {
   const [banner, setBanner] = createSignal<TestBanner | null>(null);
   const [adminWarn, setAdminWarn] = createSignal(false);
   const [pipelines, setPipelines] = createSignal<HaPipeline[] | null>(null);
+  // Conversation agents of the last successful test; null until one lists them.
+  const [agents, setAgents] = createSignal<HaAgent[] | null>(null);
   let pollTimer: number | undefined;
   let testRun = 0;
 
@@ -229,6 +288,7 @@ export const HaPage: Component = () => {
       });
       setAdminWarn(result.admin);
       setPipelines(result.pipelines);
+      setAgents(result.agents_ok ? result.agents : null);
       // Keep the stored pipeline selected when it is still listed, else fall back to preferred.
       if (form.pipeline !== '' && !result.pipelines.some((p) => p.id === form.pipeline)) {
         setForm('pipeline', '');
@@ -236,6 +296,7 @@ export const HaPage: Component = () => {
       return;
     }
     setPipelines(null);
+    setAgents(null);
     setAdminWarn(result?.admin === true && cause === 'no_pipeline');
     setBanner({
       kind: cause === 'no_pipeline' ? 'warning' : 'error',
@@ -250,6 +311,7 @@ export const HaPage: Component = () => {
     setBanner(null);
     setAdminWarn(false);
     setPipelines(null);
+    setAgents(null);
     try {
       const started = await startHaTest({ url: testUrl().trim(), token: form.token.trim() });
       if (run !== testRun) return;
@@ -292,6 +354,62 @@ export const HaPage: Component = () => {
   // The select only re-applies `value` when it changes; reading the list here re-applies it
   // after the options are rendered.
   const pipelineValue = () => (pipelines() === null ? '' : form.pipeline);
+
+  const listedAgents = () => agents() ?? [];
+  // Agent ids the select must still show although the last test did not list them: the saved
+  // one and the one picked now, each as "{name} (not listed)".
+  const unlistedAgentIds = () => {
+    const ids: string[] = [];
+    const add = (brain: HaBrain, id: string) => {
+      if (brain === 'ha' && !ids.includes(id) && !listedAgents().some((a) => a.id === id)) {
+        ids.push(id);
+      }
+    };
+    add(base().brain, base().brain_agent);
+    add(form.brain, form.brain_agent);
+    return ids;
+  };
+  const unlistedLabel = (id: string) =>
+    fill(t('haBrainNotListed') as string, { name: id === '' ? (t('haBrainHaGroup') as string) : id });
+  const brainValue = () => {
+    void agents(); // re-apply the value after the options are rendered
+    return form.brain === 'ha' ? HA_PREFIX + form.brain_agent : form.brain;
+  };
+  const brainTitle = () => {
+    if (form.brain !== 'ha') return undefined;
+    return listedAgents().find((a) => a.id === form.brain_agent)?.name ?? form.brain_agent;
+  };
+  const brainChoiceHint = () => {
+    switch (form.brain) {
+      case 'claw':
+        return t('haBrainClawHint') as string;
+      case 'ha':
+        return t('haBrainHaHint') as string;
+      case 'off':
+        return t('haBrainOffHint') as string;
+      default:
+        return t('haBrainAutoHint') as string;
+    }
+  };
+  const brainListHint = () => {
+    const list = agents();
+    if (list === null) return t('haBrainListHint') as string;
+    return list.length === 0 ? (t('haBrainNoAi') as string) : '';
+  };
+  // The warning follows the switches as shown, saved or not.
+  const anySafetyOn = () =>
+    form.allow_locks || form.allow_alarm || form.allow_covers || form.allow_scripts;
+  const noKeyWarn = () => !loading() && form.brain === 'claw' && !base().llm_key_set;
+  const trialWarn = () => !loading() && base().llm_provider === 'trial';
+
+  const handleBrain = (value: string) => {
+    if (value.startsWith(HA_PREFIX)) {
+      setForm('brain', 'ha');
+      setForm('brain_agent', value.slice(HA_PREFIX.length));
+      return;
+    }
+    setForm('brain', value === 'claw' || value === 'off' ? value : 'auto');
+  };
 
   const notConfigured = () =>
     !loading() && base().url_local === '' && base().url_remote === '' && !base().token_set;
@@ -466,13 +584,96 @@ export const HaPage: Component = () => {
             </SelectInput>
           </div>
         </StaticConfigBlock>
+        <StaticConfigBlock title={t('haBrainBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <p class="m-0 text-[0.8rem] text-[var(--color-text-secondary)]">{t('haBrainHint')}</p>
+            <SelectInput
+              label={t('haBrainLabel')}
+              hint={brainChoiceHint()}
+              inputClass="truncate"
+              value={brainValue()}
+              disabled={loading()}
+              title={brainTitle()}
+              onChange={(event) => handleBrain(event.currentTarget.value)}
+            >
+              <option value="auto">{t('haBrainAuto')}</option>
+              <option value="claw">{t('haBrainClaw')}</option>
+              <Show when={listedAgents().length > 0 || unlistedAgentIds().length > 0}>
+                <optgroup label={t('haBrainHaGroup') as string}>
+                  <For each={listedAgents()}>
+                    {(a) => (
+                      <option value={HA_PREFIX + a.id} title={a.name}>
+                        {a.name}
+                      </option>
+                    )}
+                  </For>
+                  <For each={unlistedAgentIds()}>
+                    {(id) => (
+                      <option value={HA_PREFIX + id} title={id}>
+                        {unlistedLabel(id)}
+                      </option>
+                    )}
+                  </For>
+                </optgroup>
+              </Show>
+              <option value="off">{t('haBrainOff')}</option>
+            </SelectInput>
+            <Show when={brainListHint()}>
+              <small class="text-[0.72rem] leading-snug text-[var(--color-text-secondary)]/85">
+                {brainListHint()}
+              </small>
+            </Show>
+            <Show when={noKeyWarn()}>
+              <Banner kind="warning" message={t('haBrainNoKey') as string} />
+            </Show>
+            <Show when={trialWarn()}>
+              <Banner kind="warning" message={t('haBrainTrial') as string} />
+            </Show>
+          </div>
+        </StaticConfigBlock>
+        <StaticConfigBlock title={t('haSafetyBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <Banner kind="info" message={t('haSafetyNote') as string} />
+            <Switch
+              checked={form.allow_locks}
+              disabled={loading()}
+              label={t('haSafetyLocks') as string}
+              hint={t('haSafetyLocksHint') as string}
+              onChange={(v) => setForm('allow_locks', v)}
+            />
+            <Switch
+              checked={form.allow_alarm}
+              disabled={loading()}
+              label={t('haSafetyAlarm') as string}
+              hint={t('haSafetyAlarmHint') as string}
+              onChange={(v) => setForm('allow_alarm', v)}
+            />
+            <Switch
+              checked={form.allow_covers}
+              disabled={loading()}
+              label={t('haSafetyCovers') as string}
+              hint={t('haSafetyCoversHint') as string}
+              onChange={(v) => setForm('allow_covers', v)}
+            />
+            <Switch
+              checked={form.allow_scripts}
+              disabled={loading()}
+              label={t('haSafetyScripts') as string}
+              hint={t('haSafetyScriptsHint') as string}
+              onChange={(v) => setForm('allow_scripts', v)}
+            />
+            <Show when={anySafetyOn()}>
+              <Banner kind="warning" message={t('haSafetyOnWarn') as string} />
+            </Show>
+          </div>
+        </StaticConfigBlock>
       </div>
       <SavePanel
         dirty={dirty()}
         saving={saving()}
         onSave={() => handleSave().catch(() => undefined)}
         onDiscard={discard}
-        note={t('haSaveNote') as string}
+        note={connectionDirty() ? (t('haSaveNote') as string) : undefined}
         saveLabel={t('haSaveBtn') as string}
       />
     </TabShell>

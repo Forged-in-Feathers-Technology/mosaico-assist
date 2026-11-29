@@ -21,6 +21,12 @@ static const char *TAG = "ma_ha_cfg";
 #define KEY_TOKEN "token"
 #define KEY_PIPELINE "pipeline"
 #define KEY_EOS "eos"
+#define KEY_BRAIN "brain"
+#define KEY_BRAIN_AGENT "brain_agent"
+#define KEY_ALLOW_LOCKS "allow_locks"
+#define KEY_ALLOW_ALARM "allow_alarm"
+#define KEY_ALLOW_COVERS "allow_covers"
+#define KEY_ALLOW_SCRIPTS "allow_scripts"
 
 static SemaphoreHandle_t s_lock;
 static void (*s_change_cb)(void *ctx);
@@ -110,6 +116,19 @@ static esp_err_t read_str(nvs_handle_t h, const char *key, char *out, size_t cap
     return err;
 }
 
+/* A u8 switch: only a stored 1 is true; a missing key is false (D-13). */
+static esp_err_t read_switch(nvs_handle_t h, const char *key, bool *out)
+{
+    uint8_t v = 0;
+    esp_err_t err = nvs_get_u8(h, key, &v);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        *out = false;
+        return ESP_OK;
+    }
+    *out = (err == ESP_OK) && v == 1;
+    return err;
+}
+
 /* Read every field of an open namespace into *out (zeroed first). */
 static esp_err_t read_view(nvs_handle_t h, ma_ha_cfg_view_t *out)
 {
@@ -144,6 +163,29 @@ static esp_err_t read_view(nvs_handle_t h, ma_ha_cfg_view_t *out)
             err = aerr;
         }
         out->active = (aerr == ESP_OK) ? ma_ha_slot_from_stored(act) : MA_HA_SLOT_LOCAL;
+    }
+    if (err == ESP_OK) {
+        uint8_t brain = 0;
+        esp_err_t berr = nvs_get_u8(h, KEY_BRAIN, &brain);
+        if (berr != ESP_OK && berr != ESP_ERR_NVS_NOT_FOUND) {
+            err = berr;
+        }
+        out->brain = (berr == ESP_OK) ? ma_ha_brain_from_stored(brain) : MA_HA_BRAIN_AUTO;
+    }
+    if (err == ESP_OK) {
+        err = read_str(h, KEY_BRAIN_AGENT, out->brain_agent, sizeof(out->brain_agent));
+    }
+    if (err == ESP_OK) {
+        err = read_switch(h, KEY_ALLOW_LOCKS, &out->allow_locks);
+    }
+    if (err == ESP_OK) {
+        err = read_switch(h, KEY_ALLOW_ALARM, &out->allow_alarm);
+    }
+    if (err == ESP_OK) {
+        err = read_switch(h, KEY_ALLOW_COVERS, &out->allow_covers);
+    }
+    if (err == ESP_OK) {
+        err = read_switch(h, KEY_ALLOW_SCRIPTS, &out->allow_scripts);
     }
     if (err != ESP_OK) {
         memset(out, 0, sizeof(*out));
@@ -217,6 +259,7 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     const bool log_stats = !s_stats_logged;
     const int used_before = log_stats ? nvs_used_entries() : 0;
     nvs_handle_t h;
+    bool changed = false;   /* a connection field changed: only then is the link told (UI-SPEC) */
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
         /* The decision (including CR-01: a new origin without a new token drops the token, a
@@ -249,6 +292,25 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
             if (err == ESP_OK && u->has_eos) {
                 err = nvs_set_u8(h, KEY_EOS, u->eos == MA_HA_EOS_QUICK ? 1 : 0);
             }
+            if (err == ESP_OK && u->has_brain) {
+                err = nvs_set_u8(h, KEY_BRAIN, (uint8_t)st->brain);
+            }
+            if (err == ESP_OK && u->has_brain_agent) {
+                err = nvs_set_str(h, KEY_BRAIN_AGENT, u->brain_agent);
+            }
+            if (err == ESP_OK && u->has_allow_locks) {
+                err = nvs_set_u8(h, KEY_ALLOW_LOCKS, st->allow_locks ? 1 : 0);
+            }
+            if (err == ESP_OK && u->has_allow_alarm) {
+                err = nvs_set_u8(h, KEY_ALLOW_ALARM, st->allow_alarm ? 1 : 0);
+            }
+            if (err == ESP_OK && u->has_allow_covers) {
+                err = nvs_set_u8(h, KEY_ALLOW_COVERS, st->allow_covers ? 1 : 0);
+            }
+            if (err == ESP_OK && u->has_allow_scripts) {
+                err = nvs_set_u8(h, KEY_ALLOW_SCRIPTS, st->allow_scripts ? 1 : 0);
+            }
+            changed = fx.connection_changed;
         }
         free(st);
         if (err == ESP_OK) {
@@ -260,14 +322,14 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
         s_stats_logged = true;
         ESP_LOGI(TAG, "first save: nvs used entries %d -> %d", used_before, nvs_used_entries());
     }
-    void (*cb)(void *) = (err == ESP_OK) ? s_change_cb : NULL;
+    void (*cb)(void *) = (err == ESP_OK && changed) ? s_change_cb : NULL;
     void *cb_ctx = s_change_ctx;
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save failed: %s", esp_err_to_name(err));
         return err;
     }
-    /* Once, after the commit, outside the lock so the callback may call ma_ha_cfg_get. */
+    /* Once, after the commit, only for a connection change, outside the lock so the callback may call ma_ha_cfg_get. */
     if (cb != NULL) {
         cb(cb_ctx);
     }

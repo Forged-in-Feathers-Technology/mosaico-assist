@@ -145,6 +145,45 @@ export const en = {
   haCauseTimeout: 'Home Assistant did not answer within 10 seconds.',
   haCauseBusy: 'Another connection test is already running. Try again in a few seconds.',
   haCauseUnknown: 'The connection test failed. Check the URL and token, then try again.',
+  haBrainBlock: 'Fallback brain',
+  haBrainLabel: 'Fallback brain',
+  haBrainHint:
+    'Who answers when Home Assistant has no command for what you said, or reads it as a device it cannot find. Requests Home Assistant understands but cannot carry out are still answered by Home Assistant.',
+  haBrainAuto: 'Automatic (a Home Assistant AI agent, if it has one)',
+  haBrainClaw: 'ESP-Claw agent (on this device)',
+  haBrainOff: 'Off',
+  haBrainHaGroup: 'Home Assistant agents',
+  haBrainNotListed: '{name} (not listed)',
+  haBrainListHint: 'Test the connection to list Home Assistant agents.',
+  haBrainNoAi:
+    'Home Assistant has no AI conversation agent. Add an AI integration such as OpenAI or Ollama in Home Assistant, or use the ESP-Claw agent.',
+  haBrainAutoHint:
+    'Uses the first Home Assistant AI agent found. With none, a sentence Home Assistant has no command for shows an error on the screen, and a device it cannot find is answered by Home Assistant.',
+  haBrainClawHint:
+    'Runs on this device and calls the cloud model you set on the LLM page (OpenAI, Qwen, or a custom compatible URL). It only sees what Home Assistant exposes to Assist, with the limits below.',
+  haBrainHaHint:
+    'Home Assistant runs the request with its own AI agent. What it can see and control is set in Home Assistant under Voice assistants, Expose. The limits below do not apply to it.',
+  haBrainOffHint:
+    'A sentence Home Assistant has no command for shows an error on the screen. A device it cannot find is answered by Home Assistant.',
+  haBrainNoKey:
+    'No API key is set for the ESP-Claw agent. Add one on the LLM page, unless your custom server does not need one.',
+  haBrainTrial:
+    'The Espressif trial provider is not used for voice. Choose OpenAI, Qwen or a custom URL on the LLM page.',
+  haSafetyBlock: 'Agent safety',
+  haSafetyNote:
+    'These limits apply to the ESP-Claw agent only. A Home Assistant AI agent follows what you expose to Assist in Home Assistant. The agent can always read the state of locks, alarm panels and covers.',
+  haSafetyLocks: 'Allow locks',
+  haSafetyLocksHint: 'Let the agent lock and unlock doors. Off by default.',
+  haSafetyAlarm: 'Allow alarm panels',
+  haSafetyAlarmHint: 'Let the agent arm and disarm alarm panels. Off by default.',
+  haSafetyCovers: 'Allow covers and garage doors',
+  haSafetyCoversHint:
+    'Let the agent open and close covers, blinds and garage doors. Off by default.',
+  haSafetyScripts: 'Allow scripts, scenes, buttons and automations',
+  haSafetyScriptsHint:
+    'Let the agent run scripts and scenes, press buttons and turn automations on or off. Off by default.',
+  haSafetyOnWarn:
+    'Anyone within earshot of this device can now ask the agent to operate these. Turn them off if that is not what you want.',
 
   logsDesc: 'View new device logs while this page is open. Older logs are not available.',
   logsConnecting: 'Connecting…',

@@ -12,6 +12,7 @@
  */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,6 +23,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "ma_agent.h"
 #include "ma_ha_cfg.h"
 #include "ma_ha_link.h"
 #include "ma_ha_proto.h"
@@ -54,6 +56,9 @@ typedef enum {
     IN_PLAY,
     IN_VOL_PERSIST,
     IN_MAPRIV,
+    IN_AGENT_REPLY,   /* slot->text is the reply, turn is the turn it was submitted under */
+    IN_AGENT_ERROR,   /* val is a ma_voice_error_t */
+    IN_AGENT_TOOL,    /* slot->tool is one tool line */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -68,6 +73,7 @@ typedef struct {
     char text[MA_HA_TEXT_MAX];
     char url[MA_HA_URL_MAX];
     char mime[MA_HA_MIME_MAX];
+    ma_voice_tool_t tool;   /* IN_AGENT_TOOL; inside the range on_message clears */
     ma_conv_result_t conv;
 } msg_slot_t;
 
@@ -84,6 +90,7 @@ typedef struct {
     ma_voice_evt_kind_t kind;
     const char *code;
     ma_tone_id_t tone;
+    ma_voice_error_t err;   /* AGENT_ERROR */
 } pend_t;
 
 static bool s_started;
@@ -134,6 +141,7 @@ static int s_vol_latest = 80;
 static int s_last_persisted = -1;
 static uint32_t s_dropped_in;
 static uint32_t s_dropped_logged;
+static uint32_t s_turn_tools;   /* agent tool lines delivered to the core in the running turn (MAAGENT line) */
 
 static uint32_t now_ms(void)
 {
@@ -229,6 +237,85 @@ static void player_cb(ma_vplay_evt_t evt)
     (void)post(&in, pdMS_TO_TICKS(20));
 }
 
+/* ---- callbacks from the ma_agent worker: copy into a pool slot, post, never block ---- */
+
+/* Explicit maps, never a numeric copy: the enums are different types with different order (Pitfall 14).
+ * An unknown value maps to the safe end of the range. */
+static ma_voice_error_t map_agent_err(ma_agent_err_t err)
+{
+    switch (err) {
+    case MA_AGENT_ERR_NO_KEY:       return MA_VOICE_ERR_AGENT_NO_KEY;
+    case MA_AGENT_ERR_KEY_REJECTED: return MA_VOICE_ERR_AGENT_KEY_REJECTED;
+    case MA_AGENT_ERR_TIMEOUT:      return MA_VOICE_ERR_AGENT_TIMEOUT;
+    case MA_AGENT_ERR_UNREACHABLE:
+    case MA_AGENT_OK:
+    default:                        return MA_VOICE_ERR_AGENT_UNREACHABLE;
+    }
+}
+
+static ma_voice_tool_kind_t map_tool_kind(ma_ha_line_kind_t kind)
+{
+    switch (kind) {
+    case MA_HA_LINE_READ:    return MA_VOICE_TOOL_READ;
+    case MA_HA_LINE_CONTROL: return MA_VOICE_TOOL_CONTROL;
+    case MA_HA_LINE_BLOCKED: return MA_VOICE_TOOL_BLOCKED;
+    case MA_HA_LINE_FAILED:
+    default:                 return MA_VOICE_TOOL_FAILED;
+    }
+}
+
+static msg_slot_t *agent_slot(void)
+{
+    msg_slot_t *slot = NULL;
+    if (s_free == NULL || xQueueReceive(s_free, &slot, 0) != pdTRUE) {
+        s_dropped_in++;   /* a full pool drops the item; the core's brain timeout still ends the turn */
+        return NULL;
+    }
+    memset(slot, 0, offsetof(msg_slot_t, conv));
+    return slot;
+}
+
+static void agent_post(in_kind_t kind, uint32_t turn, int val, msg_slot_t *slot)
+{
+    in_t in = {.kind = kind, .turn = turn, .val = val, .slot = slot};
+    if (!post(&in, 0)) {
+        slot_release(slot);
+    }
+}
+
+static void on_agent_reply_cb(uint32_t turn_id, const char *text, void *ctx)
+{
+    (void)ctx;
+    msg_slot_t *slot = agent_slot();
+    if (slot == NULL) {
+        return;
+    }
+    strlcpy(slot->text, text != NULL ? text : "", sizeof slot->text);   /* cut at MA_VOICE_TEXT_MAX (same cap) */
+    agent_post(IN_AGENT_REPLY, turn_id, 0, slot);
+}
+
+static void on_agent_error_cb(uint32_t turn_id, ma_agent_err_t err, void *ctx)
+{
+    (void)ctx;
+    agent_post(IN_AGENT_ERROR, turn_id, (int)map_agent_err(err), NULL);
+}
+
+static void on_agent_tool_cb(uint32_t turn_id, const ma_ha_line_t *line, void *ctx)
+{
+    (void)ctx;
+    if (line == NULL) {
+        return;
+    }
+    msg_slot_t *slot = agent_slot();
+    if (slot == NULL) {
+        return;
+    }
+    slot->tool.kind = map_tool_kind(line->kind);
+    strlcpy(slot->tool.name, line->name, sizeof slot->tool.name);
+    strlcpy(slot->tool.outcome, line->outcome, sizeof slot->tool.outcome);
+    agent_post(IN_AGENT_TOOL, turn_id, 0, slot);
+}
+
 static void vol_timer_cb(void *arg)
 {
     (void)arg;
@@ -288,6 +375,16 @@ static void pend_evt(ma_voice_evt_kind_t kind, const char *code)
     }
 }
 
+static void pend_agent_error(ma_voice_error_t err)
+{
+    if (s_npend < PEND_MAX) {
+        s_pend[s_npend++] = (pend_t){.is_tone = false, .kind = MA_VOICE_EVT_AGENT_ERROR, .err = err};
+    } else {
+        s_dropped_in++;
+        ESP_LOGW(TAG, "pending agent error dropped");   /* IN-04 */
+    }
+}
+
 static void pend_tone_done(ma_tone_id_t tone)
 {
     if (s_npend < PEND_MAX) {
@@ -311,6 +408,45 @@ static void log_mapriv(void)
     char line[160];
     if (ma_voice_format_mapriv(ma_voice_core_counters(s_core), (uint32_t)(esp_timer_get_time() / 1000000), line,
                                sizeof line) > 0) {
+        log_line(line);
+    }
+}
+
+static const char *outcome_code(ma_voice_outcome_t o)
+{
+    switch (o) {
+    case MA_VOICE_OUTCOME_OK:                       return "ok";
+    case MA_VOICE_OUTCOME_CANCEL:                   return "cancel";
+    case MA_VOICE_OUTCOME_ERR_NOTHING_HEARD:        return "error_nothing_heard";
+    case MA_VOICE_OUTCOME_ERR_HA_UNREACHABLE:       return "error_ha_unreachable";
+    case MA_VOICE_OUTCOME_ERR_TOO_LONG:             return "error_too_long";
+    case MA_VOICE_OUTCOME_ERR_PIPELINE_ERROR:       return "error_pipeline_error";
+    case MA_VOICE_OUTCOME_ERR_REPLY_AUDIO_FAILED:   return "error_reply_audio_failed";
+    case MA_VOICE_OUTCOME_ERR_BUSY:                 return "error_busy";
+    case MA_VOICE_OUTCOME_ERR_NO_BRAIN:             return "error_no_brain";
+    case MA_VOICE_OUTCOME_ERR_AGENT_NO_KEY:         return "error_agent_no_key";
+    case MA_VOICE_OUTCOME_ERR_AGENT_KEY_REJECTED:   return "error_agent_key_rejected";
+    case MA_VOICE_OUTCOME_ERR_AGENT_UNREACHABLE:    return "error_agent_unreachable";
+    case MA_VOICE_OUTCOME_ERR_AGENT_TIMEOUT:        return "error_agent_timeout";
+    case MA_VOICE_OUTCOME_ERR_HA_AI_FAILED:         return "error_ha_ai_failed";
+    default:                                        return "error_unknown";
+    }
+}
+
+/* One line per brain turn: codes, counts and times only, never request, reply, agent or conversation
+ * text. brain_ms runs from the end of the HA conversation (the handoff) to the brain's reply, -1 when
+ * the reply never came. */
+static void log_maagent(const ma_voice_malat_t *m)
+{
+    if (m->brain != 1 && m->brain != 2) {
+        return;
+    }
+    const long brain_ms = (m->brain_end_ms >= 0 && m->conv_end_ms >= 0) ? (long)(m->brain_end_ms - m->conv_end_ms) : -1;
+    char line[160];
+    const int n = snprintf(line, sizeof line, "MAAGENT turn=%lu brain=%s outcome=%s brain_ms=%ld tools=%lu dropped=%lu",
+                           (unsigned long)m->turn, m->brain == 2 ? "agent" : "ha_ai", outcome_code(m->outcome), brain_ms,
+                           (unsigned long)s_turn_tools, (unsigned long)s_dropped_in);
+    if (n > 0 && (size_t)n < sizeof line) {
         log_line(line);
     }
 }
@@ -343,6 +479,7 @@ static void after_core(void)
         if (ma_voice_format_malat(&m, line, sizeof line) > 0) {
             log_line(line);
         }
+        log_maagent(&m);
         log_mapriv();
     }
 }
@@ -419,13 +556,31 @@ static void exec(const ma_voice_action_t *a, uint32_t now)
             s_sink_active = false;
         }
         break;
-    case MA_VOICE_ACT_SEND_CONVERSATION:
-        if (ma_ha_link_send_conversation(a->text, &id) == ESP_OK) {
+    case MA_VOICE_ACT_SEND_CONVERSATION: {
+        /* D-02: step 1 (the built-in agent, no conversation id) and step 2 (a chosen agent, maybe with
+         * the carried conversation id) are different link calls. */
+        const bool builtin = a->agent_id == NULL || strcmp(a->agent_id, MA_ROUTER_BUILTIN_AGENT) == 0;
+        const bool has_conv = a->conversation_id != NULL && a->conversation_id[0] != '\0';
+        const esp_err_t cerr = (builtin && !has_conv)
+                                   ? ma_ha_link_send_conversation(a->text, &id)
+                                   : ma_ha_link_send_conversation_to(a->text, a->agent_id,
+                                                                     has_conv ? a->conversation_id : NULL, &id);
+        if (cerr == ESP_OK) {
             s_conv_id = id;
         } else {
             s_conv_id = 0;
             pend_evt(MA_VOICE_EVT_RUN_ERROR, "send_failed");
         }
+        break;
+    }
+    case MA_VOICE_ACT_HANDOFF_AGENT:
+        /* RTR-03/RTR-04: the only path to the ESP-Claw agent; the router emits it for brain Claw that is ready. */
+        if (ma_agent_submit(a->turn_id, a->text) != ESP_OK) {
+            pend_agent_error(MA_VOICE_ERR_AGENT_UNREACHABLE);
+        }
+        break;
+    case MA_VOICE_ACT_CANCEL_AGENT:
+        ma_agent_cancel(a->turn_id);
         break;
     case MA_VOICE_ACT_SEND_RUN_TTS:
         if (ma_ha_link_send_run_tts(a->text, &id) == ESP_OK) {
@@ -488,6 +643,7 @@ static void pump(void)
                 e.turn_id = ma_voice_core_turn_id(s_core);
                 e.kind = loc[i].kind;
                 e.code = loc[i].code;
+                e.error = loc[i].err;
                 ma_voice_core_event(s_core, &e, now);
             }
         }
@@ -506,6 +662,49 @@ static void refresh_eos(void)
     if (ma_ha_cfg_get(&v) == ESP_OK) {
         s_core->cfg.eos_mode = v.eos == MA_HA_EOS_QUICK ? MA_EOS_QUICK : MA_EOS_DEFAULT;
     }
+}
+
+static ma_brain_t map_brain(ma_ha_brain_t b)
+{
+    switch (b) {
+    case MA_HA_BRAIN_CLAW: return MA_BRAIN_CLAW;
+    case MA_HA_BRAIN_HA:   return MA_BRAIN_HA;
+    case MA_HA_BRAIN_OFF:  return MA_BRAIN_OFF;
+    case MA_HA_BRAIN_AUTO:
+    default:               return MA_BRAIN_AUTO;
+    }
+}
+
+/* D-02, D-09, RTR-04: the brain config of THIS press, so a save takes effect on the next press with no
+ * reconnect. The core applies it from the press that follows (a running turn keeps its own). */
+static void refresh_brain(void)
+{
+    if (ma_voice_core_state(s_core) != MA_VOICE_IDLE) {
+        return;
+    }
+    ma_ha_cfg_view_t v;
+    char auto_id[MA_HA_CFG_AGENT_CAP];
+    char first_id[MA_HA_CFG_AGENT_CAP];
+    auto_id[0] = '\0';
+    first_id[0] = '\0';
+    ma_router_cfg_t rc = {0};
+    const ma_router_cfg_t *use = NULL;   /* unreadable config: no brain (Off), never a hang */
+    if (ma_ha_cfg_get(&v) == ESP_OK) {
+        if (ma_ha_link_auto_agent(auto_id, sizeof auto_id) != ESP_OK) {
+            auto_id[0] = '\0';
+        }
+        /* WR-03: brain "ha" with no agent saved means the first agent HA lists */
+        if (ma_ha_link_first_agent(first_id, sizeof first_id) != ESP_OK) {
+            first_id[0] = '\0';
+        }
+        rc.brain = map_brain(v.brain);
+        rc.ha_agent_id = v.brain_agent;
+        rc.auto_agent_id = auto_id;
+        rc.first_agent_id = first_id;
+        rc.claw_ready = ma_agent_ready() == MA_AGENT_READY;
+        use = &rc;
+    }
+    ma_voice_core_set_brain(s_core, use);   /* copies the ids */
 }
 
 /* A cancel must not leave the old tone playing: no new tone came out of it, so flush the track. */
@@ -535,6 +734,7 @@ static void handle_msg(const msg_slot_t *m)
                 e.speech = m->conv.speech;
                 e.response_type = m->conv.response_type;
                 e.code = m->conv.code;
+                e.conversation_id = m->conv.conversation_id;
             } else {
                 e.kind = MA_VOICE_EVT_RUN_ERROR;
                 e.code = "conversation";
@@ -585,6 +785,40 @@ static void handle_msg(const msg_slot_t *m)
     }
     ma_voice_core_event(s_core, &e, now_ms());
     pump();
+}
+
+/* An agent reply, error or tool line goes to the core under the turn id it was submitted with; the
+ * core's fence drops a late one (and counts it), so nothing is checked here. */
+static void handle_agent(const in_t *in)
+{
+    ma_voice_evt_t e;
+    memset(&e, 0, sizeof e);
+    e.turn_id = in->turn;
+    switch ((in_kind_t)in->kind) {
+    case IN_AGENT_REPLY:
+        e.kind = MA_VOICE_EVT_AGENT_REPLY;
+        e.text = in->slot != NULL ? in->slot->text : "";
+        break;
+    case IN_AGENT_ERROR:
+        e.kind = MA_VOICE_EVT_AGENT_ERROR;
+        e.error = (ma_voice_error_t)in->val;
+        break;
+    case IN_AGENT_TOOL:
+        if (in->slot == NULL) {
+            return;
+        }
+        e.kind = MA_VOICE_EVT_AGENT_TOOL;
+        e.tool = &in->slot->tool;
+        if (ma_voice_core_state(s_core) != MA_VOICE_IDLE && in->turn == ma_voice_core_turn_id(s_core)) {
+            s_turn_tools++;
+        }
+        break;
+    default:
+        return;
+    }
+    ma_voice_core_event(s_core, &e, now_ms());
+    pump();
+    slot_release(in->slot);
 }
 
 static void handle_volume(const in_t *in)
@@ -655,7 +889,11 @@ static void handle(const in_t *in)
     s_tone_started = false;
     switch ((in_kind_t)in->kind) {
     case IN_PRESS:
+        if (!was_active) {
+            s_turn_tools = 0;
+        }
         refresh_eos();
+        refresh_brain();
         ma_voice_core_press(s_core, now);
         pump();
         drop_stale_tone(was_active);
@@ -702,6 +940,11 @@ static void handle(const in_t *in)
         break;
     case IN_MAPRIV:
         log_mapriv();
+        break;
+    case IN_AGENT_REPLY:
+    case IN_AGENT_ERROR:
+    case IN_AGENT_TOOL:
+        handle_agent(in);
         break;
     }
 }
@@ -869,6 +1112,17 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         return ESP_ERR_NO_MEM;
     }
     s_started = true;
+
+    /* RTR-03: the agent callbacks only copy and post to the queue; this runs after app_claw_start in main. */
+    static const ma_agent_cbs_t agent_cbs = {
+        .on_reply = on_agent_reply_cb, .on_error = on_agent_error_cb, .on_tool = on_agent_tool_cb, .ctx = NULL};
+    err = ma_agent_start(&agent_cbs);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "agent: %s", esp_err_to_name(err));
+        if (first_err == ESP_OK) {
+            first_err = err;
+        }
+    }
 
     static const ma_ha_link_cbs_t link_cbs = {.on_status = on_status, .on_message = on_message, .ctx = NULL};
     err = ma_ha_link_start(&link_cbs);

@@ -16,7 +16,7 @@ static void put(char *dst, size_t cap, const char *src)
 
 ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg_update_t *u)
 {
-    ma_ha_cfg_effect_t fx = {false, false};
+    ma_ha_cfg_effect_t fx = {false, false, false};
     if (state == NULL || u == NULL) {
         return fx;
     }
@@ -28,6 +28,7 @@ ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg
         fx.erase_token = true;
         state->token_set = false;
     }
+    const ma_ha_cfg_view_t before = *state;   /* for connection_changed; erase_token is set above */
     if (u->has_url_local) {
         put(state->url_local, sizeof(state->url_local), u->url_local);
     }
@@ -47,5 +48,27 @@ ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg
     if (u->has_eos) {
         state->eos = u->eos == MA_HA_EOS_QUICK ? MA_HA_EOS_QUICK : MA_HA_EOS_DEFAULT;
     }
+    if (u->has_brain) {
+        state->brain = ma_ha_brain_from_stored((unsigned char)u->brain);
+    }
+    if (u->has_brain_agent) {
+        put(state->brain_agent, sizeof(state->brain_agent), u->brain_agent);
+    }
+    if (u->has_allow_locks) {
+        state->allow_locks = u->allow_locks;
+    }
+    if (u->has_allow_alarm) {
+        state->allow_alarm = u->allow_alarm;
+    }
+    if (u->has_allow_covers) {
+        state->allow_covers = u->allow_covers;
+    }
+    if (u->has_allow_scripts) {
+        state->allow_scripts = u->allow_scripts;
+    }
+    fx.connection_changed = fx.erase_token || fx.set_token ||
+        strcmp(before.url_local, state->url_local) != 0 ||
+        strcmp(before.url_remote, state->url_remote) != 0 || before.active != state->active ||
+        strcmp(before.pipeline, state->pipeline) != 0 || before.eos != state->eos;
     return fx;
 }

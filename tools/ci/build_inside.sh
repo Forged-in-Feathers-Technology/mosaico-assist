@@ -23,6 +23,9 @@
 #   - re-solve the registry versions during the build instead of honouring dependencies.lock
 #     (the component manager does so in its first, config-less pass unless it is given the
 #     sdkconfig seed tools/ci/cm_seed_sdkconfig.json) -> check_lock_honoured.sh, cm_seed.py
+#   - ship an IM channel, an image route to the cloud model or the HTTP fetch capability: the
+#     resolved sdkconfig of the product is judged by tools/ci/check_sdkconfig_safe.py after
+#     the lock checks (D-17; exit 26)
 #   - package the .irisfw with packages the build set does not pin: the vendor Iris tool's
 #     runtime set is a second hash-locked file (tools/ci/requirements-iris.lock) installed
 #     into an isolated directory for that one step -> package_iris.sh
@@ -186,6 +189,22 @@ elif git cat-file -e HEAD:dependencies.lock 2> /dev/null; then
     "$ROOT/tools/ci/check_lock_honoured.sh" "$log" "$build_log_start"
 else
     echo "::warning::build_inside: no committed dependencies.lock yet; this build wrote one. Commit it before any build is compared (FND-02)."
+fi
+
+echo "==> Check: safe-by-default resolved sdkconfig"
+if [[ -n "$PROJECT_DIR" ]]; then
+    echo "build_inside: standalone project; the product's safe-by-default check does not apply"
+else
+    # The resolved file, not sdkconfig.defaults: it is what the build used after every
+    # `depends on` and default (RESEARCH Pitfall 10). Its own exit code is not passed on: 26.
+    safe_rc=0
+    logged python "$ROOT/tools/ci/check_sdkconfig_safe.py" --sdkconfig "$ROOT/sdkconfig" \
+        --kconfig "$ROOT/components/app_claw/Kconfig" \
+        --json-out "$build_abs/sdkconfig-safe.json" || safe_rc=$?
+    if [[ $safe_rc -ne 0 ]]; then
+        echo "::error::build_inside: check_sdkconfig_safe.py failed with status $safe_rc (output above): the resolved sdkconfig no longer has every IM, image and HTTP fetch symbol off, or a guarded symbol was renamed. Fix sdkconfig.defaults or the checker's symbol list; never relax the check to pass a build." >&2
+        exit 26
+    fi
 fi
 
 irisfw_args=()

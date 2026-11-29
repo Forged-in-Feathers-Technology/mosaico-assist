@@ -78,6 +78,17 @@ def script_up(stored="p2", wifi_at=0):
             "text 20 " + AUTH_REQUIRED, "text 30 " + AUTH_OK, "text 40 " + list_result(1)]
 
 
+def agents_result(ident, agents):
+    return json.dumps({"id": ident, "type": "result", "success": True, "result": {"agents": agents}})
+
+
+def agent(ident, name=None):
+    return {"id": ident, "name": name or ident, "supported_languages": ["en"]}
+
+
+UP_ROW = "status:UP\tsend:agents:2"   # UP is reported, then the core asks for the agents (id 2)
+
+
 def fields(line):
     return line.split("\t")
 
@@ -136,7 +147,8 @@ class HostCase(unittest.TestCase):
         self.assertEqual(send("text %d %s" % (t + 10, AUTH_REQUIRED)), "send:auth")
         listed = re.fullmatch(r"send:list:(\d+)", send("text %d %s" % (t + 20, AUTH_OK)))
         self.assertIsNotNone(listed)
-        self.assertEqual(send("text %d %s" % (t + 30, list_result(int(listed.group(1))))), "status:UP")
+        up = send("text %d %s" % (t + 30, list_result(int(listed.group(1)))))
+        self.assertRegex(up, r"status:UP\tsend:agents:\d+")
         return t + 30
 
     def delay_to_open(self, send, t, base):
@@ -158,7 +170,7 @@ class SessionTracer(HostCase):
         self.assertEqual(rows[3], "none")                      # transport open: wait for auth_required
         self.assertEqual(rows[4], "send:auth")
         self.assertEqual(rows[5], "send:list:1")               # after auth_ok, a fresh id
-        self.assertEqual(rows[6], "status:UP")                 # only after the pipeline resolved
+        self.assertEqual(rows[6], UP_ROW)                      # only after the pipeline resolved
 
     def test_the_stored_pipeline_selects_that_pipeline_and_its_engine_and_language(self):
         rows = self.script(script_up("p2") + ["info", "cmd stt", "cmd conv hello"])
@@ -168,14 +180,15 @@ class SessionTracer(HostCase):
         stt = json.loads(fields(rows[8])[1].split("=", 1)[1])
         self.assertEqual(stt["pipeline"], "p2")
         conv = json.loads(fields(rows[9])[1].split("=", 1)[1])
+        # D-18: step 1 is the built-in intent engine, never the pipeline's engine (conversation.llm).
         self.assertEqual((conv["text"], conv["language"], conv["agent_id"]),
-                         ("hello", "de", "conversation.llm"))
+                         ("hello", "de", "conversation.home_assistant"))
 
     def test_an_empty_or_unknown_stored_pipeline_uses_the_preferred_and_run_commands_omit_the_field(self):
         for stored in ("", "gone"):
             with self.subTest(stored=stored):
                 rows = self.script(script_up(stored) + ["info", "cmd stt", "cmd tts say it"])
-                self.assertEqual(rows[6], "status:UP")
+                self.assertEqual(rows[6], UP_ROW)
                 info = self.info(rows[7])
                 self.assertEqual((info["pipeline"], info["engine"], info["language"]),
                                  ("", "conversation.home_assistant", "en"))
@@ -183,15 +196,15 @@ class SessionTracer(HostCase):
                     self.assertNotIn("pipeline", json.loads(fields(row)[1].split("=", 1)[1]))
 
     def test_a_run_event_is_routed_by_the_id_of_the_command_that_subscribed(self):
-        rows = self.script(script_up() + ["cmd stt", "text 60 " + ok_result(2),
-                                          "text 61 " + run_start(2, 9),
-                                          "text 62 " + event(2, "stt-end", {"stt_output": {"text": "hi"}}),
-                                          "text 63 " + event(2, "run-end")])
-        self.assertEqual(fields(rows[7])[0], "id=2")
-        self.assertEqual(rows[8], "deliver:result:2")
-        self.assertEqual(rows[9], "deliver:event:2:run-start:handler=9")
-        self.assertEqual(rows[10], "deliver:event:2")
-        self.assertEqual(rows[11], "deliver:event:2")
+        rows = self.script(script_up() + ["cmd stt", "text 60 " + ok_result(3),
+                                          "text 61 " + run_start(3, 9),
+                                          "text 62 " + event(3, "stt-end", {"stt_output": {"text": "hi"}}),
+                                          "text 63 " + event(3, "run-end")])
+        self.assertEqual(fields(rows[7])[0], "id=3")
+        self.assertEqual(rows[8], "deliver:result:3")
+        self.assertEqual(rows[9], "deliver:event:3:run-start:handler=9")
+        self.assertEqual(rows[10], "deliver:event:3")
+        self.assertEqual(rows[11], "deliver:event:3")
 
     def test_a_message_with_an_unknown_id_is_dropped_and_counted(self):
         rows = self.script(script_up() + ["cmd stt", "text 60 " + ok_result(99),
@@ -200,9 +213,9 @@ class SessionTracer(HostCase):
         self.assertEqual(self.info(rows[10])["dropped"], "2")
 
     def test_events_stop_after_run_end(self):
-        rows = self.script(script_up() + ["cmd stt", "text 60 " + event(2, "run-end"),
-                                          "text 61 " + event(2, "stt-start"), "info"])
-        self.assertEqual(rows[8], "deliver:event:2")
+        rows = self.script(script_up() + ["cmd stt", "text 60 " + event(3, "run-end"),
+                                          "text 61 " + event(3, "stt-start"), "info"])
+        self.assertEqual(rows[8], "deliver:event:3")
         self.assertEqual(rows[9], "none")
         self.assertEqual(self.info(rows[10])["dropped"], "1")
 
@@ -219,17 +232,18 @@ class SessionTracer(HostCase):
         self.assertEqual((rows[7], rows[8]), ("send:auth", "send:auth"))
 
     def test_command_ids_are_monotonic_and_a_finished_command_frees_its_slot(self):
-        rows = self.script(script_up() + ["cmd conv one", "text 60 " + ok_result(2), "cmd conv two", "info"])
-        self.assertEqual(fields(rows[7])[0], "id=2")
-        self.assertEqual(rows[8], "deliver:result:2")
-        self.assertEqual(fields(rows[9])[0], "id=3")
-        self.assertEqual(self.info(rows[10])["pending"], "1")
+        rows = self.script(script_up() + ["cmd conv one", "text 60 " + ok_result(3), "cmd conv two", "info"])
+        self.assertEqual(fields(rows[7])[0], "id=3")
+        self.assertEqual(rows[8], "deliver:result:3")
+        self.assertEqual(fields(rows[9])[0], "id=4")
+        self.assertEqual(self.info(rows[10])["pending"], "2")   # the second command and the agent list
 
     def test_a_full_pending_table_refuses_the_next_command(self):
         rows = self.script(script_up() + ["cmd stt"] * 17)
         ids = [fields(r)[0] for r in rows[7:]]
-        self.assertEqual(ids[:16], ["id=%d" % i for i in range(2, 18)])
-        self.assertEqual(ids[16], "id=0")
+        # The pipeline list is answered; the agent list (id 2) still holds one of the 16 slots.
+        self.assertEqual(ids[:15], ["id=%d" % i for i in range(3, 18)])
+        self.assertEqual(ids[15:], ["id=0", "id=0"])
 
     def test_a_failed_pipeline_list_does_not_reach_up(self):
         bad = json.dumps({"id": 1, "type": "result", "success": False,
@@ -238,6 +252,186 @@ class SessionTracer(HostCase):
                             "text 30 " + AUTH_OK, "text 40 " + bad, "info"])
         self.assertEqual(fields(rows[6]), ["close", "status:HA_DOWN"])
         self.assertEqual(self.info(rows[7])["phase"], "idle")
+
+
+def sent_json(row):
+    """The JSON a `cmd` row printed (second tab field, after text=)."""
+    return json.loads(fields(row)[1].split("=", 1)[1])
+
+
+class AgentRouting(HostCase):
+    """D-18, D-02, D-07, RTR-04: step 1 is always the built-in engine; a second conversation reaches a
+    chosen agent and carries the conversation id."""
+
+    def up_with_llm_engine(self):
+        entries = [entry("p9", "conversation.openai", "en")]
+        return ["init 7 0", "cfg 0 1 p9", "wifi 0 1", "open 10", "text 20 " + AUTH_REQUIRED,
+                "text 30 " + AUTH_OK, "text 40 " + list_result(1, entries, preferred="p9")]
+
+    def test_step_1_addresses_the_built_in_agent_even_when_the_pipeline_engine_is_an_llm(self):
+        rows = self.script(self.up_with_llm_engine() + ["info", "cmd conv turn on the lamp"])
+        self.assertEqual(self.info(rows[7])["engine"], "conversation.openai")
+        conv = sent_json(rows[8])
+        self.assertEqual(conv["agent_id"], "conversation.home_assistant")
+        self.assertEqual((conv["language"], conv["text"]), ("en", "turn on the lamp"))
+        self.assertNotIn("conversation_id", conv)
+
+    def test_a_conversation_to_a_chosen_agent_carries_agent_language_and_conversation_id(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai c-1 what is a cat"])
+        sent = sent_json(rows[7])
+        self.assertEqual(sent["type"], "conversation/process")
+        self.assertEqual((sent["agent_id"], sent["language"], sent["conversation_id"], sent["text"]),
+                         ("conversation.openai", "en", "c-1", "what is a cat"))
+
+    def test_a_conversation_to_an_agent_without_a_conversation_id_omits_the_key(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai - hello"])
+        sent = sent_json(rows[7])
+        self.assertEqual(sent["agent_id"], "conversation.openai")
+        self.assertNotIn("conversation_id", sent)
+
+    def test_the_result_of_a_conversation_to_an_agent_reaches_the_consumer_by_command_id(self):
+        rows = self.script(self.up_with_llm_engine() + ["cmd convto conversation.openai c-1 hi",
+                                                        "text 60 " + ok_result(3), "info"])
+        self.assertTrue(fields(rows[7])[0].startswith("id=3"))
+        self.assertEqual(rows[8], "deliver:result:3")
+        self.assertEqual(self.info(rows[9])["pending"], "1")    # a one-shot command frees its slot; the agent list waits
+
+    def test_a_conversation_to_an_agent_is_refused_before_up(self):
+        rows = self.script(["init 7 0", "cfg 0 1", "wifi 0 1", "cmd convto conversation.openai - hi"])
+        self.assertEqual(fields(rows[3])[0], "id=0")
+
+
+ENTRY_LLM = entry("pl", "conversation.openai", "en")
+ENTRY_BUILTIN = entry("pb", "conversation.home_assistant", "en")
+ENTRY_NONE = entry("pn", "", "en")
+BUILTIN = "conversation.home_assistant"
+
+
+def up_in(pipeline_entry):
+    """Lines that bring the link UP on one pipeline; the agent list request is id 2."""
+    return ["init 7 0", "cfg 0 1 %s" % pipeline_entry["id"], "wifi 0 1", "open 10", "text 20 " + AUTH_REQUIRED,
+            "text 30 " + AUTH_OK, "text 40 " + list_result(1, [pipeline_entry], preferred=pipeline_entry["id"])]
+
+
+class AgentCache(HostCase):
+    """D-09 and RESEARCH Pattern 7: the agents are fetched once per link-up and cached; the Automatic
+    rule never yields the built-in agent."""
+
+    def test_up_is_reported_first_then_the_agent_list_is_requested_in_the_pipeline_language(self):
+        rows = self.script(script_up("p1") + ["bld agents 2", "info"])
+        self.assertEqual(rows[6], UP_ROW)
+        self.assertEqual(json.loads(rows[7].split("=", 1)[1]),
+                         {"id": 2, "type": "conversation/agent/list", "language": "en"})
+        info = self.info(rows[8])
+        self.assertEqual((info["status"], info["agents_ok"], info["pending"]), ("UP", "0", "1"))
+        german = self.script(script_up("p2") + ["bld agents 2"])
+        self.assertEqual(json.loads(german[7].split("=", 1)[1])["language"], "de")
+
+    def test_the_answer_fills_the_cache_in_home_assistants_order_without_the_built_in_agent(self):
+        answer = agents_result(2, [agent(BUILTIN), agent("conversation.ollama"), agent("conversation.openai")])
+        rows = self.script(script_up("p1") + ["text 50 " + answer, "info"])
+        self.assertEqual(rows[7], "none")                        # consumed by the core, not delivered
+        info = self.info(rows[8])
+        self.assertEqual((info["agents_ok"], info["agents"], info["pending"], info["status"]),
+                         ("1", "conversation.ollama,conversation.openai", "0", "UP"))
+
+    def test_nine_agents_keep_eight_and_set_truncated(self):
+        answer = agents_result(2, [agent("conversation.a%d" % i) for i in range(9)])
+        info = self.info(self.script(script_up("p1") + ["text 50 " + answer, "info"])[8])
+        self.assertEqual((info["agents_ok"], info["truncated"]), ("1", "1"))
+        self.assertEqual(info["agents"].split(","), ["conversation.a%d" % i for i in range(8)])
+
+    def test_automatic_prefers_the_pipeline_engine_when_it_is_not_the_built_in_one(self):
+        answer = agents_result(2, [agent("conversation.ollama"), agent("conversation.openai")])
+        rows = self.script(up_in(ENTRY_LLM) + ["info", "text 50 " + answer, "info"])
+        self.assertEqual(self.info(rows[7])["auto"], "conversation.openai")   # even before the list arrives
+        self.assertEqual(self.info(rows[9])["auto"], "conversation.openai")
+
+    def test_automatic_falls_back_to_the_first_listed_agent_when_the_engine_is_built_in_or_empty(self):
+        answer = agents_result(2, [agent(BUILTIN), agent("conversation.ollama"), agent("conversation.openai")])
+        for pipeline in (ENTRY_BUILTIN, ENTRY_NONE):
+            with self.subTest(engine=pipeline["conversation_engine"]):
+                rows = self.script(up_in(pipeline) + ["info", "text 50 " + answer, "info"])
+                self.assertEqual(self.info(rows[7])["auto"], "-")             # nothing cached yet
+                self.assertEqual(self.info(rows[9])["auto"], "conversation.ollama")
+
+    def test_automatic_has_no_fallback_when_the_engine_is_built_in_and_the_cache_is_empty(self):
+        rows = self.script(up_in(ENTRY_BUILTIN) + ["text 50 " + agents_result(2, [agent(BUILTIN)]), "info"])
+        info = self.info(rows[8])
+        self.assertEqual((info["agents_ok"], info["agents"], info["auto"]), ("1", "", "-"))
+
+    def test_first_agent_is_the_first_listed_one_and_ignores_the_pipeline_engine(self):
+        # WR-03: brain "ha" with no agent chosen uses the first agent HA lists, not the Automatic pick
+        answer = agents_result(2, [agent(BUILTIN), agent("conversation.ollama"), agent("conversation.openai")])
+        for pipeline in (ENTRY_LLM, ENTRY_BUILTIN, ENTRY_NONE):
+            with self.subTest(engine=pipeline["conversation_engine"]):
+                rows = self.script(up_in(pipeline) + ["info", "text 50 " + answer, "info"])
+                self.assertEqual(self.info(rows[7])["first"], "-")             # nothing cached yet
+                self.assertEqual(self.info(rows[9])["first"], "conversation.ollama")
+        rows = self.script(up_in(ENTRY_LLM) + ["text 50 " + answer, "info"])
+        self.assertEqual(self.info(rows[8])["auto"], "conversation.openai")   # Automatic still prefers the engine
+
+    def test_first_agent_is_none_when_ha_lists_only_the_built_in_one_or_nothing(self):
+        for listed in ([], [agent(BUILTIN)]):
+            rows = self.script(up_in(ENTRY_LLM) + ["text 50 " + agents_result(2, listed), "info"])
+            self.assertEqual(self.info(rows[8])["first"], "-", listed)
+
+    def test_automatic_never_returns_the_built_in_agent(self):
+        for pipeline in (ENTRY_BUILTIN, ENTRY_NONE, ENTRY_LLM):
+            for listed in ([], [agent(BUILTIN)], [agent(BUILTIN), agent("conversation.x")]):
+                rows = self.script(up_in(pipeline) + ["text 50 " + agents_result(2, listed), "info"])
+                self.assertNotEqual(self.info(rows[8])["auto"], BUILTIN, (pipeline["id"], listed))
+
+    def test_an_error_answer_leaves_the_cache_empty_and_the_link_up(self):
+        error = json.dumps({"id": 2, "type": "result", "success": False,
+                            "error": {"code": "unauthorized", "message": "x"}})
+        rows = self.script(script_up("p1") + ["text 50 " + error, "info"])
+        self.assertEqual(rows[7], "none")                        # no close, no HA_DOWN
+        info = self.info(rows[8])
+        self.assertEqual((info["status"], info["phase"], info["agents_ok"], info["agents"], info["pending"]),
+                         ("UP", "up", "0", "", "0"))
+
+    def test_a_malformed_answer_leaves_the_cache_empty_and_the_link_up(self):
+        for body in ({"id": 2, "type": "result", "success": True, "result": {"agents": "x"}},
+                     {"id": 2, "type": "result", "success": True, "result": None}):
+            with self.subTest(body=body):
+                rows = self.script(script_up("p1") + ["text 50 " + json.dumps(body), "info"])
+                self.assertEqual(rows[7], "none")
+                info = self.info(rows[8])
+                self.assertEqual((info["status"], info["phase"], info["agents_ok"], info["agents"]),
+                                 ("UP", "up", "0", ""))
+
+    def test_20_s_of_silence_clears_the_cache_without_a_drop_and_a_late_answer_is_dropped(self):
+        late = agents_result(2, [agent("conversation.openai")])
+        rows = self.script(script_up("p1") + ["tick 20039", "info", "tick 20040", "info", "text 20050 " + late,
+                                              "info"])
+        self.assertEqual((rows[7], rows[9]), ("none", "none"))   # no close, no status change
+        self.assertEqual(self.info(rows[8])["pending"], "1")     # 20039 ms after the request: still waiting
+        after = self.info(rows[10])
+        self.assertEqual((after["status"], after["phase"], after["pending"], after["agents_ok"]),
+                         ("UP", "up", "0", "0"))
+        self.assertEqual(rows[11], "none")                        # the late answer is not used
+        end = self.info(rows[12])
+        self.assertEqual((end["agents_ok"], end["agents"], end["dropped"]), ("0", "", "1"))
+
+    def test_the_agent_list_is_refetched_at_every_link_up_and_cleared_by_a_drop(self):
+        send = self.live()
+        t = self.bring_up(send, stored="p1")
+        send("text %d %s" % (t + 10, agents_result(2, [agent("conversation.openai")])))
+        self.assertEqual(self.info(send("info"))["agents"], "conversation.openai")
+        send("closed %d" % (t + 20))
+        gone = self.info(send("info"))
+        self.assertEqual((gone["agents_ok"], gone["agents"]), ("0", ""))
+        t = self.delay_to_open(send, t + 20, 1000)
+        up = self.handshake(send, t)
+        self.assertEqual(self.info(send("info"))["agents_ok"], "0")      # asked again, not yet answered
+        self.assertEqual(self.info(send("info"))["pending"], "1")
+        self.assertEqual(up, t + 30)
+
+    def test_a_consumer_cannot_begin_the_cores_own_agent_list_request(self):
+        rows = self.script(script_up("p1") + ["cmd agents", "info"])
+        self.assertEqual(fields(rows[7])[0], "id=0")
+        self.assertEqual(self.info(rows[8])["pending"], "1")     # only the core's own request
 
 
 class Reconnect(HostCase):
@@ -323,12 +517,12 @@ class Reconnect(HostCase):
     def test_a_result_for_an_id_of_the_old_session_is_dropped_after_a_reconnect(self):
         send = self.live()
         t = self.bring_up(send)
-        self.assertTrue(send("cmd stt").startswith("id=2"))
+        self.assertTrue(send("cmd stt").startswith("id=3"))
         send("closed %d" % t)
         t = self.delay_to_open(send, t, 1000)
         self.handshake(send, t)
-        self.assertEqual(send("text %d %s" % (t + 100, ok_result(2))), "none")
-        self.assertEqual(send("text %d %s" % (t + 101, event(2, "stt-start"))), "none")
+        self.assertEqual(send("text %d %s" % (t + 100, ok_result(3))), "none")
+        self.assertEqual(send("text %d %s" % (t + 101, event(3, "stt-start"))), "none")
         self.assertEqual(self.info(send("info"))["dropped"], "2")
 
     def test_no_second_open_while_a_connect_is_in_progress_and_a_stuck_connect_ends_as_a_drop(self):

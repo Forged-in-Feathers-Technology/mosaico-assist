@@ -17,11 +17,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SOURCE = ROOT / "components" / "ma_face" / "ma_face_model.c"
 INCLUDE = ROOT / "components" / "ma_face" / "include"
+MAP_SOURCE = ROOT / "components" / "ma_voice" / "ma_voice_map.c"
+VOICE_INCLUDE = ROOT / "components" / "ma_voice" / "include"
+TONE_INCLUDE = ROOT / "components" / "ma_tone" / "include"
+VOICE_CORE_H = VOICE_INCLUDE / "ma_voice_core.h"
 HARNESS = HERE / "ma_face_host" / "harness.c"
 MODEL_H = INCLUDE / "ma_face_model.h"
 
 # ma_face_state_t
-IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED = range(7)
+IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED, THINKING_AGENT = range(8)
 # ma_link_t
 UNCONFIGURED, WIFI_DOWN, PROVISIONING, HA_DOWN, AUTH_FAILED, UP = range(6)
 # ma_face_turn_t
@@ -35,7 +39,34 @@ COPY = {
     5: "Couldn't play the reply. Try asking again.",
     6: "Microphone busy. Try again.",
     7: "Home Assistant token rejected",
+    8: "No fallback brain set. Open the device web page.",
+    9: "Agent has no API key. Add one in the web page.",
+    10: "Agent key rejected. Update it in the web page.",
+    11: "Agent not reachable. Check the network.",
+    12: "The agent took too long. Try again.",
+    13: "HA AI did not answer. See Home Assistant logs.",
 }
+
+# ma_voice_error_t name -> the face id it must map to (plan 03-09, RESEARCH Pitfall 12). A voice error
+# added later without a row here fails test_every_voice_error_has_a_mapped_face_line.
+VOICE_TO_FACE = {
+    "NOTHING_HEARD": 1,
+    "HA_UNREACHABLE": 2,
+    "TOO_LONG": 3,
+    "PIPELINE_ERROR": 4,
+    "REPLY_AUDIO_FAILED": 5,
+    "BUSY": 6,
+    "NO_BRAIN": 8,
+    "AGENT_NO_KEY": 9,
+    "AGENT_KEY_REJECTED": 10,
+    "AGENT_UNREACHABLE": 11,
+    "AGENT_TIMEOUT": 12,
+    "HA_AI_FAILED": 13,
+}
+EYE, OK, CLOSE = "\uf06e", "\uf00c", "\uf00d"  # LV_SYMBOL_EYE_OPEN, LV_SYMBOL_OK, LV_SYMBOL_CLOSE
+READ, CONTROL, BLOCKED, FAILED = range(4)
+LAYOUT_P, LAYOUT_H, LAYOUT_A = range(3)
+BOTTOM = 456
 
 
 class FaceModelCases(unittest.TestCase):
@@ -47,7 +78,8 @@ class FaceModelCases(unittest.TestCase):
         if cc is None:
             raise AssertionError("no C compiler (gcc or cc) on PATH: this test cannot run")
         cmd = [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-Wshadow",
-               "-I", str(INCLUDE), str(SOURCE), str(HARNESS), "-o", str(cls.binary)]
+               "-I", str(INCLUDE), "-I", str(VOICE_INCLUDE), "-I", str(TONE_INCLUDE),
+               str(SOURCE), str(MAP_SOURCE), str(HARNESS), "-o", str(cls.binary)]
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
             raise AssertionError("compile failed:\n%s%s" % (done.stdout, done.stderr))
@@ -63,8 +95,11 @@ class FaceModelCases(unittest.TestCase):
         return done.stdout.decode()
 
     # ---- precedence ----
-    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000):
-        return int(self.run_h(["resolve", link, turn, muted, error, until, now]))
+    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000, handoff=None):
+        args = ["resolve", link, turn, muted, error, until, now]
+        if handoff is not None:
+            args.append(handoff)
+        return int(self.run_h(args))
 
     def test_resolve_idle_when_nothing_set(self):
         self.assertEqual(self.resolve(), IDLE)
@@ -304,13 +339,200 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual(self.run_h(["copy", 0]).strip(), "(null)")
         self.assertEqual(self.run_h(["copy", 99]).strip(), "(null)")
 
-    def test_error_ids_match_the_voice_core_enum(self):
-        header = (ROOT / "components" / "ma_voice" / "include" / "ma_voice_core.h").read_text()
-        voice = re.findall(r"MA_VOICE_ERR_(\w+)", header)
-        names = [n for n in voice if n != "NONE"]
+    def voice_errors(self):
+        body = re.search(r"typedef enum \{(.*?)\} ma_voice_error_t;", VOICE_CORE_H.read_text(), re.S).group(1)
+        body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+        return re.findall(r"MA_VOICE_ERR_(\w+)", body)
+
+    def test_face_ids_one_to_seven_keep_their_value(self):
         model = MODEL_H.read_text()
-        for index, name in enumerate(dict.fromkeys(names), start=1):
-            self.assertRegex(model, r"MA_FACE_ERR_%s = %d," % (name, index))
+        for name, ident in (("NOTHING_HEARD", 1), ("HA_UNREACHABLE", 2), ("TOO_LONG", 3), ("PIPELINE_ERROR", 4),
+                            ("REPLY_AUDIO_FAILED", 5), ("BUSY", 6), ("TOKEN_REJECTED", 7), ("NO_BRAIN", 8),
+                            ("AGENT_NO_KEY", 9), ("AGENT_KEY_REJECTED", 10), ("AGENT_UNREACHABLE", 11),
+                            ("AGENT_TIMEOUT", 12), ("HA_AI_FAILED", 13)):
+            self.assertRegex(model, r"MA_FACE_ERR_%s = %d," % (name, ident))
+
+    def test_every_voice_error_has_a_mapped_face_line(self):
+        # Parsed from the real header: a voice error with no mapped face id (or no copy line) fails here.
+        names = self.voice_errors()
+        self.assertEqual(names[0], "NONE")
+        self.assertEqual(self.run_h(["maperr", 0]).strip(), "0")
+        for value, name in enumerate(names):
+            if name == "NONE":
+                continue
+            self.assertIn(name, VOICE_TO_FACE, "voice error %s has no face mapping in this test" % name)
+            face = int(self.run_h(["maperr", value]))
+            self.assertEqual(face, VOICE_TO_FACE[name], name)
+            copy = self.run_h(["copy", face]).rstrip("\n")
+            self.assertNotEqual(copy, "(null)", name)
+            self.assertTrue(copy.isascii() and 0 < len(copy) <= 50, name)
+        self.assertEqual(set(VOICE_TO_FACE), set(names) - {"NONE"})
+
+    def test_token_rejected_is_never_the_result_of_a_voice_error(self):
+        for value in range(0, 40):
+            self.assertNotEqual(int(self.run_h(["maperr", value])), 7)
+
+    def test_unknown_voice_error_maps_to_the_pipeline_error_line(self):
+        for value in (-1, 14, 99, 255):
+            self.assertEqual(int(self.run_h(["maperr", value])), 4)
+
+    def test_answerer_and_tool_kind_maps_are_explicit(self):
+        self.assertEqual([int(self.run_h(["mapans", v])) for v in range(4)], [0, 1, 2, 3])
+        self.assertEqual(int(self.run_h(["mapans", 77])), 0)
+        self.assertEqual([int(self.run_h(["maptool", v])) for v in range(4)], [READ, CONTROL, BLOCKED, FAILED])
+        self.assertEqual(int(self.run_h(["maptool", 77])), FAILED)
+
+    # ---- thinking-agent (D-05) ----
+    def test_thinking_with_handoff_is_thinking_agent(self):
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1), THINKING_AGENT)
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=0), THINKING)
+        self.assertEqual(self.resolve(turn=T_THINKING), THINKING)
+
+    def test_thinking_agent_is_outranked_by_disconnected_and_a_live_error(self):
+        self.assertEqual(self.resolve(link=HA_DOWN, turn=T_THINKING, handoff=1), DISCONNECTED)
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, error=12, until=5000, now=1000), ERROR)
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, error=12, until=900, now=1000), THINKING_AGENT)
+
+    def test_handoff_changes_nothing_outside_thinking(self):
+        self.assertEqual(self.resolve(turn=T_SPEAKING, handoff=1), SPEAKING)
+        self.assertEqual(self.resolve(turn=T_LISTENING, handoff=1), LISTENING)
+        self.assertEqual(self.resolve(turn=T_IDLE, handoff=1), IDLE)
+        self.assertEqual(self.resolve(turn=T_IDLE, muted=1, handoff=1), MUTED)
+
+    # ---- layouts (03-UI-SPEC "Caption layout") ----
+    def layout(self, kind, slots):
+        names = ("req_y", "req_h", "has_badge", "badge_y", "tool_slots", "tool_a_y", "tool_b_y",
+                 "resp_y", "resp_h", "line_y")
+        return dict(zip(names, map(int, self.run_h(["layout", kind, slots]).split())))
+
+    def test_layout_p_is_the_phase_2_error_layout(self):
+        p = self.layout(LAYOUT_P, 0)
+        self.assertEqual((p["req_y"], p["req_h"], p["line_y"], p["resp_y"], p["resp_h"]), (296, 44, 348, 408, 28))
+        self.assertEqual((p["has_badge"], p["tool_slots"]), (0, 0))
+        self.assertEqual(self.layout(LAYOUT_P, 2), p)  # P never carries tool rows
+
+    def test_layout_h_adds_the_badge_row_and_moves_the_response_down(self):
+        h = self.layout(LAYOUT_H, 0)
+        self.assertEqual((h["req_y"], h["req_h"], h["badge_y"], h["resp_y"], h["resp_h"]), (296, 44, 344, 372, 84))
+        self.assertEqual((h["has_badge"], h["tool_slots"]), (1, 0))
+
+    def test_layout_a_rows_for_zero_one_and_two_slots(self):
+        a0, a1, a2 = (self.layout(LAYOUT_A, n) for n in range(3))
+        for a in (a0, a1, a2):
+            self.assertEqual((a["req_y"], a["req_h"], a["badge_y"], a["has_badge"]), (296, 24, 324, 1))
+        self.assertEqual((a0["resp_y"], a0["resp_h"], a0["tool_slots"]), (352, 84, 0))
+        self.assertEqual((a1["tool_a_y"], a1["resp_y"], a1["resp_h"], a1["tool_slots"]), (352, 380, 56, 1))
+        self.assertEqual((a2["tool_a_y"], a2["tool_b_y"], a2["resp_y"], a2["resp_h"], a2["tool_slots"]),
+                         (352, 374, 400, 56, 2))
+        self.assertEqual(self.layout(LAYOUT_A, 9), a2)  # more slots than exist count as two
+
+    def test_no_row_of_any_layout_ends_below_456_or_overlaps_the_next(self):
+        for kind in (LAYOUT_P, LAYOUT_H, LAYOUT_A):
+            for slots in range(3):
+                l = self.layout(kind, slots)
+                rows = [(l["req_y"], l["req_h"]), (l["resp_y"], l["resp_h"])]
+                if l["has_badge"]:
+                    rows.append((l["badge_y"], 24))
+                if l["tool_slots"] >= 1:
+                    rows.append((l["tool_a_y"], 22))
+                if l["tool_slots"] >= 2:
+                    rows.append((l["tool_b_y"], 22))
+                for y, h in rows:
+                    self.assertLessEqual(y + h, BOTTOM, (kind, slots, rows))
+                if kind != LAYOUT_P:  # P hides the normal response; its rows are the error rows
+                    ordered = sorted(rows)
+                    for (y0, h0), (y1, _) in zip(ordered, ordered[1:]):
+                        self.assertLessEqual(y0 + h0, y1, (kind, slots, rows))
+
+    def test_tool_slots_for_zero_one_many(self):
+        self.assertEqual([int(self.run_h(["slots", n])) for n in (0, 1, 2, 3, 4, 255)], [0, 1, 2, 2, 2, 2])
+
+    # ---- tool lines (03-UI-SPEC "Tool-call lines") ----
+    def tool_line(self, kind, name, outcome=""):
+        return self.run_h(["toolline", kind], ("%s\n%s\n" % (name, outcome)).encode()).rstrip("\n")
+
+    def test_tool_line_formats_per_kind(self):
+        self.assertEqual(self.tool_line(CONTROL, "Kitchen Light", "off"), OK + " Kitchen Light -> off")
+        self.assertEqual(self.tool_line(READ, "Front Door", "locked"), EYE + " Front Door: locked")
+        self.assertEqual(self.tool_line(BLOCKED, "Front Door", "ignored"), CLOSE + " Front Door -> blocked")
+        self.assertEqual(self.tool_line(FAILED, "Garage", "timeout"), CLOSE + " Garage -> failed")
+        self.assertEqual(self.tool_line(99, "Garage"), CLOSE + " Garage -> failed")
+
+    def test_tool_line_empty_outcome_defaults(self):
+        self.assertEqual(self.tool_line(CONTROL, "Lamp", ""), OK + " Lamp -> done")
+        self.assertEqual(self.tool_line(READ, "Lamp", ""), EYE + " Lamp: unknown")
+
+    def test_tool_line_cuts_name_to_16_and_outcome_to_11(self):
+        name = "x" * 30
+        self.assertEqual(self.tool_line(CONTROL, name, "ok"), OK + " " + "x" * 13 + "... -> ok")
+        self.assertEqual(self.tool_line(CONTROL, "x" * 16, "ok"), OK + " " + "x" * 16 + " -> ok")
+        self.assertEqual(self.tool_line(CONTROL, "x" * 17, "ok"), OK + " " + "x" * 13 + "... -> ok")
+        self.assertEqual(self.tool_line(READ, "Door", "y" * 11), EYE + " Door: " + "y" * 11)
+        self.assertEqual(self.tool_line(READ, "Door", "y" * 12), EYE + " Door: " + "y" * 8 + "...")
+        self.assertLessEqual(len(self.tool_line(READ, "n" * 40, "o" * 40)), 2 + 16 + 2 + 11)
+
+    def test_tool_line_is_ascii_apart_from_the_glyph(self):
+        line = self.tool_line(CONTROL, "K\u00fcche L\u00e4mpchen", "\u00e9teint")
+        self.assertEqual(line, OK + " Kuche Lampchen -> eteint")
+        self.assertTrue(line[2:].isascii())
+        odd = self.tool_line(READ, "\u65e5\u672c \u202e\x1b[31mred\x1b[0m", "\u2018on\u2019")
+        self.assertTrue(odd[2:].isascii())
+        self.assertTrue(all(0x20 <= ord(c) <= 0x7E for c in odd[2:]))
+        self.assertTrue(odd.startswith(EYE + " "))
+
+    def test_tool_line_keeps_percent_signs_and_stays_within_its_buffer(self):
+        self.assertEqual(self.tool_line(READ, "100%s %n", "50%"), EYE + " 100%s %n: 50%")
+        # the harness gives it 48 bytes and checks the guard byte after: a long hostile name must fit
+        self.tool_line(CONTROL, "A" * 400, "B" * 400)
+
+    def test_tool_overflow(self):
+        self.assertEqual(self.run_h(["overflow", 4]).strip(), "10 +3 earlier")
+        self.assertEqual(self.run_h(["overflow", 3]).strip(), "10 +2 earlier")
+        self.assertEqual(self.run_h(["overflow", 2]).strip(), "0")
+        self.assertEqual(self.run_h(["overflow", 255]).strip(), "12 +254 earlier")
+
+    def test_badge_text(self):
+        self.assertEqual([self.run_h(["badge", n]).strip() for n in range(4)], ["(null)", "HA", "HA AI", "Agent"])
+        self.assertEqual(self.run_h(["badge", 9]).strip(), "(null)")
+
+    # ---- view merge: answerer, handoff and tool records (plan 03-09) ----
+    def viewx(self, *lines):
+        return self.run_h(["viewx"], "".join(l + "\n" for l in lines).encode()).splitlines()
+
+    @staticmethod
+    def vx(turn, answerer=0, handoff=0, count=0, a=(0, "", ""), b=(0, "", "")):
+        return "M %d %d %d %d\t%s\t%s\t%s\t%s\t%s\t%s" % ((turn, answerer, handoff, count) + tuple(map(str, a + b)))
+
+    def test_view_merge_keeps_answerer_handoff_and_tool_count_within_a_turn(self):
+        out = self.viewx(self.vx(3, 3, 1, 1, (1, "Lamp", "off")),
+                         self.vx(3, 0, 0, 0),
+                         self.vx(4, 0, 0, 0))
+        self.assertTrue(out[0].startswith("ACCEPT 3 3 1 1\t1\tLamp\toff"))
+        self.assertTrue(out[1].startswith("ACCEPT 3 3 1 1\t1\tLamp\toff"), out[1])  # sticky
+        self.assertTrue(out[2].startswith("ACCEPT 4 0 0 0\t"), out[2])                # a new turn starts clean
+
+    def test_view_merge_tool_records_follow_a_growing_count(self):
+        out = self.viewx(self.vx(1, 3, 1, 1, (0, "Door", "locked")),
+                         self.vx(1, 3, 1, 2, (0, "Door", "locked"), (1, "Lamp", "off")),
+                         self.vx(1, 3, 1, 1, (0, "Door", "locked")))
+        self.assertTrue(out[1].startswith("ACCEPT 1 3 1 2\t0\tDoor\tlocked\t1\tLamp\toff"), out[1])
+        self.assertTrue(out[2].startswith("ACCEPT 1 3 1 2\t0\tDoor\tlocked\t1\tLamp\toff"), out[2])  # no step back
+
+    def test_view_merge_drops_an_older_turn_with_its_tool_records(self):
+        out = self.viewx(self.vx(5, 3, 1, 1, (1, "Lamp", "off")), self.vx(4, 1, 0, 2, (0, "x", "y")))
+        self.assertTrue(out[1].startswith("DROP 5 3 1 1\t1\tLamp\toff"), out[1])
+
+    def test_view_merge_passes_tool_names_and_outcomes_through_the_sanitiser(self):
+        out = self.viewx(self.vx(1, 3, 1, 2, (1, "K\u00fcche L\u00e4mpchen", "\u2018an\u2019"), (0, "\u65e5", "o\x1bk")))
+        fields = out[0].split("\t")
+        self.assertEqual(fields[2:4], ["Kuche Lampchen", "'an'"])
+        self.assertEqual(fields[5:7], ["?", "o k"])
+        self.assertTrue(all(all(0x20 <= ord(c) <= 0x7E for c in f) for f in fields[2:4] + fields[5:7]))
+
+    def test_view_merge_bounds_long_tool_names(self):
+        out = self.viewx(self.vx(1, 3, 1, 1, (1, "N" * 200, "O" * 200)))
+        fields = out[0].split("\t")
+        self.assertEqual((len(fields[2]), len(fields[3])), (47, 23))
 
 
 if __name__ == "__main__":

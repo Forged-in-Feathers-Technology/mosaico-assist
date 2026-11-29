@@ -73,6 +73,17 @@ int ma_ha_build_pipeline_list(char *out, size_t cap, uint32_t id)
     return print_obj(msg_new(id, "assist_pipeline/pipeline/list"), out, cap);
 }
 
+int ma_ha_build_agent_list(char *out, size_t cap, uint32_t id, const char *language_or_null)
+{
+    cJSON *obj = msg_new(id, "conversation/agent/list");
+    if (obj == NULL ||
+        (has_text(language_or_null) && cJSON_AddStringToObject(obj, "language", language_or_null) == NULL)) {
+        cJSON_Delete(obj);
+        return -1;
+    }
+    return print_obj(obj, out, cap);
+}
+
 int ma_ha_build_ping(char *out, size_t cap, uint32_t id)
 {
     return print_obj(msg_new(id, "ping"), out, cap);
@@ -111,7 +122,8 @@ int ma_ha_build_run_stt(char *out, size_t cap, uint32_t id, const char *pipeline
 }
 
 int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *text,
-                             const char *language_or_null, const char *agent_id_or_null)
+                             const char *language_or_null, const char *agent_id_or_null,
+                             const char *conversation_id_or_null)
 {
     if (text == NULL) {
         return -1;
@@ -119,7 +131,9 @@ int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *tex
     cJSON *obj = msg_new(id, "conversation/process");
     if (obj == NULL || cJSON_AddStringToObject(obj, "text", text) == NULL ||
         (has_text(language_or_null) && cJSON_AddStringToObject(obj, "language", language_or_null) == NULL) ||
-        (has_text(agent_id_or_null) && cJSON_AddStringToObject(obj, "agent_id", agent_id_or_null) == NULL)) {
+        (has_text(agent_id_or_null) && cJSON_AddStringToObject(obj, "agent_id", agent_id_or_null) == NULL) ||
+        (has_text(conversation_id_or_null) &&
+         cJSON_AddStringToObject(obj, "conversation_id", conversation_id_or_null) == NULL)) {
         cJSON_Delete(obj);
         return -1;
     }
@@ -507,6 +521,65 @@ int ma_ha_parse_pipeline_list(const char *json, size_t len, ma_ha_pipeline_list_
             }
             if (preferred != NULL) {
                 (void)copy_whole(out->preferred, sizeof out->preferred, preferred);   /* too long: stays "" */
+            }
+        }
+    }
+    cJSON_Delete(root);
+    if (rc != 0) {
+        memset(out, 0, sizeof *out);
+    }
+    return rc;
+}
+
+/* One agents[] entry. False: drop it (not an object, no usable id, or the built-in agent). */
+static bool agent_entry(const cJSON *item, ma_ha_agent_t *out)
+{
+    if (!cJSON_IsObject(item)) {
+        return false;
+    }
+    const char *id = str_of(field(item, "id"));
+    const char *name = str_of(field(item, "name"));
+    memset(out, 0, sizeof *out);
+    if (id == NULL || id[0] == '\0' || strcmp(id, MA_HA_BUILTIN_AGENT) == 0 ||
+        !copy_whole(out->id, sizeof out->id, id)) {
+        memset(out, 0, sizeof *out);
+        return false;   /* too long: drop the entry rather than cut it into a wrong id */
+    }
+    if (name != NULL) {
+        (void)copy_text(out->name, sizeof out->name, name);
+    }
+    return true;
+}
+
+int ma_ha_parse_agent_list(const char *json, size_t len, ma_ha_agent_list_t *out)
+{
+    if (out == NULL) {
+        return MA_HA_ERR_PARSE;
+    }
+    memset(out, 0, sizeof *out);
+    int rc = 0;
+    cJSON *root = json_open(json, len, &rc);
+    if (root == NULL) {
+        return rc;
+    }
+    const cJSON *res = NULL;
+    rc = result_object(root, &res);
+    if (rc == 0) {
+        const cJSON *list = field(res, "agents");
+        if (!cJSON_IsArray(list)) {
+            rc = MA_HA_ERR_PARSE;
+        } else {
+            const cJSON *item;
+            cJSON_ArrayForEach(item, list) {
+                ma_ha_agent_t a;
+                if (!agent_entry(item, &a)) {
+                    continue;
+                }
+                if (out->count >= MA_HA_AGENTS_MAX) {
+                    out->truncated = true;   /* a usable ninth agent: never overwrite */
+                } else {
+                    out->agents[out->count++] = a;
+                }
             }
         }
     }

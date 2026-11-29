@@ -368,6 +368,51 @@ class McpCases(GuardCase):
         self.refused("name-mismatch", "tools/call", self.turn(TURN_OFF, name=ent("light", "kitchen")), gate)
         self.assertEqual(gate.calls, 0)
 
+    def test_live_context_read_probe_is_admitted_with_empty_arguments_only(self):
+        probe = ha_guard.READ_PROBE_TOOL
+        self.assertEqual(probe, "homeassistant__" + "GetLiveContext")
+        self.assertEqual(self.call("tools/call", {"name": probe, "arguments": {}}), "read")
+        self.assertEqual(self.ok.calls, 1)  # still behind the exposure gate
+        gate = NoGate()
+        self.refused("no-exposure", "tools/call", {"name": probe, "arguments": {}}, gate)
+        self.assertEqual(gate.calls, 1)
+        # the same through the JSON-RPC wrapper
+        message = {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                   "params": {"name": probe, "arguments": {}}}
+        self.assertEqual(ha_guard.check_jsonrpc(message, self.env_, gate=self.ok), "read")
+
+    def test_live_context_variants_stay_refused(self):
+        probe = ha_guard.READ_PROBE_TOOL
+        owner, tool = probe.split("__")
+        cases = [
+            ("tool-not-allowed", {"name": tool, "arguments": {}}),                  # bare name
+            ("bad-args", {"name": probe, "arguments": {"name": "x"}}),
+            ("bad-args", {"name": probe, "arguments": {"domain": "lock"}}),
+            ("bad-args-type", {"name": probe, "arguments": None}),
+            ("bad-args-type", {"name": probe, "arguments": []}),
+            ("missing-arguments", {"name": probe}),
+            ("tool-not-allowed", {"name": probe + " ", "arguments": {}}),
+            ("tool-not-allowed", {"name": " " + probe, "arguments": {}}),
+            ("tool-not-allowed", {"name": probe + "\u200b", "arguments": {}}),
+            ("tool-not-allowed", {"name": probe.replace("e", "\u0435", 1), "arguments": {}}),  # Cyrillic e
+            ("tool-not-allowed", {"name": "intent__" + tool, "arguments": {}}),
+            ("tool-not-allowed", {"name": "light__" + tool, "arguments": {}}),
+            ("tool-not-allowed", {"name": probe.upper(), "arguments": {}}),
+            ("tool-not-allowed", {"name": probe.lower(), "arguments": {}}),
+            ("tool-not-allowed", {"name": owner + "__GetDateTime", "arguments": {}}),
+            ("tool-not-allowed", {"name": [probe], "arguments": {}}),
+            ("extra-args", {"name": probe, "arguments": {}, "_meta": {}}),
+        ]
+        for code, params in cases:
+            self.refused(code, "tools/call", params)
+        self.assertEqual(self.ok.calls, 0, "every refusal happened before the exposure gate")
+
+    def test_helper_actuators_are_unchanged_by_the_read_probe(self):
+        self.assertEqual(ha_guard.HELPER_ACTUATORS, ("intent__HassTurnOn", "intent__HassTurnOff"))
+        self.assertEqual(self.call("tools/call", self.turn(TURN_ON)), "helper")
+        self.assertEqual(self.call("tools/call", self.turn(TURN_OFF)), "helper")
+        self.refused("tool-not-allowed", "tools/call", self.turn("homeassistant__HassTurn" + "On"))
+
     def test_the_ten_listed_refusals_and_more(self):
         cases = [
             # HassTurnOff with a light entity (name and domain of a light)

@@ -10,12 +10,21 @@
  *   harness view             stdin lines "M id turn clear blink REQUEST|RESPONSE" or "C" (consume the
  *                            one-shot flags); stdout per M: "ACCEPT|DROP id clear blink REQUEST|RESPONSE"
  *                            as held after the merge
+ *   harness viewx            stdin lines "M id answerer handoff count" then a TAB and kind_a, name_a,
+ *                            outcome_a, kind_b, name_b, outcome_b separated by TABs; stdout per M:
+ *                            "ACCEPT|DROP id answerer handoff count" and the six fields, TAB separated
+ *   harness resolve L T M E U N [H]   H is the handoff flag (default 0)
+ *   harness layout KIND SLOTS         stdout: req_y req_h badge(0|1) badge_y slots a_y b_y resp_y resp_h line_y
+ *   harness toolline KIND             stdin: name line, outcome line; stdout: the composed line (raw bytes)
+ *   harness overflow TOTAL | slots TOTAL | badge ANSWERER   stdout: the text, count or "(null)"
+ *   harness maperr|mapans|maptool N   the ma_voice_map result for a voice value
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ma_face_model.h"
+#include "ma_voice_map.h"
 
 static const char *evt_name(ma_touch_evt_t e)
 {
@@ -62,7 +71,7 @@ int main(int argc, char **argv)
         free(out);
         return 0;
     }
-    if (strcmp(argv[1], "resolve") == 0 && argc == 8) {
+    if (strcmp(argv[1], "resolve") == 0 && (argc == 8 || argc == 9)) {
         ma_face_inputs_t in = {
             .link = (ma_link_t)atoi(argv[2]),
             .turn = (ma_face_turn_t)atoi(argv[3]),
@@ -70,6 +79,7 @@ int main(int argc, char **argv)
             .error_id = atoi(argv[5]),
             .error_until_ms = (uint32_t)strtoul(argv[6], NULL, 10),
             .now_ms = (uint32_t)strtoul(argv[7], NULL, 10),
+            .handoff = argc == 9 && atoi(argv[8]) != 0,
         };
         printf("%d\n", (int)ma_face_resolve(&in));
         return 0;
@@ -132,6 +142,104 @@ int main(int argc, char **argv)
             printf("%s %lu %d %d %s|%s\n", ok ? "ACCEPT" : "DROP", (unsigned long)latest.turn_id,
                    latest.clear_caption, latest.blink_mic_icon, latest.request_text,
                    latest.response_text);
+        }
+        return 0;
+    }
+    if (strcmp(argv[1], "maperr") == 0 && argc == 3) {
+        printf("%d\n", ma_voice_map_error(atoi(argv[2])));
+        return 0;
+    }
+    if (strcmp(argv[1], "mapans") == 0 && argc == 3) {
+        printf("%d\n", ma_voice_map_answerer(atoi(argv[2])));
+        return 0;
+    }
+    if (strcmp(argv[1], "maptool") == 0 && argc == 3) {
+        printf("%d\n", ma_voice_map_tool_kind(atoi(argv[2])));
+        return 0;
+    }
+    if (strcmp(argv[1], "badge") == 0 && argc == 3) {
+        const char *b = ma_face_badge_text(atoi(argv[2]));
+        puts(b ? b : "(null)");
+        return 0;
+    }
+    if (strcmp(argv[1], "slots") == 0 && argc == 3) {
+        printf("%u\n", ma_face_tool_slots((unsigned)strtoul(argv[2], NULL, 10)));
+        return 0;
+    }
+    if (strcmp(argv[1], "overflow") == 0 && argc == 3) {
+        char out[32];
+        size_t n = ma_face_tool_overflow((unsigned)strtoul(argv[2], NULL, 10), out, sizeof(out));
+        printf("%zu %s\n", n, out);
+        return 0;
+    }
+    if (strcmp(argv[1], "layout") == 0 && argc == 4) {
+        ma_face_layout_t l;
+        ma_face_layout((ma_face_layout_kind_t)atoi(argv[2]), (unsigned)strtoul(argv[3], NULL, 10), &l);
+        printf("%d %d %d %d %u %d %d %d %d %d\n", l.req_y, l.req_h, l.has_badge, l.badge_y,
+               l.tool_slots, l.tool_a_y, l.tool_b_y, l.resp_y, l.resp_h, l.line_y);
+        return 0;
+    }
+    if (strcmp(argv[1], "toolline") == 0 && argc == 3) {
+        char name[512] = "", outcome[512] = "";
+        if (fgets(name, sizeof(name), stdin) == NULL) {
+            return 5;
+        }
+        if (fgets(outcome, sizeof(outcome), stdin) == NULL) {
+            outcome[0] = '\0';
+        }
+        name[strcspn(name, "\n")] = '\0';
+        outcome[strcspn(outcome, "\n")] = '\0';
+        char out[80];
+        memset(out, 0x5A, sizeof(out));
+        size_t n = ma_face_tool_line(atoi(argv[2]), name, outcome, out, 48);
+        if (out[n] != '\0' || (unsigned char)out[48] != 0x5A) {
+            fprintf(stderr, "bad termination or overrun\n");
+            return 4;
+        }
+        printf("%s\n", out);
+        return 0;
+    }
+    if (strcmp(argv[1], "viewx") == 0) {
+        static ma_face_view_t latest, in;
+        ma_face_view_init(&latest);
+        char line[4096];
+        while (fgets(line, sizeof(line), stdin)) {
+            line[strcspn(line, "\n")] = '\0';
+            unsigned long id;
+            int answerer, handoff, count, used = 0;
+            if (line[0] != 'M' ||
+                sscanf(line + 1, "%lu %d %d %d%n", &id, &answerer, &handoff, &count, &used) < 4) {
+                return 5;
+            }
+            char *f[6] = {0};
+            char *cur = line + 1 + used;
+            cur = (*cur == '\t') ? cur + 1 : NULL;
+            for (int i = 0; i < 6 && cur != NULL; i++) {
+                f[i] = cur;
+                char *tab = strchr(cur, '\t');
+                if (tab != NULL) {
+                    *tab = '\0';
+                    cur = tab + 1;
+                } else {
+                    cur = NULL;
+                }
+            }
+            memset(&in, 0, sizeof(in));
+            in.turn_id = (uint32_t)id;
+            in.answerer = answerer;
+            in.handoff = handoff != 0;
+            in.tool_count = (uint8_t)count;
+            in.tool_a_kind = f[0] ? atoi(f[0]) : 0;
+            if (f[1]) strncpy(in.tool_a_name, f[1], sizeof(in.tool_a_name) - 1);
+            if (f[2]) strncpy(in.tool_a_outcome, f[2], sizeof(in.tool_a_outcome) - 1);
+            in.tool_b_kind = f[3] ? atoi(f[3]) : 0;
+            if (f[4]) strncpy(in.tool_b_name, f[4], sizeof(in.tool_b_name) - 1);
+            if (f[5]) strncpy(in.tool_b_outcome, f[5], sizeof(in.tool_b_outcome) - 1);
+            bool ok = ma_face_view_merge(&latest, &in);
+            printf("%s %lu %d %d %u\t%d\t%s\t%s\t%d\t%s\t%s\n", ok ? "ACCEPT" : "DROP",
+                   (unsigned long)latest.turn_id, latest.answerer, latest.handoff, latest.tool_count,
+                   latest.tool_a_kind, latest.tool_a_name, latest.tool_a_outcome,
+                   latest.tool_b_kind, latest.tool_b_name, latest.tool_b_outcome);
         }
         return 0;
     }

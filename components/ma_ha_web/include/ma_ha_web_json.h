@@ -14,8 +14,16 @@
 extern "C" {
 #endif
 
+/* What the GET reports about the on-device agent's LLM (D-10, D-11): whether a key is stored and
+ * the provider id, never the key. llm_provider is at most 31 bytes of letters, digits and
+ * underscore (the caller filters it); anything else is written as "". */
+typedef struct {
+    bool llm_key_set;
+    char llm_provider[32];
+} ma_ha_web_llm_t;
+
 /* Longest POST body accepted, in bytes. */
-#define MA_HA_WEB_BODY_MAX 1024
+#define MA_HA_WEB_BODY_MAX 2048
 
 /* Negative return codes of ma_ha_web_parse_post. */
 #define MA_HA_WEB_ERR_JSON   (-1)   /* not JSON, or not an object */
@@ -30,18 +38,24 @@ extern "C" {
 bool ma_ha_web_is_json_content_type(const char *value);
 
 /*
- * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline
- * and sensitivity, in that order. Returns the length, or -1 when it does not fit in cap (out is
- * then empty).
+ * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline,
+ * sensitivity, brain ("auto", "claw", "ha" or "off"), brain_agent and the four booleans
+ * allow_locks, allow_alarm, allow_covers, allow_scripts, llm_key_set and llm_provider, in that
+ * order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
+ * the length, or -1 when it does not fit in cap (out is then empty).
  */
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap);
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
+                        size_t cap);
 
 /*
  * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative
  * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
- * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline"
- * or "sensitivity". Any subset may be present; keys other than those (including the old "url")
- * are ignored.
+ * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline",
+ * "sensitivity", "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers" or
+ * "allow_scripts". brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
+ * backslash or control character, never conversation.home_assistant; the switches are JSON
+ * booleans only. There is no field for an MCP server switch (D-19). Any subset may be present;
+ * keys other than those (including the old "url") are ignored.
  */
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field);
@@ -66,9 +80,10 @@ int ma_ha_web_parse_test_post(const char *body, size_t len, char *url, size_t ur
 
 /*
  * The GET /api/ha/test body: state, ok, cause, http_status, ha_version, admin, pipelines (id and
- * name) and preferred, always all eight keys. Only a DONE result carries values; IDLE and RUNNING
- * give ok false, cause "", status 0, empty version and list. Pipelines that do not fit in cap are
- * left out from the end. Never contains the token. Returns the length, or -1.
+ * name), preferred, agents (id and name, the built-in agent is never in it) and agents_ok, always
+ * all ten keys. Only a DONE result carries values; IDLE and RUNNING give ok false, cause "",
+ * status 0, empty version and lists and agents_ok false. Entries that do not fit in cap are left
+ * out from the end, agents first. Never contains the token. Returns the length, or -1.
  */
 int ma_ha_web_build_test_result(const ma_ha_test_result_t *r, char *out, size_t cap);
 

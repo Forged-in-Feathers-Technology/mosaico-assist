@@ -31,7 +31,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ma_tone.h"  /* ma_tone_id_t */
+#include "ma_reply.h"   /* ma_reply_carry_t */
+#include "ma_router.h"  /* ma_router_cfg_t */
+#include "ma_tone.h"    /* ma_tone_id_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +59,9 @@ typedef struct {
     uint32_t quick_rms_threshold;  /* RMS strictly above this is speech (s16 units) */
     uint32_t quick_speech_frames;  /* consecutive speech frames before the gate arms, 3 */
     uint32_t quick_hangover_ms;    /* silence after speech that ends the turn, 400 */
+    uint32_t fallback_timeout_ms;  /* handoff -> the fallback brain's reply, 15000 (D-04) */
+    uint32_t reply_cap_bytes;      /* a fallback brain's reply is cut to this before TTS, 300 (D-06) */
+    uint32_t followup_window_ms;   /* after a brain turn the next one carries it, 180000 (D-07) */
 } ma_voice_core_cfg_t;
 
 typedef enum {
@@ -76,7 +81,36 @@ typedef enum {
     MA_VOICE_ERR_PIPELINE_ERROR,
     MA_VOICE_ERR_REPLY_AUDIO_FAILED,
     MA_VOICE_ERR_BUSY,
+    MA_VOICE_ERR_NO_BRAIN,             /* a miss and no fallback brain is configured or available */
+    MA_VOICE_ERR_AGENT_NO_KEY,         /* brain ESP-Claw, but it has no key */
+    MA_VOICE_ERR_AGENT_KEY_REJECTED,
+    MA_VOICE_ERR_AGENT_UNREACHABLE,
+    MA_VOICE_ERR_AGENT_TIMEOUT,        /* the brain stage ran past fallback_timeout_ms */
+    MA_VOICE_ERR_HA_AI_FAILED,
 } ma_voice_error_t;
+
+/* Who answered the turn (D-08). One badge per route: SPEAK_HA is HA, HANDOFF_HA_AI is HA_AI,
+ * HANDOFF_CLAW is AGENT, FAIL and "not yet known" are NONE. */
+typedef enum {
+    MA_VOICE_ANSWER_NONE = 0,
+    MA_VOICE_ANSWER_HA,
+    MA_VOICE_ANSWER_HA_AI,
+    MA_VOICE_ANSWER_AGENT,
+} ma_voice_answerer_t;
+
+typedef enum {
+    MA_VOICE_TOOL_READ = 0,
+    MA_VOICE_TOOL_CONTROL,
+    MA_VOICE_TOOL_BLOCKED,
+    MA_VOICE_TOOL_FAILED,
+} ma_voice_tool_kind_t;
+
+/* One tool call of the agent, for the face. Names are the capability or tool id, outcome a short code. */
+typedef struct {
+    ma_voice_tool_kind_t kind;
+    char name[48];
+    char outcome[24];
+} ma_voice_tool_t;
 
 /* What the face shows. turn_state is IDLE, LISTENING, THINKING or SPEAKING only (TONE_IN is shown
  * as LISTENING, ENDING as THINKING). request_text and response_text are never NULL. */
@@ -89,6 +123,11 @@ typedef struct {
     const char *response_text;
     bool blink_mic_icon;  /* a press arrived while muted: blink the mic icon once */
     bool clear_caption;   /* drop both caption lines now */
+    ma_voice_answerer_t answerer;  /* who answers this turn (NONE until the route is decided) */
+    bool handoff;                  /* the turn went to a fallback brain */
+    uint8_t tool_count;            /* tool calls seen this turn, saturating at 255 */
+    ma_voice_tool_t tool_first;    /* the first call; valid when tool_count > 0 */
+    ma_voice_tool_t tool_last;     /* the latest call shown; frozen once the reply text is there */
 } ma_voice_view_t;
 
 typedef enum {
@@ -103,6 +142,8 @@ typedef enum {
     MA_VOICE_ACT_PLAY_URL,
     MA_VOICE_ACT_STOP_PLAYBACK,  /* stop the player and flush the mixer track */
     MA_VOICE_ACT_VIEW,
+    MA_VOICE_ACT_HANDOFF_AGENT,  /* text: give this request to the ESP-Claw agent */
+    MA_VOICE_ACT_CANCEL_AGENT,   /* abandon the in-flight ESP-Claw request */
 } ma_voice_action_kind_t;
 
 typedef struct {
@@ -110,7 +151,9 @@ typedef struct {
     uint32_t turn_id;
     ma_tone_id_t tone;      /* PLAY_TONE */
     uint32_t run_id;        /* SEND_UNSUBSCRIBE (0: run-start not seen yet) */
-    const char *text;       /* SEND_CONVERSATION, SEND_RUN_TTS */
+    const char *text;       /* SEND_CONVERSATION, SEND_RUN_TTS, HANDOFF_AGENT */
+    const char *agent_id;   /* SEND_CONVERSATION: step 1 is MA_ROUTER_BUILTIN_AGENT, a handoff names its agent */
+    const char *conversation_id;  /* SEND_CONVERSATION: "" for none (never NULL) */
     const char *url;        /* PLAY_URL */
     ma_voice_view_t view;   /* VIEW */
 } ma_voice_action_t;
@@ -127,6 +170,9 @@ typedef enum {
     MA_VOICE_EVT_PLAYBACK_DONE,
     MA_VOICE_EVT_PLAYBACK_FAILED,
     MA_VOICE_EVT_BUSY,             /* the capture hub refused the subscriber */
+    MA_VOICE_EVT_AGENT_REPLY,      /* text: the ESP-Claw agent's final answer */
+    MA_VOICE_EVT_AGENT_TOOL,       /* tool: one tool call of the agent */
+    MA_VOICE_EVT_AGENT_ERROR,      /* error: KEY_REJECTED, UNREACHABLE or NO_KEY (anything else is UNREACHABLE) */
 } ma_voice_evt_kind_t;
 
 typedef struct {
@@ -139,6 +185,9 @@ typedef struct {
     const char *response_type;
     const char *code;
     const char *url;
+    const char *conversation_id;      /* CONV_RESULT: HA's conversation id, may be NULL */
+    const ma_voice_tool_t *tool;      /* AGENT_TOOL */
+    ma_voice_error_t error;           /* AGENT_ERROR */
 } ma_voice_evt_t;
 
 typedef struct {
@@ -159,6 +208,12 @@ typedef enum {
     MA_VOICE_OUTCOME_ERR_PIPELINE_ERROR,
     MA_VOICE_OUTCOME_ERR_REPLY_AUDIO_FAILED,
     MA_VOICE_OUTCOME_ERR_BUSY,
+    MA_VOICE_OUTCOME_ERR_NO_BRAIN,
+    MA_VOICE_OUTCOME_ERR_AGENT_NO_KEY,
+    MA_VOICE_OUTCOME_ERR_AGENT_KEY_REJECTED,
+    MA_VOICE_OUTCOME_ERR_AGENT_UNREACHABLE,
+    MA_VOICE_OUTCOME_ERR_AGENT_TIMEOUT,
+    MA_VOICE_OUTCOME_ERR_HA_AI_FAILED,
 } ma_voice_outcome_t;
 
 /* One finished turn. Each stage is in ms after the press, or -1 when the turn never got there. */
@@ -172,6 +227,8 @@ typedef struct {
     int32_t tts_url_ms;
     int32_t first_audio_ms;
     int32_t idle_ms;
+    int brain;            /* 0 none, 1 ha_ai, 2 agent: which fallback brain the turn used */
+    int32_t brain_end_ms; /* ms after the press when the brain's reply arrived, -1 when it never did */
 } ma_voice_malat_t;
 
 typedef struct ma_voice_core {
@@ -208,12 +265,35 @@ typedef struct ma_voice_core {
     ma_voice_malat_t malat;
     bool malat_ready;
     ma_voice_counters_t counters;
+    /* Phase 3 brain stage */
+    ma_router_cfg_t brain;  /* the running turn's snapshot; its strings point at brain_ha / brain_auto / brain_first */
+    char brain_ha[64];
+    char brain_auto[64];
+    char brain_first[64];
+    ma_brain_t next_brain;  /* set by ma_voice_core_set_brain, applied at the next press */
+    bool next_claw_ready;
+    char next_ha[64];
+    char next_auto[64];
+    char next_first[64];
+    ma_voice_answerer_t answerer;
+    bool handoff;
+    int brain_kind;         /* 0 none, 1 ha_ai, 2 agent */
+    char brain_agent_id[64];  /* the HA agent the running brain turn addressed, "" for ESP-Claw (WR-04) */
+    bool brain_timer;
+    uint32_t brain_deadline_ms;
+    bool agent_inflight;    /* an ESP-Claw request is out and not yet answered or cancelled */
+    bool reply_seen;        /* the brain's reply text is here: the tool records are frozen */
+    uint8_t tool_count;
+    ma_voice_tool_t tool_first;
+    ma_voice_tool_t tool_last;
+    char agent_text[MA_VOICE_TEXT_MAX];  /* the HANDOFF_AGENT text */
+    ma_reply_carry_t carry;  /* D-07: the last brain turn, RAM only, dropped after followup_window_ms */
     ma_voice_action_t queue[MA_VOICE_ACTIONS_MAX];
     size_t queue_len;
     uint32_t actions_lost;
 } ma_voice_core_t;
 
-/** Fill `cfg` with the defaults (20000, 20000, 5000, 40, 20, MA_EOS_DEFAULT, 400, 3, 400). */
+/** Fill `cfg` with the defaults (20000, 20000, 5000, 40, 20, MA_EOS_DEFAULT, 400, 3, 400, 15000, 300, 180000). */
 void ma_voice_core_cfg_default(ma_voice_core_cfg_t *cfg);
 
 /** Reset the core to idle, unmuted, link down. `cfg` NULL means defaults. Zero frame_ms becomes 20. */
@@ -224,6 +304,10 @@ void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms);  /* AI button: th
 void ma_voice_core_tap(ma_voice_core_t *c, uint32_t now_ms);    /* screen tap: cancels, never starts */
 void ma_voice_core_set_mute(ma_voice_core_t *c, bool muted, uint32_t now_ms);
 void ma_voice_core_set_link(ma_voice_core_t *c, bool up, uint32_t now_ms);
+/** Choose the fallback brain. Copies the agent ids; applies from the next press (a running turn keeps
+ *  the brain it started with). `cfg` NULL means brain Off, which is also the state after init: a miss
+ *  then ends in MA_VOICE_ERR_NO_BRAIN, never in a hang. */
+void ma_voice_core_set_brain(ma_voice_core_t *c, const ma_router_cfg_t *cfg);
 void ma_voice_core_tone_done(ma_voice_core_t *c, ma_tone_id_t tone, uint32_t now_ms);
 /** One capture frame of mono s16 PCM. Returns true when the frame belongs to the turn and must be
  *  forwarded to the sink, false when it must be dropped. */
@@ -243,8 +327,9 @@ const ma_voice_counters_t *ma_voice_core_counters(const ma_voice_core_t *c);
 
 /**
  * `MALAT turn=<n> outcome=<ok|cancel|error_<name>> press=0 capture_open=<ms> eos=<ms> stt_end=<ms>
- *  conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms>` on one line, ms after the press and `-`
- * for a stage not reached. tools/ci/parse_malat.py reads it. Returns the length, or -1 if it
+ *  conv_end=<ms> tts_url=<ms> first_audio=<ms> idle=<ms> brain=<none|ha_ai|agent> brain_end=<ms|->`
+ * on one line, ms after the press and `-` for a stage not reached. The line holds codes and times
+ * only: never request, answer or conversation id text. tools/ci/parse_malat.py reads it. Returns the length, or -1 if it
  * does not fit in `cap` (the output is then empty).
  */
 int ma_voice_format_malat(const ma_voice_malat_t *m, char *out, size_t cap);

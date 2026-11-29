@@ -40,8 +40,9 @@ HELPER_NAME = "mosaico test lamp"
 class FakeServer:
     """A loopback MCP endpoint. `received` lists (method, path, body) of every request."""
 
-    def __init__(self, reply_json=True):
+    def __init__(self, reply_json=True, live_context=None):
         self.received = []
+        self.live_context = live_context   # the GetLiveContext text, or None: tool not listed
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -78,8 +79,16 @@ class FakeServer:
                               "capabilities": {"tools": {}},
                               "serverInfo": {"name": "fake", "version": "0"}}
                 elif method == "tools/list":
-                    result = {"tools": [{"name": "intent__HassTurnOn", "inputSchema": {"type": "object"}},
-                                        {"name": "intent__HassTurnOff", "inputSchema": {"type": "object"}}]}
+                    tools = [{"name": "intent__HassTurnOn", "inputSchema": {"type": "object"}},
+                             {"name": "intent__HassTurnOff", "inputSchema": {"type": "object"}}]
+                    if outer.live_context is not None:
+                        tools.append({"name": "homeassistant__GetLiveContext",
+                                      "inputSchema": {"type": "object"}})
+                    result = {"tools": tools}
+                elif (method == "tools/call" and outer.live_context is not None
+                        and message["params"]["name"] == "homeassistant__GetLiveContext"):
+                    result = {"content": [{"type": "text", "text": outer.live_context}],
+                              "isError": False}
                 else:
                     self._reply(200, json.dumps({"jsonrpc": "2.0", "id": message["id"],
                                                  "error": {"code": -32601, "message": "no"}}).encode())
@@ -195,7 +204,7 @@ class Refusals(unittest.TestCase):
             self.assertEqual(fake.received, [])
         for path in ("raw", "client"):
             self.assertEqual(got[path + ":live-context"], "tool-not-allowed")
-            self.assertEqual(got[path + ":live-context-listed"], "tool-not-allowed")
+            self.assertEqual(got[path + ":live-context-args"], "bad-args")
             self.assertEqual(got[path + ":bare-name"], "tool-not-allowed")
             self.assertEqual(got[path + ":other-owner"], "tool-not-allowed")
             self.assertEqual(got[path + ":lookalike"], "tool-not-allowed")
@@ -257,6 +266,109 @@ class Names(unittest.TestCase):
                          "light__HassTurn" + "Off"):
                 self.assertEqual(mcp_control.guard_decision(env, tool, gate),
                                  "refused:tool-not-allowed", tool)
+
+
+REAL = ("Front Door", "Kitchen Light", "Hall", "Kitchen")   # synthetic names that must never survive
+LIVE_TEXT = (mcp_control.LIVE_CONTEXT_HEADER + "\n"
+             "- names: Front Door\n  domain: lock\n  state: 'locked'\n  areas: Hall\n"
+             "- names: Kitchen Light\n  domain: light\n  state: 'off'\n  areas: Kitchen\n"
+             "  attributes:\n    brightness: '128'\n")
+
+
+class LiveContext(unittest.TestCase):
+    def test_guard_admits_the_listed_probe_as_read_and_nothing_near_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = make_env(1)
+            gate = make_gate(env, tmp)
+            probe = mcp_control.request_message("tools/call", 3, {
+                "name": ha_guard.READ_PROBE_TOOL, "arguments": {}})
+            self.assertEqual(ha_guard.check_jsonrpc(probe, env, gate=gate), "read")
+            with self.assertRaises(ha_guard.Refused) as ctx:
+                ha_guard.check_jsonrpc(probe, env, gate=ha_guard.ExposureGate(path=Path(tmp) / "none"))
+            self.assertEqual(ctx.exception.code, "no-exposure")
+
+    def test_shape_redaction_keeps_structure_and_drops_every_real_string(self):
+        out = mcp_control.shape_redact_live_context(LIVE_TEXT)
+        for real in REAL:
+            self.assertNotIn(real, out)
+        self.assertNotIn("128", out)
+        want = (mcp_control.LIVE_CONTEXT_HEADER + "\n"
+                "- names: Name 1\n  domain: lock\n  state: 'locked'\n  areas: Area 1\n"
+                "- names: Name 2\n  domain: light\n  state: 'off'\n  areas: Area 2\n"
+                "  attributes:\n    brightness: [[value]]\n")
+        self.assertEqual(out, want)
+        self.assertEqual(len(out.split("\n")), len(LIVE_TEXT.split("\n")))
+
+    def test_shape_redaction_handles_the_json_wrapper_and_odd_lines(self):
+        wrapped = json.dumps({"success": True, "result": LIVE_TEXT, "extra": "Front Door"})
+        out = mcp_control.shape_redact_live_context(wrapped)
+        self.assertEqual(json.loads(out)["success"], True)
+        self.assertNotIn("extra", out)
+        for real in REAL:
+            self.assertNotIn(real, out)
+        odd = ("- names: Front Door, Door\n  aliases:\n  - Porch\n  domain: lock\n"
+               "  state: 21.5\n  floor: Ground\n  attributes: {}\n  color: red\n"
+               "    Wrapped Continuation\n    other: Text\nfree text Front Door\n")
+        out = mcp_control.shape_redact_live_context(odd)
+        for real in ("Front", "Door", "Porch", "Ground", "red", "Wrapped", "Text", "free"):
+            self.assertNotIn(real, out)
+        scrub = ha_env.load_repo_module("scrub", "tools", "ci", "scrub.py")
+        for text in (LIVE_TEXT, odd, wrapped, "not yaml at all {", "", "\n\n"):
+            self.assertTrue(scrub.live_context_shape_ok(mcp_control.shape_redact_live_context(text)), text)
+
+    def test_probe_sends_exactly_four_messages_and_writes_a_clean_fixture(self):
+        wrapped = json.dumps({"success": True, "result": LIVE_TEXT})
+        with FakeServer(live_context=wrapped) as fake, tempfile.TemporaryDirectory() as tmp:
+            env = make_env(fake.port)
+            gate = make_gate(env, tmp)
+            stats = mcp_control.read_live_context(
+                env, gate=gate, directory=Path(tmp) / "fx", private_dir=Path(tmp) / "priv",
+                lock_path=Path(tmp) / "lock")
+            methods = [json.loads(raw).get("method") for _m, _p, raw in fake.received]
+            self.assertEqual(methods, ["initialize", "notifications/initialized", "tools/list", "tools/call"])
+            sent = json.loads(fake.received[-1][2])
+            self.assertEqual(sent["params"], {"name": "homeassistant__GetLiveContext", "arguments": {}})
+            fixture = Path(tmp) / "fx" / mcp_control.LIVE_CONTEXT_FIXTURE
+            text = fixture.read_text()
+            record = json.loads(text)
+            self.assertEqual(record["kind"], "tools_call_live_context")
+            kept = record["response"]["body"]["result"]["content"][0]["text"]
+            self.assertIn("Name 2", kept)
+            for real in REAL:
+                self.assertNotIn(real, text)
+            self.assertNotIn(env.bearer(), text)
+            self.assertNotIn(LOOP, text)
+            scrub = ha_env.load_repo_module("scrub", "tools", "ci", "scrub.py")
+            self.assertEqual(scrub.check_file(fixture, helper=env.helper_entity,
+                                              deny=mcp_control.deny_values(env)), [])
+            raw = Path(tmp) / "priv" / "live-context.raw.json"
+            self.assertEqual(oct(raw.stat().st_mode & 0o777), "0o600")
+            self.assertIn("Front Door", raw.read_text())   # the private copy is complete
+        self.assertEqual(stats["blocks"], 1)
+        self.assertTrue(stats["json_wrapped"])
+
+    def test_probe_stops_before_the_call_when_the_tool_is_not_listed(self):
+        with FakeServer(live_context=None) as fake, tempfile.TemporaryDirectory() as tmp:
+            env = make_env(fake.port)
+            gate = make_gate(env, tmp)
+            with self.assertRaises(mcp_control.NotListed):
+                mcp_control.read_live_context(
+                    env, gate=gate, directory=Path(tmp) / "fx", private_dir=Path(tmp) / "priv",
+                    lock_path=Path(tmp) / "lock")
+            methods = [json.loads(raw).get("method") for _m, _p, raw in fake.received]
+            self.assertEqual(methods, ["initialize", "notifications/initialized", "tools/list"])
+            self.assertFalse((Path(tmp) / "fx").exists())
+            self.assertFalse((Path(tmp) / "priv").exists())
+
+    def test_probe_without_an_exposure_record_sends_nothing(self):
+        with FakeServer(live_context="x") as fake, tempfile.TemporaryDirectory() as tmp:
+            env = make_env(fake.port)
+            gate = ha_guard.ExposureGate(path=Path(tmp) / "none.json")
+            with self.assertRaises(ha_guard.Refused):
+                mcp_control.read_live_context(
+                    env, gate=gate, directory=Path(tmp) / "fx", private_dir=Path(tmp) / "priv",
+                    lock_path=Path(tmp) / "lock")
+            self.assertEqual(fake.received, [])
 
 
 @unittest.skipUnless(HAVE_MCP, "the mcp package is not installed (use .local/venv-ha)")

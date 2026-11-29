@@ -1,0 +1,21 @@
+# MAPRIV lines and parse_malat.py --check-privacy result, leg I idle boot (release candidate from a6d5a07), scrubbed log
+#
+# Leg I run by the user on 2026-11-29: Reset, no presses for at least 300 s, people talking nearby,
+# capture taken on the network path (UniFi), not on a laptop. The analyser report is egress.json.
+
+## MAPRIV lines of the idle boot (after Reset)
+MAPRIV boot_s=300 presses=0 turns=0 subscriber_opens=0 frames_sent=0
+
+## python3 tools/ci/parse_malat.py --check-privacy "$L/p3-13/idle.scrubbed.log"
+privacy: PASS
+  MAPRIV lines with presses=0: 1, of which boot_s >= 300: 1
+rc=0
+
+## python3 tools/ci/check_no_audio_egress.py --device-ip <device address> --require-ha-flow ... idle.pcap
+verdict PASS over 926 s: the HA WebSocket flow (ha-ws) and one HA HTTP flow present, DHCP, DNS,
+SNTP and the region service, 0 audio-shaped flows, 0 binary WebSocket frames, no IPv6 packets
+left uninspected. Details in egress.json.
+
+## Earlier attempt (same day, same candidate): INCOMPLETE, kept as history
+The first capture was taken without a Reset: the HA WebSocket was opened before the capture began
+(analyser reason no-ha-ws-flow) and the boot still counted two presses (--check-privacy rc=3).

@@ -5,6 +5,11 @@ export type HaSensitivity = 'default' | 'quick';
 
 export type HaSlot = 'local' | 'remote';
 
+/* Who answers a request Home Assistant has no command for (plan 03-04 wire values). */
+export type HaBrain = 'auto' | 'claw' | 'ha' | 'off';
+
+export type HaAgent = { id: string; name: string };
+
 /* Two saved addresses and one token bound to both. `active` is the address the device uses. */
 export type HaSettings = {
   url_local: string;
@@ -13,6 +18,15 @@ export type HaSettings = {
   token_set: boolean;
   pipeline: string;
   sensitivity: HaSensitivity;
+  brain: HaBrain;
+  brain_agent: string;
+  allow_locks: boolean;
+  allow_alarm: boolean;
+  allow_covers: boolean;
+  allow_scripts: boolean;
+  /* Presence and provider of the LLM key only; the key itself is never served. */
+  llm_key_set: boolean;
+  llm_provider: string;
 };
 
 export type HaPatch = {
@@ -22,6 +36,12 @@ export type HaPatch = {
   token?: string;
   pipeline?: string;
   sensitivity?: HaSensitivity;
+  brain?: HaBrain;
+  brain_agent?: string;
+  allow_locks?: boolean;
+  allow_alarm?: boolean;
+  allow_covers?: boolean;
+  allow_scripts?: boolean;
 };
 
 export type HaPipeline = { id: string; name: string };
@@ -37,7 +57,14 @@ export type HaTestResult = {
   admin: boolean;
   pipelines: HaPipeline[];
   preferred: string;
+  agents: HaAgent[];
+  /* True only when the device listed the agents in this test; false means unknown, not none. */
+  agents_ok: boolean;
 };
+
+function brainOf(value: unknown): HaBrain {
+  return value === 'claw' || value === 'ha' || value === 'off' ? value : 'auto';
+}
 
 async function errorFrom(response: Response, fallback: string): Promise<Error> {
   let text = '';
@@ -70,6 +97,14 @@ export async function fetchHa(): Promise<HaSettings> {
     token_set: data.token_set === true,
     pipeline: typeof data.pipeline === 'string' ? data.pipeline : '',
     sensitivity: data.sensitivity === 'quick' ? 'quick' : 'default',
+    brain: brainOf(data.brain),
+    brain_agent: typeof data.brain_agent === 'string' ? data.brain_agent : '',
+    allow_locks: data.allow_locks === true,
+    allow_alarm: data.allow_alarm === true,
+    allow_covers: data.allow_covers === true,
+    allow_scripts: data.allow_scripts === true,
+    llm_key_set: data.llm_key_set === true,
+    llm_provider: typeof data.llm_provider === 'string' ? data.llm_provider : '',
   };
 }
 
@@ -120,5 +155,11 @@ export async function fetchHaTest(): Promise<HaTestResult> {
         )
       : [],
     preferred: typeof data.preferred === 'string' ? data.preferred : '',
+    agents: Array.isArray(data.agents)
+      ? data.agents.filter(
+          (a): a is HaAgent => !!a && typeof a.id === 'string' && typeof a.name === 'string',
+        )
+      : [],
+    agents_ok: data.agents_ok === true,
   };
 }

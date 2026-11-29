@@ -8,7 +8,9 @@
  * into a mutex-protected newest view; the Wi-Fi listener writes its own small snapshot under the
  * same mutex. Nothing here aborts the boot: failures are logged with esp_err_to_name and returned
  * (T-02-09). All text drawn passes through ma_face_sanitize (T-02-23); no object is created per
- * message.
+ * message. Phase 3 adds three labels (the who-answered badge and two tool-line slots); every caption
+ * row position comes from ma_face_layout and every tool string from ma_face_tool_line, never from
+ * the model's reply text (T-03-25, T-03-26).
  */
 #include <stdbool.h>
 #include <string.h>
@@ -36,12 +38,8 @@ static const char *TAG = "ma_face";
 
 #define CAP_X 48
 #define CAP_W 384
-#define REQ_Y 296
-#define REQ_H 44
-#define RESP_Y 348
-#define RESP_H 84
 #define LINE_Y_DISCONNECTED 296 /* state line: 24 px, at most 2 lines */
-#define LINE_Y_ERROR 348
+#define LINE_Y_ERROR 348 /* equals ma_face_layout(P).line_y */
 #define LINE_H 56
 #define HINT_Y 360
 #define HINT_H 44
@@ -56,6 +54,14 @@ static const char *TAG = "ma_face";
 #define TICK_MS 16
 #define ERROR_HOLD_MS 5000
 #define CAPTION_HOLD_MS 4000
+#define CAPTION_HOLD_TOOLS_MS 6000 /* a turn with at least one tool line is held longer */
+#define BADGE_FADE_MS 160
+#define BADGE_FADE_HA_MS 100 /* the HA badge arrives with the response text */
+#define TOOL_FADE_MS 160
+#define TOOL_TXT_MAX 40
+#define COLOR_AGENT 0xB69CFF
+#define COLOR_BAD 0xFF6B6B
+#define COLOR_MUTED_TEXT 0x8A97A0
 #define FPS_WINDOW_MS 10000
 
 typedef struct {
@@ -69,6 +75,11 @@ typedef struct {
     ma_face_net_t net;
     char request[REQ_SHOWN_MAX];
     char response[RESP_SHOWN_MAX];
+    int answerer;                          /* ma_face_answerer_t */
+    bool handoff;
+    uint8_t tool_slots;                    /* 0..2 rows in use */
+    int tool_kind[2];                      /* colour only: blocked and failed are red */
+    char tool_txt[2][TOOL_TXT_MAX];        /* composed by ma_face_tool_line / ma_face_tool_overflow */
     char ap_ssid[33];
     char ap_ip[16];
 } apply_t;
@@ -99,6 +110,8 @@ static lv_obj_t *s_req;
 static lv_obj_t *s_resp;
 static lv_obj_t *s_line;
 static lv_obj_t *s_hint;
+static lv_obj_t *s_badge;   /* who answered */
+static lv_obj_t *s_tool[2]; /* tool slots A and B */
 static ma_face_icon_t s_icon;
 static lv_timer_t *s_tick;
 static apply_t s_cur;
@@ -119,6 +132,15 @@ static uint32_t s_cap_turn_id;
 static bool s_hold_armed;
 static uint32_t s_hold_deadline_ms;
 static bool s_blink_after;
+
+/* who answered and the tool lines (LVGL task only) */
+static bool s_decor_ok;       /* this turn may still show a badge and tool lines (not failed, not faded away) */
+static bool s_decor_dirty;    /* re-evaluate the badge and rows on the next tick */
+static bool s_badge_on;
+static int s_badge_ans;
+static unsigned s_tool_n;     /* tool rows shown, 0..2 */
+static bool s_tools_frozen;   /* the response is visible: the rows stay as they are */
+static uint32_t s_layout_key = UINT32_MAX;
 
 /* frame counter */
 static uint32_t s_frames;
@@ -227,6 +249,33 @@ static void wifi_event_cb(const wifi_manager_event_t *e, void *ctx)
     xSemaphoreGive(s_mutex);
 }
 
+/* The two tool rows of a view: one call uses slot A, two use A and B, three or more put "+N earlier"
+ * in A and the latest call in B. The strings are composed here (sanitised, cut, glyph added). */
+static void compose_tools(apply_t *out, const ma_face_view_t *v)
+{
+    const unsigned n = v->tool_count;
+    out->tool_txt[0][0] = '\0';
+    out->tool_txt[1][0] = '\0';
+    out->tool_kind[0] = MA_FACE_TOOL_READ;
+    out->tool_kind[1] = MA_FACE_TOOL_READ;
+    out->tool_slots = (uint8_t)ma_face_tool_slots(n);
+    if (n == 0) {
+        return;
+    }
+    if (n >= 3) {
+        (void)ma_face_tool_overflow(n, out->tool_txt[0], sizeof(out->tool_txt[0]));
+    } else {
+        out->tool_kind[0] = v->tool_a_kind;
+        (void)ma_face_tool_line(v->tool_a_kind, v->tool_a_name, v->tool_a_outcome, out->tool_txt[0],
+                                sizeof(out->tool_txt[0]));
+    }
+    if (n >= 2) {
+        out->tool_kind[1] = v->tool_b_kind;
+        (void)ma_face_tool_line(v->tool_b_kind, v->tool_b_name, v->tool_b_outcome, out->tool_txt[1],
+                                sizeof(out->tool_txt[1]));
+    }
+}
+
 /* Copy the newest view and Wi-Fi snapshot out when either changed; consumes the one-shot flags. */
 static bool take_dirty(apply_t *out, int *volume, int *muted)
 {
@@ -249,6 +298,9 @@ static bool take_dirty(apply_t *out, int *volume, int *muted)
         out->clear_caption = s_latest.clear_caption;
         out->blink_icon = s_latest.blink_mic_icon;
         out->net = s_net;
+        out->answerer = s_latest.answerer;
+        out->handoff = s_latest.handoff;
+        compose_tools(out, &s_latest);
         strlcpy(out->request, s_latest.request_text, sizeof(out->request));
         strlcpy(out->response, s_latest.response_text, sizeof(out->response));
         strlcpy(out->ap_ssid, s_ap_ssid, sizeof(out->ap_ssid));
@@ -320,10 +372,100 @@ static lv_obj_t *make_eye(lv_obj_t *screen, int32_t x)
 
 /* ---- caption controller: last turn only (D-10, UI-02) ---- */
 
+/* Badge and tool lines fade through text and background opacity only: no object opacity layer. */
+static void decor_set_opa(int32_t o)
+{
+    lv_obj_set_style_text_opa(s_badge, (lv_opa_t)o, 0);
+    lv_obj_set_style_bg_opa(s_badge, (lv_opa_t)o, 0);
+    lv_obj_set_style_text_opa(s_tool[0], (lv_opa_t)o, 0);
+    lv_obj_set_style_text_opa(s_tool[1], (lv_opa_t)o, 0);
+}
+
 static void cap_set_opa(int32_t o)
 {
     lv_obj_set_style_text_opa(s_req, (lv_opa_t)o, 0);
     lv_obj_set_style_text_opa(s_resp, (lv_opa_t)o, 0);
+    decor_set_opa(o);
+}
+
+static bool decor_shown(void)
+{
+    return s_badge_on || s_tool_n > 0;
+}
+
+static void badge_opa_exec(void *var, int32_t o)
+{
+    lv_obj_set_style_text_opa((lv_obj_t *)var, (lv_opa_t)o, 0);
+    lv_obj_set_style_bg_opa((lv_obj_t *)var, (lv_opa_t)o, 0);
+}
+
+static void tool_opa_exec(void *var, int32_t o)
+{
+    lv_obj_set_style_text_opa((lv_obj_t *)var, (lv_opa_t)o, 0);
+}
+
+static void decor_stop_fades(void)
+{
+    lv_anim_delete(s_badge, badge_opa_exec);
+    lv_anim_delete(s_tool[0], tool_opa_exec);
+    lv_anim_delete(s_tool[1], tool_opa_exec);
+}
+
+static void decor_fade_in(lv_obj_t *obj, lv_anim_exec_xcb_t cb, uint32_t ms)
+{
+    lv_anim_delete(obj, cb);
+    cb(obj, LV_OPA_TRANSP);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, cb);
+    lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_start(&a);
+}
+
+/* Hide the badge and both rows at once and forget them (a fade has already run, or an error or a
+ * new turn removes them). Whether this turn may show them again is s_decor_ok, set by the caller. */
+static void decor_reset(void)
+{
+    decor_stop_fades();
+    set_shown(s_badge, false);
+    set_shown(s_tool[0], false);
+    set_shown(s_tool[1], false);
+    lv_label_set_text(s_badge, "");
+    lv_label_set_text(s_tool[0], "");
+    lv_label_set_text(s_tool[1], "");
+    decor_set_opa(LV_OPA_COVER);
+    s_badge_on = false;
+    s_badge_ans = MA_FACE_ANSWER_NONE;
+    s_tool_n = 0;
+    s_tools_frozen = false;
+}
+
+/* The caption zone rows come only from ma_face_layout; moved only when the kind or slots change. */
+static void layout_apply(ma_face_layout_kind_t kind, unsigned slots)
+{
+    const uint32_t key = ((uint32_t)kind << 4) | slots;
+    if (key == s_layout_key) {
+        return;
+    }
+    s_layout_key = key;
+    ma_face_layout_t l;
+    ma_face_layout(kind, slots, &l);
+    lv_obj_set_pos(s_req, CAP_X, l.req_y);
+    lv_obj_set_height(s_req, l.req_h);
+    lv_obj_set_pos(s_resp, CAP_X, l.resp_y);
+    lv_obj_set_height(s_resp, l.resp_h);
+    if (l.has_badge) {
+        lv_obj_align(s_badge, LV_ALIGN_TOP_MID, 0, l.badge_y);
+    }
+    if (l.tool_slots >= 1) {
+        lv_obj_set_y(s_tool[0], l.tool_a_y);
+    }
+    if (l.tool_slots >= 2) {
+        lv_obj_set_y(s_tool[1], l.tool_b_y);
+    }
 }
 
 static void cap_opa_exec(void *var, int32_t o)
@@ -342,7 +484,13 @@ static void cap_fade_done(lv_anim_t *a)
     (void)a;
     lv_label_set_text(s_req, "");
     lv_label_set_text(s_resp, "");
+    decor_reset();
     s_cap_visible = false;
+    if (!s_pend) {
+        s_decor_ok = false; /* the turn is over: later views of it must not bring the badge back */
+    } else {
+        s_decor_dirty = true;
+    }
     if (s_pend) {
         s_pend = false;
         set_text_if_changed(s_req, s_pend_req);
@@ -358,6 +506,7 @@ static void cap_fade(uint32_t ms)
         return;
     }
     cap_stop_fade();
+    decor_stop_fades(); /* the badge and rows fade out with the caption, not in */
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, &s_cap_visible);
@@ -376,7 +525,7 @@ static void cap_show(const char *req, const char *resp)
     cap_set_opa(LV_OPA_COVER);
     set_text_if_changed(s_req, req);
     set_text_if_changed(s_resp, resp);
-    s_cap_visible = (req[0] != '\0' || resp[0] != '\0');
+    s_cap_visible = (req[0] != '\0' || resp[0] != '\0' || decor_shown());
 }
 
 /* A new turn: the previous caption clears (100 ms fade) before the new request line appears. */
@@ -528,6 +677,12 @@ static void update_lines(ma_face_state_t st, const apply_t *a)
     set_shown(s_hint, show_hint);
 }
 
+static bool turn_running(ma_face_state_t st)
+{
+    return st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_THINKING_AGENT ||
+           st == MA_FACE_SPEAKING;
+}
+
 static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
 {
     const ma_face_state_t prev = s_state;
@@ -548,27 +703,21 @@ static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
         s_hold_armed = false;
         cap_fade(160);
     }
+    /* the rows themselves are placed by decor_update (ma_face_layout): P for an error, H or A else */
     if (st == MA_FACE_ERROR) {
-        bool keep_resp = (a->error_id == MA_FACE_ERR_REPLY_AUDIO_FAILED);
-        set_shown(s_resp, keep_resp);
-        if (keep_resp) {
-            lv_obj_set_pos(s_resp, CAP_X, 408);
-            lv_obj_set_height(s_resp, 28);
-        }
+        set_shown(s_resp, a->error_id == MA_FACE_ERR_REPLY_AUDIO_FAILED);
         s_hold_armed = false;
     } else {
-        lv_obj_set_pos(s_resp, CAP_X, RESP_Y);
-        lv_obj_set_height(s_resp, RESP_H);
         set_shown(s_resp, true);
     }
 
-    if (st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_SPEAKING) {
+    if (turn_running(st)) {
         s_hold_armed = false; /* the caption stays while a turn runs */
     }
     if (had_prev && st == MA_FACE_IDLE && !s_cap_cancelled) {
-        if (prev == MA_FACE_LISTENING || prev == MA_FACE_THINKING || prev == MA_FACE_SPEAKING) {
-            s_hold_armed = true; /* hold 4,000 ms after the turn ends, then fade 400 ms */
-            s_hold_deadline_ms = now + CAPTION_HOLD_MS;
+        if (turn_running(prev)) {
+            s_hold_armed = true; /* hold 4,000 ms (6,000 ms with a tool line) after the turn ends, then fade 400 ms */
+            s_hold_deadline_ms = now + (s_tool_n > 0 ? CAPTION_HOLD_TOOLS_MS : CAPTION_HOLD_MS);
         } else if (prev == MA_FACE_ERROR) {
             s_hold_armed = true; /* the 5,000 ms error hold is the hold: fade now */
             s_hold_deadline_ms = now;
@@ -603,6 +752,10 @@ static void note_caption(const apply_t *a)
         s_cap_turn_id = a->turn_id;
         s_cap_cancelled = false;
         s_hold_armed = false;
+        s_decor_ok = true;
+        if (!s_cap_visible) {
+            decor_reset();
+        }
         if (s_cap_allowed) {
             cap_replace(a->request, a->response);
         }
@@ -618,6 +771,61 @@ static void note_caption(const apply_t *a)
     }
     if (!s_cap_cancelled && s_cap_allowed) {
         cap_update(a->request, a->response);
+    }
+}
+
+/* The badge, the tool rows and the layout for the current view and state. Layout P for an error or
+ * a disconnected face (no badge, no rows: they are removed at once); otherwise H, or A for the
+ * on-device agent. The badge shows the router's answerer, the rows the device-composed tool lines;
+ * neither is ever read from the reply text. */
+static void decor_update(const apply_t *a, ma_face_state_t st)
+{
+    s_decor_dirty = false;
+    if (st == MA_FACE_ERROR || st == MA_FACE_DISCONNECTED) {
+        decor_reset();
+        s_decor_ok = false;
+        layout_apply(MA_FACE_LAYOUT_P, 0);
+        return;
+    }
+    if (!s_decor_ok || s_cap_cancelled || !s_cap_allowed || s_pend) {
+        return;
+    }
+    const bool agent = (a->answerer == MA_FACE_ANSWER_AGENT);
+
+    if (agent && !s_tools_frozen) {
+        for (unsigned i = 0; i < 2 && i < a->tool_slots; i++) {
+            const bool fresh = (i >= s_tool_n);
+            if (fresh || strcmp(lv_label_get_text(s_tool[i]), a->tool_txt[i]) != 0) {
+                lv_label_set_text(s_tool[i], a->tool_txt[i]);
+                const bool bad = (a->tool_kind[i] == MA_FACE_TOOL_BLOCKED || a->tool_kind[i] == MA_FACE_TOOL_FAILED);
+                lv_obj_set_style_text_color(s_tool[i], lv_color_hex(bad ? COLOR_BAD : COLOR_MUTED_TEXT), 0);
+                set_shown(s_tool[i], true);
+                decor_fade_in(s_tool[i], tool_opa_exec, TOOL_FADE_MS);
+            }
+        }
+        if (a->tool_slots > s_tool_n) {
+            s_tool_n = a->tool_slots;
+        }
+    }
+    if (agent && a->response[0] != '\0') {
+        s_tools_frozen = true;
+    }
+    layout_apply(agent ? MA_FACE_LAYOUT_A : MA_FACE_LAYOUT_H, agent ? s_tool_n : 0);
+
+    const char *text = ma_face_badge_text(a->answerer);
+    const bool want = (text != NULL) && (a->answerer != MA_FACE_ANSWER_HA || a->response[0] != '\0');
+    if (want && (!s_badge_on || s_badge_ans != a->answerer)) {
+        const bool agent_style = (a->answerer == MA_FACE_ANSWER_AGENT);
+        lv_label_set_text(s_badge, text);
+        lv_obj_set_style_bg_color(s_badge, lv_color_hex(agent_style ? COLOR_AGENT : 0x2A323A), 0);
+        lv_obj_set_style_text_color(s_badge, lv_color_hex(agent_style ? 0x000000 : 0xF2F6F8), 0);
+        set_shown(s_badge, true);
+        s_badge_on = true;
+        s_badge_ans = a->answerer;
+        decor_fade_in(s_badge, badge_opa_exec, a->answerer == MA_FACE_ANSWER_HA ? BADGE_FADE_HA_MS : BADGE_FADE_MS);
+    }
+    if (decor_shown()) {
+        s_cap_visible = true; /* the badge and rows fade out with the caption */
     }
 }
 
@@ -637,11 +845,6 @@ static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void
         s_evq[s_evq_w & 7] = (uint8_t)e;
         s_evq_w++;
     }
-}
-
-static bool turn_running(ma_face_state_t st)
-{
-    return st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_SPEAKING;
 }
 
 static void process_touch(uint32_t now)
@@ -751,6 +954,7 @@ static void tick_cb(lv_timer_t *t)
         .error_id = s_cur.error_id,
         .error_until_ms = s_error_until_ms,
         .now_ms = now,
+        .handoff = s_cur.handoff,
     };
     const ma_face_state_t st = ma_face_resolve(&in);
     const bool state_changed = !s_state_valid || st != s_state;
@@ -769,6 +973,9 @@ static void tick_cb(lv_timer_t *t)
     }
     if (state_changed || changed) {
         update_lines(st, &s_cur);
+    }
+    if (state_changed || changed || s_decor_dirty) {
+        decor_update(&s_cur, st);
     }
     if (s_blink_after && s_state == MA_FACE_IDLE) {
         s_blink_after = false;
@@ -797,12 +1004,30 @@ static esp_err_t build_screen_locked(void)
 
     lv_obj_t *left = make_eye(screen, EYE_LEFT_X);
     lv_obj_t *right = make_eye(screen, EYE_RIGHT_X);
-    lv_obj_t *req = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, REQ_Y, REQ_H);
-    lv_obj_t *resp = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, RESP_Y, RESP_H);
+    ma_face_layout_t l0;
+    ma_face_layout(MA_FACE_LAYOUT_H, 0, &l0);
+    lv_obj_t *req = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, l0.req_y, l0.req_h);
+    lv_obj_t *resp = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, l0.resp_y, l0.resp_h);
     lv_obj_t *line = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, LINE_Y_DISCONNECTED, LINE_H);
     lv_obj_t *hint = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, HINT_Y, HINT_H);
+    lv_obj_t *tool_a = make_label(screen, &lv_font_montserrat_20, COLOR_MUTED_TEXT, 352, MA_FACE_TOOL_H);
+    lv_obj_t *tool_b = make_label(screen, &lv_font_montserrat_20, COLOR_MUTED_TEXT, 374, MA_FACE_TOOL_H);
+    lv_obj_t *badge = lv_label_create(screen);
+    if (badge != NULL) {
+        /* a pill: background on the label itself (one object), width follows the text, never wraps */
+        lv_obj_remove_flag(badge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_label_set_long_mode(badge, LV_LABEL_LONG_CLIP);
+        lv_obj_set_size(badge, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_text_font(badge, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_bg_color(badge, lv_color_hex(0x2A323A), 0);
+        lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(badge, 12, 0);
+        lv_obj_set_style_pad_hor(badge, 12, 0);
+        lv_obj_set_style_pad_ver(badge, 1, 0);
+        lv_label_set_text(badge, "");
+    }
     if (left == NULL || right == NULL || req == NULL || resp == NULL || line == NULL ||
-        hint == NULL || !ma_face_anim_build(screen, left, right) || !ma_face_strip_build(screen) ||
+        hint == NULL || tool_a == NULL || tool_b == NULL || badge == NULL || !ma_face_anim_build(screen, left, right) || !ma_face_strip_build(screen) ||
         !ma_face_icon_create(&s_icon, screen, MIC_X, MIC_Y, MIC_SIZE, 0xFF6B6B, 0xFF6B6B,
                              0x000000)) {
         lv_obj_delete(screen);
@@ -817,8 +1042,16 @@ static esp_err_t build_screen_locked(void)
     s_resp = resp;
     s_line = line;
     s_hint = hint;
+    s_badge = badge;
+    s_tool[0] = tool_a;
+    s_tool[1] = tool_b;
     set_shown(s_line, false);
     set_shown(s_hint, false);
+    decor_reset();
+    s_decor_ok = false;
+    s_decor_dirty = false;
+    s_layout_key = UINT32_MAX;
+    layout_apply(MA_FACE_LAYOUT_H, 0);
 
     ma_face_strip_set_cbs(&(ma_face_strip_cbs_t){.on_mute = fwd_mute, .on_volume = fwd_volume});
     ma_touch_rec_init(&s_rec);
