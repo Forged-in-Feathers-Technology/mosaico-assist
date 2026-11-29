@@ -21,6 +21,7 @@ import { SelectInput, TextInput } from '../components/ui/FormField';
 import { Button } from '../components/ui/Button';
 import { SavePanel } from '../components/ui/SavePanel';
 import { Banner } from '../components/ui/Banner';
+import { Switch } from '../components/ui/Switch';
 import { t } from '../i18n';
 import type { Dict } from '../i18n/en';
 import { useDirtyTracker } from '../state/dirty';
@@ -35,6 +36,10 @@ type HaForm = {
   sensitivity: HaSensitivity;
   brain: HaBrain;
   brain_agent: string;
+  allow_locks: boolean;
+  allow_alarm: boolean;
+  allow_covers: boolean;
+  allow_scripts: boolean;
 };
 
 const POLL_MS = 500;
@@ -119,6 +124,10 @@ export const HaPage: Component = () => {
     sensitivity: 'default',
     brain: 'auto',
     brain_agent: '',
+    allow_locks: false,
+    allow_alarm: false,
+    allow_covers: false,
+    allow_scripts: false,
   });
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
@@ -138,6 +147,10 @@ export const HaPage: Component = () => {
       sensitivity: settings.sensitivity,
       brain: settings.brain,
       brain_agent: settings.brain_agent,
+      allow_locks: settings.allow_locks,
+      allow_alarm: settings.allow_alarm,
+      allow_covers: settings.allow_covers,
+      allow_scripts: settings.allow_scripts,
     });
   };
 
@@ -177,7 +190,11 @@ export const HaPage: Component = () => {
       form.token !== '' ||
       form.pipeline !== base().pipeline ||
       form.sensitivity !== base().sensitivity ||
-      brainDirty(),
+      brainDirty() ||
+      form.allow_locks !== base().allow_locks ||
+      form.allow_alarm !== base().allow_alarm ||
+      form.allow_covers !== base().allow_covers ||
+      form.allow_scripts !== base().allow_scripts,
   );
   useDirtyTracker('ha', dirty);
 
@@ -214,6 +231,10 @@ export const HaPage: Component = () => {
       patch.brain = form.brain;
       if (form.brain === 'ha') patch.brain_agent = form.brain_agent;
     }
+    if (form.allow_locks !== base().allow_locks) patch.allow_locks = form.allow_locks;
+    if (form.allow_alarm !== base().allow_alarm) patch.allow_alarm = form.allow_alarm;
+    if (form.allow_covers !== base().allow_covers) patch.allow_covers = form.allow_covers;
+    if (form.allow_scripts !== base().allow_scripts) patch.allow_scripts = form.allow_scripts;
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
     setError(null);
@@ -375,6 +396,12 @@ export const HaPage: Component = () => {
     if (list === null) return t('haBrainListHint') as string;
     return list.length === 0 ? (t('haBrainNoAi') as string) : '';
   };
+  // The warning follows the switches as shown, saved or not.
+  const anySafetyOn = () =>
+    form.allow_locks || form.allow_alarm || form.allow_covers || form.allow_scripts;
+  const noKeyWarn = () => !loading() && form.brain === 'claw' && !base().llm_key_set;
+  const trialWarn = () => !loading() && base().llm_provider === 'trial';
+
   const handleBrain = (value: string) => {
     if (value.startsWith(HA_PREFIX)) {
       setForm('brain', 'ha');
@@ -595,6 +622,48 @@ export const HaPage: Component = () => {
               <small class="text-[0.72rem] leading-snug text-[var(--color-text-secondary)]/85">
                 {brainListHint()}
               </small>
+            </Show>
+            <Show when={noKeyWarn()}>
+              <Banner kind="warning" message={t('haBrainNoKey') as string} />
+            </Show>
+            <Show when={trialWarn()}>
+              <Banner kind="warning" message={t('haBrainTrial') as string} />
+            </Show>
+          </div>
+        </StaticConfigBlock>
+        <StaticConfigBlock title={t('haSafetyBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <Banner kind="info" message={t('haSafetyNote') as string} />
+            <Switch
+              checked={form.allow_locks}
+              disabled={loading()}
+              label={t('haSafetyLocks') as string}
+              hint={t('haSafetyLocksHint') as string}
+              onChange={(v) => setForm('allow_locks', v)}
+            />
+            <Switch
+              checked={form.allow_alarm}
+              disabled={loading()}
+              label={t('haSafetyAlarm') as string}
+              hint={t('haSafetyAlarmHint') as string}
+              onChange={(v) => setForm('allow_alarm', v)}
+            />
+            <Switch
+              checked={form.allow_covers}
+              disabled={loading()}
+              label={t('haSafetyCovers') as string}
+              hint={t('haSafetyCoversHint') as string}
+              onChange={(v) => setForm('allow_covers', v)}
+            />
+            <Switch
+              checked={form.allow_scripts}
+              disabled={loading()}
+              label={t('haSafetyScripts') as string}
+              hint={t('haSafetyScriptsHint') as string}
+              onChange={(v) => setForm('allow_scripts', v)}
+            />
+            <Show when={anySafetyOn()}>
+              <Banner kind="warning" message={t('haSafetyOnWarn') as string} />
             </Show>
           </div>
         </StaticConfigBlock>

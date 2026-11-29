@@ -169,6 +169,21 @@ export const en = {
     'No API key is set for the ESP-Claw agent. Add one on the LLM page, unless your custom server does not need one.',
   haBrainTrial:
     'The Espressif trial provider is not used for voice. Choose OpenAI, Qwen or a custom URL on the LLM page.',
+  haSafetyBlock: 'Agent safety',
+  haSafetyNote:
+    'These limits apply to the ESP-Claw agent only. A Home Assistant AI agent follows what you expose to Assist in Home Assistant. The agent can always read the state of locks, alarm panels and covers.',
+  haSafetyLocks: 'Allow locks',
+  haSafetyLocksHint: 'Let the agent lock and unlock doors. Off by default.',
+  haSafetyAlarm: 'Allow alarm panels',
+  haSafetyAlarmHint: 'Let the agent arm and disarm alarm panels. Off by default.',
+  haSafetyCovers: 'Allow covers and garage doors',
+  haSafetyCoversHint:
+    'Let the agent open and close covers, blinds and garage doors. Off by default.',
+  haSafetyScripts: 'Allow scripts, scenes, buttons and automations',
+  haSafetyScriptsHint:
+    'Let the agent run scripts and scenes, press buttons and turn automations on or off. Off by default.',
+  haSafetyOnWarn:
+    'Anyone within earshot of this device can now ask the agent to operate these. Turn them off if that is not what you want.',
 
   logsDesc: 'View new device logs while this page is open. Older logs are not available.',
   logsConnecting: 'Connecting…',

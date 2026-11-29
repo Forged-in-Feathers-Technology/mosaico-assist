@@ -157,6 +157,18 @@ export const zhCn: Dict = {
   haBrainOffHint: 'Home Assistant 无法匹配的请求会在屏幕上显示错误。',
   haBrainNoKey: '尚未为 ESP-Claw 智能体设置 API 密钥。请在 LLM 页面添加，除非你的自定义服务器不需要。',
   haBrainTrial: '语音不使用 Espressif 试用提供方。请在 LLM 页面选择 OpenAI、Qwen 或自定义地址。',
+  haSafetyBlock: '智能体安全',
+  haSafetyNote:
+    '这些限制仅适用于 ESP-Claw 智能体。Home Assistant AI 代理遵循你在 Home Assistant 中向 Assist 开放的设置。智能体始终可以读取门锁、警报面板和卷帘的状态。',
+  haSafetyLocks: '允许门锁',
+  haSafetyLocksHint: '允许智能体锁门和开锁。默认关闭。',
+  haSafetyAlarm: '允许警报面板',
+  haSafetyAlarmHint: '允许智能体布防和撤防警报面板。默认关闭。',
+  haSafetyCovers: '允许卷帘和车库门',
+  haSafetyCoversHint: '允许智能体开关卷帘、百叶窗和车库门。默认关闭。',
+  haSafetyScripts: '允许脚本、场景、按钮和自动化',
+  haSafetyScriptsHint: '允许智能体运行脚本和场景、按下按钮、开启或关闭自动化。默认关闭。',
+  haSafetyOnWarn: '现在，任何能听到本设备的人都可以让智能体操作这些设备。如不希望如此，请关闭。',
 
   logsDesc: '仅显示打开此页面后产生的设备日志，不提供历史记录。',
   logsConnecting: '连接中…',
