@@ -23,6 +23,7 @@ typedef enum {
     MA_FACE_MUTED,
     MA_FACE_ERROR,
     MA_FACE_DISCONNECTED,
+    MA_FACE_THINKING_AGENT,  /* a fallback brain works (D-05): turn thinking plus handoff; appended so ids 0..6 keep their value */
 } ma_face_state_t;
 
 typedef enum {
@@ -41,8 +42,9 @@ typedef enum {
     MA_FACE_TURN_SPEAKING,
 } ma_face_turn_t;
 
-/* Error ids. 1..6 are the values of ma_voice_error_t (ma_voice_core.h), 0 is "no error";
- * TOKEN_REJECTED continues the list and is raised by the link layer, not by a turn. */
+/* Error ids. 0 is "no error". 1..6 equal the first six values of ma_voice_error_t by history only:
+ * a voice error becomes a face id through ma_voice_map_error (ma_voice_map.h), never by number.
+ * TOKEN_REJECTED is raised by the link layer, not by a turn; 8..13 are the Phase 3 turn errors. */
 typedef enum {
     MA_FACE_ERR_NONE = 0,
     MA_FACE_ERR_NOTHING_HEARD = 1,
@@ -52,6 +54,12 @@ typedef enum {
     MA_FACE_ERR_REPLY_AUDIO_FAILED = 5,
     MA_FACE_ERR_BUSY = 6,
     MA_FACE_ERR_TOKEN_REJECTED = 7,
+    MA_FACE_ERR_NO_BRAIN = 8,
+    MA_FACE_ERR_AGENT_NO_KEY = 9,
+    MA_FACE_ERR_AGENT_KEY_REJECTED = 10,
+    MA_FACE_ERR_AGENT_UNREACHABLE = 11,
+    MA_FACE_ERR_AGENT_TIMEOUT = 12,
+    MA_FACE_ERR_HA_AI_FAILED = 13,
 } ma_face_error_t;
 
 typedef struct {
@@ -61,9 +69,11 @@ typedef struct {
     int error_id;             /* ma_face_error_t; 0 = none */
     uint32_t error_until_ms;  /* the error is shown while now_ms is before this (wrap safe) */
     uint32_t now_ms;
+    bool handoff;             /* the turn went to a fallback brain: thinking becomes thinking-agent */
 } ma_face_inputs_t;
 
-/* disconnected > error (until its hold expires) > listening, thinking, speaking > muted > idle. */
+/* disconnected > error (until its hold expires) > listening, thinking (thinking-agent with
+ * handoff), speaking > muted > idle. */
 ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in);
 
 /* ---- caption sanitiser ---- */
@@ -78,6 +88,26 @@ size_t ma_face_sanitize(const char *utf8, char *out, size_t cap);
 /* ---- face view (plan 02-09): what the turn engine tells the face ---- */
 
 #define MA_FACE_TEXT_MAX 1024
+#define MA_FACE_TOOL_NAME_MAX 48
+#define MA_FACE_TOOL_OUTCOME_MAX 24
+
+/* Who answered the turn (D-08). The router decides; the face only draws. */
+typedef enum {
+    MA_FACE_ANSWER_NONE = 0,
+    MA_FACE_ANSWER_HA,
+    MA_FACE_ANSWER_HA_AI,
+    MA_FACE_ANSWER_AGENT,
+} ma_face_answerer_t;
+
+/* The badge text: "HA", "HA AI", "Agent"; NULL for NONE or an unknown value. */
+const char *ma_face_badge_text(int answerer);
+
+typedef enum {
+    MA_FACE_TOOL_READ = 0,
+    MA_FACE_TOOL_CONTROL,
+    MA_FACE_TOOL_BLOCKED,
+    MA_FACE_TOOL_FAILED,
+} ma_face_tool_kind_t;
 
 typedef struct {
     ma_link_t link;            /* the Home Assistant side; Wi-Fi comes from the face's own listener */
@@ -89,6 +119,15 @@ typedef struct {
     uint32_t turn_id;          /* grows by one per turn; a view with an older id is dropped */
     bool clear_caption;        /* one-shot: clear the caption (cancel) */
     bool blink_mic_icon;       /* one-shot: a rejected button press while muted */
+    int answerer;              /* ma_face_answerer_t; sticky within a turn */
+    bool handoff;              /* the turn went to a fallback brain; sticky within a turn */
+    uint8_t tool_count;        /* tool calls of the agent this turn; sticky (never falls) within a turn */
+    int tool_a_kind;           /* ma_face_tool_kind_t: the first call; valid when tool_count > 0 */
+    char tool_a_name[MA_FACE_TOOL_NAME_MAX];
+    char tool_a_outcome[MA_FACE_TOOL_OUTCOME_MAX];
+    int tool_b_kind;           /* the latest call; valid when tool_count > 1 */
+    char tool_b_name[MA_FACE_TOOL_NAME_MAX];
+    char tool_b_outcome[MA_FACE_TOOL_OUTCOME_MAX];
 } ma_face_view_t;
 
 /* link HA_DOWN, idle, not muted, no error, empty texts, turn_id 0. */
@@ -96,10 +135,57 @@ void ma_face_view_init(ma_face_view_t *v);
 
 /* Merge `incoming` into `latest` (the newest view accepted so far, applied or not). Drops it and
  * returns false when incoming->turn_id is older than latest->turn_id (wrap safe). Otherwise copies
- * it in, passing both texts through ma_face_sanitize, and returns true. The one-shot flags are
- * sticky until the face consumes them: clear_caption is set when the turn_id grew or when either
- * view carried it, blink_mic_icon when either carried it. */
+ * it in, passing both texts and the tool names and outcomes through ma_face_sanitize, and returns
+ * true. The one-shot flags are sticky until the face consumes them: clear_caption is set when the
+ * turn_id grew or when either view carried it, blink_mic_icon when either carried it. Within a
+ * turn (same turn_id) answerer and handoff once set are kept against a later NONE or false, and a
+ * view with a lower tool_count does not replace the tool records; a newer turn takes the incoming
+ * values as they are. */
 bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming);
+
+/* ---- caption layouts and tool lines (03-UI-SPEC "Caption layout", "Tool-call lines") ---- */
+
+#define MA_FACE_BADGE_H 24
+#define MA_FACE_TOOL_H 22
+#define MA_FACE_BOTTOM_Y 456  /* nothing of any layout ends below this */
+
+/* UTF-8 of the LV_SYMBOL glyphs the tool lines use (checked in the Montserrat 20 cmap). They are
+ * added after the text is sanitised, so they are the only non-ASCII bytes of a tool line. */
+#define MA_FACE_GLYPH_EYE "\xEF\x81\xAE"    /* LV_SYMBOL_EYE_OPEN U+F06E */
+#define MA_FACE_GLYPH_OK "\xEF\x80\x8C"     /* LV_SYMBOL_OK U+F00C */
+#define MA_FACE_GLYPH_CLOSE "\xEF\x80\x8D"  /* LV_SYMBOL_CLOSE U+F00D */
+
+typedef enum {
+    MA_FACE_LAYOUT_P = 0,  /* Phase 2 error layout: request, state line, reply-audio-failed response */
+    MA_FACE_LAYOUT_H,      /* Home Assistant or HA AI answer, and every turn before the router decides */
+    MA_FACE_LAYOUT_A,      /* on-device agent: compact request, badge, up to two tool lines, response */
+} ma_face_layout_kind_t;
+
+typedef struct {
+    int16_t req_y, req_h;
+    bool has_badge;
+    int16_t badge_y;       /* badge row, MA_FACE_BADGE_H high; 0 when there is no badge */
+    uint8_t tool_slots;    /* tool rows in use, 0..2 (always 0 in P and H) */
+    int16_t tool_a_y, tool_b_y;  /* MA_FACE_TOOL_H high; 0 when the slot is not in use */
+    int16_t resp_y, resp_h;
+    int16_t line_y;        /* the error state line (layout P only, else 0) */
+} ma_face_layout_t;
+
+/* Fill `out` for a layout kind and the number of tool slots in use (0..2, larger values count as 2). */
+void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_layout_t *out);
+
+/* Tool rows used by `total` calls: 0, 1, or 2 (three or more use slot A for "+N earlier"). */
+unsigned ma_face_tool_slots(unsigned total);
+
+/* One tool line: the kind's glyph, a space, then "{name}: {state}" (read), "{name} -> {outcome}"
+ * (control), "{name} -> blocked" or "{name} -> failed". name and outcome are sanitised to ASCII
+ * first and cut to 16 (13 plus "...") and 11 (8 plus "...") characters; an empty control outcome
+ * reads "done", an empty read state "unknown". Always NUL terminated within cap; returns the length
+ * (0 for cap 0 or a NULL out). An unknown kind is treated as failed. */
+size_t ma_face_tool_line(int kind, const char *name, const char *outcome, char *out, size_t cap);
+
+/* Slot A text for `total` >= 3 calls: "+{total-1} earlier". Writes "" and returns 0 below 3. */
+size_t ma_face_tool_overflow(unsigned total, char *out, size_t cap);
 
 /* ---- touch recogniser (UI-SPEC "Interaction Contract") ---- */
 

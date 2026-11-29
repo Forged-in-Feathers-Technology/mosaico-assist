@@ -20,7 +20,7 @@ ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in)
     case MA_FACE_TURN_LISTENING:
         return MA_FACE_LISTENING;
     case MA_FACE_TURN_THINKING:
-        return MA_FACE_THINKING;
+        return in->handoff ? MA_FACE_THINKING_AGENT : MA_FACE_THINKING;
     case MA_FACE_TURN_SPEAKING:
         return MA_FACE_SPEAKING;
     case MA_FACE_TURN_IDLE:
@@ -188,6 +188,14 @@ void ma_face_view_init(ma_face_view_t *v)
     v->link = MA_LINK_HA_DOWN;
 }
 
+static void copy_tool(int *kind, char *name, size_t name_cap, char *outcome, size_t outcome_cap,
+                      int in_kind, const char *in_name, const char *in_outcome)
+{
+    *kind = in_kind;
+    (void)ma_face_sanitize(in_name, name, name_cap);
+    (void)ma_face_sanitize(in_outcome, outcome, outcome_cap);
+}
+
 bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming)
 {
     if (latest == NULL || incoming == NULL || latest == incoming) {
@@ -203,6 +211,24 @@ bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming)
     latest->turn = incoming->turn;
     latest->muted = incoming->muted;
     latest->error_id = incoming->error_id;
+    if (step > 0) {
+        latest->answerer = incoming->answerer;
+        latest->handoff = incoming->handoff;
+    } else {
+        if (incoming->answerer != MA_FACE_ANSWER_NONE) {
+            latest->answerer = incoming->answerer;
+        }
+        latest->handoff = latest->handoff || incoming->handoff;
+    }
+    if (step > 0 || incoming->tool_count >= latest->tool_count) {
+        latest->tool_count = incoming->tool_count;
+        copy_tool(&latest->tool_a_kind, latest->tool_a_name, sizeof(latest->tool_a_name),
+                  latest->tool_a_outcome, sizeof(latest->tool_a_outcome), incoming->tool_a_kind,
+                  incoming->tool_a_name, incoming->tool_a_outcome);
+        copy_tool(&latest->tool_b_kind, latest->tool_b_name, sizeof(latest->tool_b_name),
+                  latest->tool_b_outcome, sizeof(latest->tool_b_outcome), incoming->tool_b_kind,
+                  incoming->tool_b_name, incoming->tool_b_outcome);
+    }
     latest->turn_id = incoming->turn_id;
     latest->clear_caption = clear;
     latest->blink_mic_icon = blink;
@@ -210,6 +236,135 @@ bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming)
     (void)ma_face_sanitize(incoming->response_text, latest->response_text,
                            sizeof(latest->response_text));
     return true;
+}
+
+/* ---- who answered, layouts, tool lines ---- */
+
+const char *ma_face_badge_text(int answerer)
+{
+    switch (answerer) {
+    case MA_FACE_ANSWER_HA:
+        return "HA";
+    case MA_FACE_ANSWER_HA_AI:
+        return "HA AI";
+    case MA_FACE_ANSWER_AGENT:
+        return "Agent";
+    case MA_FACE_ANSWER_NONE:
+    default:
+        return NULL;
+    }
+}
+
+unsigned ma_face_tool_slots(unsigned total)
+{
+    return total > 2 ? 2 : total;
+}
+
+void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_layout_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (tool_slots > 2) {
+        tool_slots = 2;
+    }
+    switch (kind) {
+    case MA_FACE_LAYOUT_A:
+        out->req_y = 296;
+        out->req_h = 24;
+        out->has_badge = true;
+        out->badge_y = 324;
+        out->tool_slots = (uint8_t)tool_slots;
+        out->tool_a_y = tool_slots >= 1 ? 352 : 0;
+        out->tool_b_y = tool_slots >= 2 ? 374 : 0;
+        if (tool_slots == 0) {
+            out->resp_y = 352;
+            out->resp_h = 84;
+        } else if (tool_slots == 1) {
+            out->resp_y = 380;
+            out->resp_h = 56;
+        } else {
+            out->resp_y = 400;
+            out->resp_h = 56;
+        }
+        break;
+    case MA_FACE_LAYOUT_H:
+        out->req_y = 296;
+        out->req_h = 44;
+        out->has_badge = true;
+        out->badge_y = 344;
+        out->resp_y = 372;
+        out->resp_h = 84;
+        break;
+    case MA_FACE_LAYOUT_P:
+    default:
+        out->req_y = 296;
+        out->req_h = 44;
+        out->resp_y = 408;  /* the reply-audio-failed response; the normal response is not shown */
+        out->resp_h = 28;
+        out->line_y = 348;
+        break;
+    }
+}
+
+/* Cut an already sanitised string to `max` characters: the first max - 3 plus "...". */
+static void cut_to(char *s, size_t max)
+{
+    if (strlen(s) > max) {
+        memcpy(s + max - 3, "...", 4);
+    }
+}
+
+size_t ma_face_tool_line(int kind, const char *name, const char *outcome, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    char n[64];
+    char o[32];
+    (void)ma_face_sanitize(name != NULL ? name : "", n, sizeof(n));
+    (void)ma_face_sanitize(outcome != NULL ? outcome : "", o, sizeof(o));
+    cut_to(n, 16);
+    cut_to(o, 11);
+    int len;
+    switch (kind) {
+    case MA_FACE_TOOL_READ:
+        len = snprintf(out, cap, MA_FACE_GLYPH_EYE " %s: %s", n, o[0] != '\0' ? o : "unknown");
+        break;
+    case MA_FACE_TOOL_CONTROL:
+        len = snprintf(out, cap, MA_FACE_GLYPH_OK " %s -> %s", n, o[0] != '\0' ? o : "done");
+        break;
+    case MA_FACE_TOOL_BLOCKED:
+        len = snprintf(out, cap, MA_FACE_GLYPH_CLOSE " %s -> blocked", n);
+        break;
+    case MA_FACE_TOOL_FAILED:
+    default:
+        len = snprintf(out, cap, MA_FACE_GLYPH_CLOSE " %s -> failed", n);
+        break;
+    }
+    if (len < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)len < cap ? (size_t)len : cap - 1;
+}
+
+size_t ma_face_tool_overflow(unsigned total, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    if (total < 3) {
+        out[0] = '\0';
+        return 0;
+    }
+    int len = snprintf(out, cap, "+%u earlier", total - 1);
+    if (len < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)len < cap ? (size_t)len : cap - 1;
 }
 
 /* ---- touch recogniser ---- */
@@ -312,6 +467,18 @@ const char *ma_face_error_copy(int error_id)
         return "Microphone busy. Try again.";
     case MA_FACE_ERR_TOKEN_REJECTED:
         return "Home Assistant token rejected";
+    case MA_FACE_ERR_NO_BRAIN:
+        return "No fallback brain set. Open the device web page.";
+    case MA_FACE_ERR_AGENT_NO_KEY:
+        return "Agent has no API key. Add one in the web page.";
+    case MA_FACE_ERR_AGENT_KEY_REJECTED:
+        return "Agent key rejected. Update it in the web page.";
+    case MA_FACE_ERR_AGENT_UNREACHABLE:
+        return "Agent not reachable. Check the network.";
+    case MA_FACE_ERR_AGENT_TIMEOUT:
+        return "The agent took too long. Try again.";
+    case MA_FACE_ERR_HA_AI_FAILED:
+        return "HA AI did not answer. See Home Assistant logs.";
     default:
         return NULL;
     }

@@ -1,8 +1,8 @@
 # ma_voice: the pure turn logic (ma_voice_core.c, ma_router.c, plus the reply helper; host tested, no IDF header) and the
-# device shell (service task, audio path, HA sink, face glue; plan 02-10).
+# explicit voice-to-face map (pure, host tested) and the device shell (service task, audio path, HA sink, face glue; plan 02-10).
 # No idf_component.yml, so dependencies.lock stays honoured.
 idf_component_register(
-    SRCS "ma_voice_core.c" "ma_router.c" "ma_reply.c"
+    SRCS "ma_voice_core.c" "ma_router.c" "ma_reply.c" "ma_voice_map.c"
          "ma_voice_service.c" "ma_voice_audio.c" "ma_voice_sink_ha.c" "ma_voice_glue.c"
     INCLUDE_DIRS "include"
     REQUIRES ma_tone app_settings_service
