@@ -362,7 +362,11 @@ static bool send_core_text(const ma_ha_link_out_t *o)
         }
         scrub(token, sizeof(token));
     } else {
-        n = ma_ha_link_core_build(s_core, MA_LINK_CMD_PIPELINE_LIST, o->id, NULL, 0, msg, sizeof(msg));
+        /* After auth_ok the core asks for the pipelines; once UP it asks for the conversation
+         * agents (D-09), so the cache fills at every link-up. */
+        const ma_ha_link_cmd_t kind = o->send_kind == MA_LINK_SEND_AGENT_LIST ? MA_LINK_CMD_AGENT_LIST
+                                                                              : MA_LINK_CMD_PIPELINE_LIST;
+        n = ma_ha_link_core_build(s_core, kind, o->id, NULL, 0, msg, sizeof(msg));
     }
     int sent = -1;
     if (n > 0) {
@@ -634,13 +638,20 @@ void ma_ha_link_resume(void)
     (void)xQueueSend(s_q, &it, pdMS_TO_TICKS(500));
 }
 
-/* Reserve an id, build the text with the resolved pipeline, send it. */
-static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg, uint32_t *out_id)
+/* Reserve an id, build the text with the resolved pipeline, send it. agent_id and conv_id are
+ * used by MA_LINK_CMD_CONVERSATION_TO only. */
+static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg, const char *agent_id,
+                          const char *conv_id, uint32_t *out_id)
 {
     if (!s_started) {
         return ESP_ERR_INVALID_STATE;
     }
-    if ((kind == MA_LINK_CMD_CONVERSATION || kind == MA_LINK_CMD_RUN_TTS) && text == NULL) {
+    if ((kind == MA_LINK_CMD_CONVERSATION || kind == MA_LINK_CMD_RUN_TTS ||
+         kind == MA_LINK_CMD_CONVERSATION_TO) && text == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (kind == MA_LINK_CMD_CONVERSATION_TO &&
+        (text[0] == '\0' || agent_id == NULL || agent_id[0] == '\0')) {
         return ESP_ERR_INVALID_ARG;
     }
     esp_err_t rc = ESP_ERR_INVALID_STATE;
@@ -650,7 +661,9 @@ static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg,
         if (id == 0) {
             rc = ESP_ERR_NO_MEM;   /* the table of commands in flight is full */
         } else {
-            int n = ma_ha_link_core_build(s_core, kind, id, text, arg, s_tx, TX_CAP);
+            int n = kind == MA_LINK_CMD_CONVERSATION_TO
+                        ? ma_ha_link_core_build_conversation_to(s_core, id, text, agent_id, conv_id, s_tx, TX_CAP)
+                        : ma_ha_link_core_build(s_core, kind, id, text, arg, s_tx, TX_CAP);
             if (n <= 0) {
                 ma_ha_link_core_cmd_abort(s_core, id);
                 rc = ESP_ERR_INVALID_SIZE;
@@ -672,22 +685,53 @@ static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg,
 
 esp_err_t ma_ha_link_send_run_stt(uint32_t *out_id)
 {
-    return send_cmd(MA_LINK_CMD_RUN_STT, NULL, 0, out_id);
+    return send_cmd(MA_LINK_CMD_RUN_STT, NULL, 0, NULL, NULL, out_id);
 }
 
 esp_err_t ma_ha_link_send_conversation(const char *text, uint32_t *out_id)
 {
-    return send_cmd(MA_LINK_CMD_CONVERSATION, text, 0, out_id);
+    return send_cmd(MA_LINK_CMD_CONVERSATION, text, 0, NULL, NULL, out_id);
+}
+
+esp_err_t ma_ha_link_send_conversation_to(const char *text, const char *agent_id,
+                                          const char *conversation_id_or_null, uint32_t *out_id)
+{
+    return send_cmd(MA_LINK_CMD_CONVERSATION_TO, text, 0, agent_id, conversation_id_or_null, out_id);
+}
+
+esp_err_t ma_ha_link_auto_agent(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    if (!s_started) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t rc = ESP_ERR_NOT_FOUND;
+    xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+    const char *id = ma_ha_link_core_auto_agent(s_core);
+    if (id != NULL && id[0] != '\0') {
+        const size_t len = strlen(id);
+        if (len >= cap) {
+            rc = ESP_ERR_INVALID_SIZE;
+        } else {
+            memcpy(out, id, len + 1);
+            rc = ESP_OK;
+        }
+    }
+    xSemaphoreGiveRecursive(s_lock);
+    return rc;
 }
 
 esp_err_t ma_ha_link_send_run_tts(const char *text, uint32_t *out_id)
 {
-    return send_cmd(MA_LINK_CMD_RUN_TTS, text, 0, out_id);
+    return send_cmd(MA_LINK_CMD_RUN_TTS, text, 0, NULL, NULL, out_id);
 }
 
 esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id)
 {
-    return send_cmd(MA_LINK_CMD_UNSUBSCRIBE, NULL, subscription_id, NULL);
+    return send_cmd(MA_LINK_CMD_UNSUBSCRIBE, NULL, subscription_id, NULL, NULL, NULL);
 }
 
 static esp_err_t send_frame(size_t n)
