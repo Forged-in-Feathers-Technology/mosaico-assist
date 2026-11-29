@@ -6,6 +6,7 @@ host C compiler against a byte-for-byte copy of the locked cJSON (tools/ci/ma_ho
 only) and driven through tools/ci/ma_ha_tools_host/harness.c. No socket, no IDF header.
 """
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,10 @@ ROOT = HERE.parent.parent
 CJSON = HERE / "ma_host" / "cjson"
 HARNESS = HERE / "ma_ha_tools_host" / "harness.c"
 TOOLS = ROOT / "components" / "ma_ha_tools"
-SOURCES = [p for p in (TOOLS / "ma_ha_tools_gate.c", TOOLS / "ma_ha_tools_line.c") if p.exists()]
+SOURCES = [p for p in (TOOLS / "ma_ha_tools_gate.c", TOOLS / "ma_ha_tools_line.c",
+                       TOOLS / "ma_ha_tools_snapshot.c") if p.exists()]
+FIXTURE = ROOT / "spikes" / "04-mcp" / "fixtures" / "raw-http-tools_call-live-context.json"
+FIXTURE_ENTITIES = 147   # docs/evidence/phase3/probe/README.md: 147 entries in the user's home
 
 ALL_OFF = "0000"
 ALL_ON = "1111"
@@ -485,6 +489,196 @@ class BlockedAndFailedLines(LineCase):
         self.assertEqual(verdict, "BLOCKED")
         self.assertEqual(self.line("intent__HassTurnOn", {"name": "front door", "domain": "lock"}, verdict=verdict),
                          ("blocked", "front door", "blocked"))
+
+
+def fixture_text():
+    """The text block of the committed GetLiveContext answer: itself the JSON string {"result": "<text>"}."""
+    answer = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return answer["response"]["body"]["result"]["content"][0]["text"]
+
+
+def synthetic(entries):
+    """A GetLiveContext text from (name, domain, state, area) tuples, in the captured shape."""
+    out = ["Live Context: An overview of the areas and the devices in this smart home:"]
+    for name, domain, state, area in entries:
+        out.append("- names: %s\n  domain: %s\n  state: %s" % (name, domain, state))
+        if area:
+            out.append("  areas: %s" % area)
+        out.append("  attributes:\n    brightness: 3")
+    return "\n".join(out) + "\n"
+
+
+class SnapshotCase(HostCase):
+    counter = 0
+
+    def put(self, text):
+        SnapshotCase.counter += 1
+        path = Path(self.tmp.name) / ("snap%d.txt" % SnapshotCase.counter)
+        path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+        return path
+
+    def parse(self, text):
+        """(return, total, stored, [domains], overflow) of ma_ha_snapshot_parse."""
+        rc, total, stored, domains, overflow = self.run_bin("snap_parse", self.put(text)).rstrip("\n").split("\t")
+        return int(rc), int(total), int(stored), [d for d in domains.split(",") if d], overflow == "1"
+
+    def fmt(self, text, cap=3072):
+        out = self.run_bin("snap_format", self.put(text), cap)
+        head, _, body = out.partition("\n")
+        return int(head), body
+
+    def read_line(self, args, text):
+        rc, kind, name, outcome = self.run_bin("snap_read", args or "-", self.put(text)).rstrip("\n").split("\t")
+        return rc, kind, name, outcome
+
+
+class SnapshotParse(SnapshotCase):
+    """D-16: the captured GetLiveContext shape (plan 03-01) parses to name, area, domain, state."""
+
+    def test_the_committed_fixture_parses_to_the_recorded_entity_count(self):
+        text = fixture_text()
+        rc, total, stored, domains, overflow = self.parse(text)
+        self.assertEqual((rc, total, stored, overflow), (FIXTURE_ENTITIES, FIXTURE_ENTITIES, FIXTURE_ENTITIES, False))
+        self.assertEqual(text.count("- names:"), FIXTURE_ENTITIES)
+
+    def test_every_fixture_entity_has_a_domain_and_the_domain_set_is_the_text_s(self):
+        text = fixture_text()
+        inner = json.loads(text)["result"]
+        in_text = re.findall(r"^  domain: (\S+)$", inner, re.M)
+        self.assertEqual(len(in_text), FIXTURE_ENTITIES)
+        domains = self.parse(text)[3]
+        self.assertEqual(sorted(domains), sorted(set(in_text)))
+        self.assertEqual(len(domains), len(set(domains)))
+
+    def test_the_bare_text_and_the_wrapper_parse_alike(self):
+        text = fixture_text()
+        bare = json.loads(text)["result"]
+        self.assertEqual(self.parse(bare), self.parse(text))
+
+    def test_empty_and_non_matching_texts_give_zero_entities(self):
+        for text in ("", "   ", "garbage", "Live Context: An overview of the areas and the devices in this smart home:\n",
+                     "{}", '{"result": 5}', '{"result": ""}', '{"success": true}', "{", "[]",
+                     "- names:\n", "- names: Only a name\n  state: on\n", "- domain: light\n  state: on\n"):
+            rc, total, stored, domains, _ = self.parse(text)
+            self.assertEqual((rc, total, stored, domains), (0, 0, 0, []), repr(text))
+
+    def test_an_entry_without_a_name_or_a_plain_domain_is_skipped_whole(self):
+        text = synthetic([("A", "light", "on", "")]) + "- names: B\n  domain: Bad Domain!\n  state: on\n" \
+            + "- names: C\n  domain: x23456789012345678901234567890\n  state: on\n" \
+            + synthetic([("D", "lock", "locked", "Hall")]).split("\n", 1)[1]
+        rc, total, stored, domains, _ = self.parse(text)
+        self.assertEqual((total, stored, domains), (2, 2, ["light", "lock"]))
+
+    def test_quotes_crlf_and_value_placeholders(self):
+        text = ("Live Context: x\r\n- names: 'It''s here'\r\n  domain: Light\r\n  state: 'on'\r\n  areas: \"Back room\"\r\n"
+                "- names: Sensor\r\n  domain: sensor\r\n  state: [[value]]\r\n")
+        self.assertEqual(self.parse(text)[1:4], (2, 2, ["light", "sensor"]))
+        length, out = self.fmt(text)
+        self.assertEqual(out, "light: It's here (Back room) = on\nsensor: Sensor = [[value]]\n")
+        self.assertEqual(length, len(out.encode()))
+
+    def test_more_entries_than_the_store_hold_still_feed_the_domain_set(self):
+        entries = [("Light %d" % i, "light", "on", "") for i in range(600)] + [("Front", "lock", "locked", "")]
+        rc, total, stored, domains, overflow = self.parse(synthetic(entries))
+        self.assertEqual((rc, total, stored, overflow), (601, 601, 512, False))
+        self.assertIn("lock", domains)
+
+    def test_more_distinct_domains_than_the_set_holds_is_flagged(self):
+        entries = [("N%d" % i, "dom%d" % i, "on", "") for i in range(60)]
+        rc, total, stored, domains, overflow = self.parse(synthetic(entries))
+        self.assertEqual((total, len(domains), overflow), (60, 48, True))
+
+    def test_names_are_cut_on_a_code_point_boundary(self):
+        text = synthetic([("\u00e9" * 60, "light", "on", "\u00e9" * 40)])
+        length, out = self.fmt(text)
+        out.encode("utf-8").decode("utf-8")   # no split sequence
+        self.assertTrue(out.startswith("light: " + "\u00e9" * 19 + " ("), out)
+
+
+class SnapshotFormat(SnapshotCase):
+    def test_the_fixture_fits_with_a_trailer_and_whole_entries_only(self):
+        length, out = self.fmt(fixture_text(), 3072)
+        self.assertLessEqual(length, 3071)
+        self.assertEqual(length, len(out.encode()))
+        lines = out.rstrip("\n").split("\n")
+        self.assertRegex(lines[-1], r"^\+\d+ more, use GetLiveContext$")
+        for line in lines[:-1]:
+            self.assertRegex(line, r"^[a-z_0-9]+: .+ = .+$")
+        self.assertEqual(int(lines[-1].split()[0][1:]), FIXTURE_ENTITIES - (len(lines) - 1))
+
+    def test_everything_that_fits_has_no_trailer(self):
+        length, out = self.fmt(synthetic([("Lamp", "light", "on", "Hall"), ("Fan", "switch", "off", "")]))
+        self.assertEqual(out, "light: Lamp (Hall) = on\nswitch: Fan = off\n")
+        self.assertEqual(length, len(out))
+
+    def test_forty_long_entities_stay_within_3072_bytes_with_the_trailer(self):
+        entries = [("N" * 39 + str(i % 10), "light", "on", "A" * 23) for i in range(40)]
+        length, out = self.fmt(synthetic(entries), 3072)
+        self.assertLessEqual(length, 3071)
+        lines = out.rstrip("\n").split("\n")
+        self.assertRegex(lines[-1], r"^\+\d+ more, use GetLiveContext$")
+        self.assertEqual(int(lines[-1].split()[0][1:]) + len(lines) - 1, 40)
+
+    def test_locks_alarm_panels_and_covers_come_first(self):
+        entries = [("Lamp", "light", "on", ""), ("Plug", "switch", "off", ""), ("Garage", "cover", "closed", ""),
+                   ("Panel", "alarm_control_panel", "disarmed", ""), ("Door", "lock", "locked", ""),
+                   ("Lamp 2", "light", "off", ""), ("Door 2", "lock", "unlocked", "")]
+        _, out = self.fmt(synthetic(entries))
+        self.assertEqual([line.split(":")[0] for line in out.splitlines()],
+                         ["lock", "lock", "alarm_control_panel", "cover", "light", "switch", "light"])
+
+    def test_priority_entries_survive_a_tight_cap(self):
+        entries = [("L%d" % i, "light", "on", "") for i in range(30)] + [("Front door", "lock", "locked", "")]
+        _, out = self.fmt(synthetic(entries), 200)
+        self.assertTrue(out.startswith("lock: Front door = locked\n"), out)
+        self.assertRegex(out.rstrip("\n").split("\n")[-1], r"^\+\d+ more, use GetLiveContext$")
+        self.assertLessEqual(len(out.encode()), 199)
+
+    def test_an_empty_snapshot_formats_to_nothing(self):
+        self.assertEqual(self.fmt("")[0], 0)
+
+    def test_the_entries_the_store_dropped_count_into_the_trailer(self):
+        entries = [("Light %d" % i, "light", "on", "") for i in range(600)]
+        _, out = self.fmt(synthetic(entries), 3072)
+        lines = out.rstrip("\n").split("\n")
+        self.assertEqual(int(lines[-1].split()[0][1:]) + len(lines) - 1, 600)
+
+    def test_a_cap_that_is_too_small_is_refused(self):
+        self.assertEqual(self.fmt("", 10)[0], -1)
+
+
+class ReadLines(SnapshotCase):
+    """UI-03, Open Q6: one entity gives name: state, several give filter: N found."""
+
+    def test_one_entity_gives_its_name_and_state(self):
+        text = synthetic([("Name 1", "lock", "locked", "Hall")])
+        self.assertEqual(self.read_line('{"name":"front"}', text), ("1", "read", "Name 1", "locked"))
+        self.assertEqual(self.read_line(None, json.dumps({"result": text})), ("1", "read", "Name 1", "locked"))
+
+    def test_several_entities_give_the_filter_and_the_count(self):
+        text = synthetic([("A", "light", "on", ""), ("B", "light", "off", ""), ("C", "light", "on", "")])
+        self.assertEqual(self.read_line('{"domain":"light"}', text), ("1", "read", "light", "3 found"))
+        self.assertEqual(self.read_line('{"domain":["light","switch"]}', text), ("1", "read", "light", "3 found"))
+        self.assertEqual(self.read_line('{"area":"Kitchen","domain":"light"}', text), ("1", "read", "Kitchen", "3 found"))
+        self.assertEqual(self.read_line('{"name":"lamp"}', text), ("1", "read", "lamp", "3 found"))
+        self.assertEqual(self.read_line("{}", text), ("1", "read", "devices", "3 found"))
+        self.assertEqual(self.read_line(None, text), ("1", "read", "devices", "3 found"))
+
+    def test_zero_entities_give_none_found(self):
+        self.assertEqual(self.read_line('{"domain":"light"}', "Live Context: nothing\n"),
+                         ("1", "read", "light", "none found"))
+        self.assertEqual(self.read_line("{}", ""), ("1", "read", "devices", "none found"))
+
+    def test_the_fixture_gives_a_count_line(self):
+        self.assertEqual(self.read_line("{}", fixture_text()), ("1", "read", "devices", "%d found" % FIXTURE_ENTITIES))
+
+    def test_a_long_filter_is_cut_and_control_bytes_are_blanked(self):
+        text = synthetic([("A", "light", "on", ""), ("B", "light", "on", "")])
+        _, _, name, outcome = self.read_line(json.dumps({"name": "x\ny" + "\u00e9" * 40}), text)
+        self.assertEqual(outcome, "2 found")
+        self.assertTrue(name.startswith("x y"))
+        self.assertLessEqual(len(name.encode()), 47)
+        name.encode("utf-8").decode("utf-8")
 
 
 if __name__ == "__main__":

@@ -11,12 +11,14 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ma_ha_cfg.h"
 #include "ma_ha_mcp_client.h"
 #include "ma_ha_tools.h"
 #include "ma_ha_tools_gate.h"
 #include "ma_ha_tools_line.h"
+#include "ma_ha_tools_snapshot.h"
 #include "ma_memprobe.h"
 
 #define TAG "ma_ha_tools"
@@ -137,15 +139,6 @@ static void blocked_sentence(const char *domain, char *out, size_t cap)
     }
     snprintf(out, cap, "Blocked: %s %s not enabled on this device.", words,
              strcmp(words, "that action") == 0 ? "is" : "are");
-}
-
-/* ---- the snapshot's domain set (filled by the snapshot code) ------------------------------- */
-
-static size_t gate_domains(const char **out, size_t max)
-{
-    (void)out;
-    (void)max;
-    return 0;
 }
 
 /* ---- the tool list of the request ------------------------------------------------------------ */
@@ -361,6 +354,133 @@ static const char *result_text(const cJSON *root, bool *is_error, bool *rpc_erro
     return NULL;
 }
 
+/* ---- the entity snapshot ----------------------------------------------------------------- */
+
+#define SNAP_TTL_MS    300000   /* a snapshot older than this is fetched again */
+#define SNAP_RETRY_MS  30000    /* after a failed fetch, no new try before this */
+#define SNAP_OUT_MAX   3072
+#define LIVE_TOOL      "homeassistant__GetLiveContext"
+#define GATE_DOMAINS   MA_HA_SNAP_MAX_DOMAINS
+
+static EXT_RAM_BSS_ATTR ma_ha_snapshot_t s_snap;   /* about 56 KB, in PSRAM */
+static bool s_snap_ok_valid;
+static int64_t s_snap_ok_ms;
+static bool s_snap_fail_valid;
+static int64_t s_snap_fail_ms;
+static SemaphoreHandle_t s_snap_mu;
+static StaticSemaphore_t s_snap_mu_storage;
+static portMUX_TYPE s_snap_mu_init = portMUX_INITIALIZER_UNLOCKED;
+
+static int64_t now64(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+static bool snap_lock(void)
+{
+    if (s_snap_mu == NULL) {
+        portENTER_CRITICAL(&s_snap_mu_init);
+        if (s_snap_mu == NULL) {
+            s_snap_mu = xSemaphoreCreateMutexStatic(&s_snap_mu_storage);
+        }
+        portEXIT_CRITICAL(&s_snap_mu_init);
+    }
+    return s_snap_mu != NULL && xSemaphoreTake(s_snap_mu, pdMS_TO_TICKS(20000)) == pdTRUE;
+}
+
+static void snap_unlock(void)
+{
+    xSemaphoreGive(s_snap_mu);
+}
+
+/* Fetch GetLiveContext and rebuild the snapshot (lock held). A failed fetch keeps the old content:
+ * its domain set can only be smaller than the home's, which blocks more, never less. */
+static void snap_refresh_locked(void)
+{
+    const uint32_t t0 = now_ms();
+    char *body = NULL;
+    size_t blen = 0;
+    int parsed = -1;
+    esp_err_t err = ma_ha_mcp_open();
+    if (err == ESP_OK) {
+        err = ma_ha_mcp_call(LIVE_TOOL, "{}", &body, &blen);
+    }
+    if (err == ESP_OK) {
+        cJSON *root = cJSON_Parse(body);
+        bool is_error = false;
+        bool rpc_error = false;
+        const char *text = root != NULL ? result_text(root, &is_error, &rpc_error) : NULL;
+        if (text != NULL && !is_error && !rpc_error) {
+            parsed = ma_ha_snapshot_parse(text, strlen(text), &s_snap);
+        }
+        cJSON_Delete(root);
+    }
+    free(body);
+    const int64_t now = now64();
+    if (parsed >= 0) {
+        s_snap_ok_valid = true;
+        s_snap_ok_ms = now;
+        s_snap_fail_valid = false;
+    } else {
+        s_snap_fail_valid = true;
+        s_snap_fail_ms = now;
+    }
+    ESP_LOGI(TAG, "MASNAP refresh=%s entries=%d domains=%u http=%d ms=%u", parsed >= 0 ? "ok" : "failed",
+             parsed, (unsigned)s_snap.n_domains, ma_ha_mcp_last_status(), (unsigned)(now_ms() - t0));
+}
+
+static void snap_ensure_locked(void)
+{
+    const int64_t now = now64();
+    if (s_snap_ok_valid && now - s_snap_ok_ms <= SNAP_TTL_MS) {
+        return;
+    }
+    if (s_snap_fail_valid && now - s_snap_fail_ms < SNAP_RETRY_MS) {
+        return;
+    }
+    snap_refresh_locked();
+}
+
+/* Copy the domain set for the gate into blob (GATE_DOMAINS x MA_HA_SNAP_DOMAIN_CAP bytes) and point
+ * ptrs at it. Refreshes a stale snapshot first. A set that overflowed is as good as none: the gate
+ * then fails closed. */
+static size_t gate_domains(char *blob, const char **ptrs)
+{
+    size_t n = 0;
+    if (!snap_lock()) {
+        return 0;
+    }
+    snap_ensure_locked();
+    if (!s_snap.domains_overflow) {
+        for (; n < s_snap.n_domains && n < GATE_DOMAINS; n++) {
+            memcpy(blob + n * MA_HA_SNAP_DOMAIN_CAP, s_snap.domains[n], MA_HA_SNAP_DOMAIN_CAP);
+            ptrs[n] = blob + n * MA_HA_SNAP_DOMAIN_CAP;
+        }
+    }
+    snap_unlock();
+    return n;
+}
+
+esp_err_t ma_ha_tools_snapshot_copy(char *out, size_t cap)
+{
+    if (out == NULL || cap < 64) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    out[0] = '\0';
+    if (!snap_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
+    snap_ensure_locked();
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    if (s_snap_ok_valid && now64() - s_snap_ok_ms <= SNAP_TTL_MS && s_snap.total > 0) {
+        if (ma_ha_snapshot_format(&s_snap, out, cap < SNAP_OUT_MAX ? cap : SNAP_OUT_MAX) > 0) {
+            ret = ESP_OK;
+        }
+    }
+    snap_unlock();
+    return ret;
+}
+
 static esp_err_t call_execute(const char *input_json, const claw_cap_call_context_t *ctx, char *output,
                               size_t output_size)
 {
@@ -376,6 +496,7 @@ static esp_err_t call_execute(const char *input_json, const claw_cap_call_contex
     size_t out_len = 0;
     char *args_json = NULL;
     char *out_args = NULL;
+    char *dom_blob = NULL;
     char *body = NULL;
     cJSON *in = NULL;
     cJSON *answer = NULL;
@@ -435,8 +556,9 @@ static esp_err_t call_execute(const char *input_json, const claw_cap_call_contex
             flags.allow_covers = view.allow_covers;
             flags.allow_scripts = view.allow_scripts;
         }
-        const char *domains[48];
-        const size_t n_domains = gate_domains(domains, sizeof(domains) / sizeof(domains[0]));
+        const char *domains[GATE_DOMAINS];
+        dom_blob = calloc(GATE_DOMAINS, MA_HA_SNAP_DOMAIN_CAP);
+        const size_t n_domains = dom_blob != NULL ? gate_domains(dom_blob, domains) : 0;
         const size_t out_cap = strlen(args_json) + ARGS_SLACK;
         out_args = calloc(1, out_cap);
         if (out_args == NULL) {
@@ -501,12 +623,16 @@ static esp_err_t call_execute(const char *input_json, const claw_cap_call_contex
             goto done;
         }
         if (verdict == MA_HA_GATE_READ) {
-            line.kind = MA_HA_LINE_READ;
-            have_line = true;
-            /* The read line is composed by the snapshot code (Task 2); until then the tool name. */
-            const char *sep = strstr(name, "__");
-            strlcpy(line.name, sep != NULL ? sep + 2 : name, sizeof(line.name));
-            strlcpy(line.outcome, "done", sizeof(line.outcome));
+            have_line = text != NULL && strstr(name, "GetLiveContext") != NULL &&
+                        ma_ha_snapshot_read_line(out_args, text, &line);
+            if (!have_line) {
+                /* another read tool: its intent part names the line */
+                line.kind = MA_HA_LINE_READ;
+                have_line = true;
+                const char *sep = strstr(name, "__");
+                strlcpy(line.name, sep != NULL ? sep + 2 : name, sizeof(line.name));
+                strlcpy(line.outcome, "done", sizeof(line.outcome));
+            }
         } else {
             have_line = ma_ha_line_describe(name, out_args, MA_HA_GATE_OK, true, body, &line);
         }
@@ -533,6 +659,7 @@ done:
     cJSON_Delete(in);
     free(body);
     free(out_args);
+    free(dom_blob);
     free(args_json);
     return ret;
 }
@@ -585,12 +712,4 @@ void ma_ha_tools_request_end(void)
 {
     s_stale = true;
     ma_ha_mcp_close();
-}
-
-esp_err_t ma_ha_tools_snapshot_copy(char *out, size_t cap)
-{
-    if (out != NULL && cap > 0) {
-        out[0] = '\0';
-    }
-    return ESP_ERR_NOT_FOUND;   /* the snapshot arrives with Task 2 */
 }
