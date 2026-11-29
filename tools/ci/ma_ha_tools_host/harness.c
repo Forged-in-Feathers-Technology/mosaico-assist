@@ -6,6 +6,8 @@
  *        property, 0 = none; "-" is empty). SNAPSHOT is a comma list of domains ("-" is empty).
  *        BITS is four digits: locks, alarm, covers, scripts (1 = on). CAP is the out_args size.
  *        Prints: VERDICT <TAB> out_args <TAB> blocked_domain
+ *   off_for DOMAIN BITS
+ *        ma_ha_gate_switch_off_for: prints 1 or 0
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -79,8 +81,21 @@ static int cmd_gate(int argc, char **argv)
     return 0;
 }
 
+static int cmd_off_for(int argc, char **argv)
+{
+    if (argc != 4) {
+        return 2;
+    }
+    ma_ha_gate_flags_t flags = {argv[3][0] == '1', argv[3][1] == '1', argv[3][2] == '1', argv[3][3] == '1'};
+    printf("%d\n", ma_ha_gate_switch_off_for(argv[2], &flags) ? 1 : 0);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "off_for") == 0) {
+        return cmd_off_for(argc, argv);
+    }
     if (argc >= 2 && strcmp(argv[1], "gate") == 0) {
         return cmd_gate(argc, argv);
     }
