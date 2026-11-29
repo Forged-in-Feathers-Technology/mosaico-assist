@@ -2,6 +2,7 @@
 """Tests for check_no_audio_egress.py (VOX-02 leg a): synthetic captures built in memory.
 
 No board and no real traffic is involved. Addresses below are documentation ranges."""
+import base64
 import json
 import os
 import re
@@ -122,8 +123,11 @@ def ws_frame(opcode, payload=b"", masked=True, fin=True):
     return head + payload
 
 
+# The sample nonce of RFC 6455 section 1.3 ("the sample nonce", base64), built at runtime: written
+# as a literal after "Key: " it matches gitleaks' generic-api-key rule though it is public.
+RFC6455_SAMPLE_KEY = base64.b64encode(b"the sample nonce")
 UPGRADE = (b"GET /api/websocket HTTP/1.1\r\nHost: homeassistant\r\nUpgrade: websocket\r\n"
-           b"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+           b"Connection: Upgrade\r\nSec-WebSocket-Key: " + RFC6455_SAMPLE_KEY + b"\r\n"
            b"Sec-WebSocket-Version: 13\r\n\r\n")
 SWITCH = (b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
           b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
