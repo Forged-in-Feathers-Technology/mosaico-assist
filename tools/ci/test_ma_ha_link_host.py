@@ -93,16 +93,23 @@ def user_result(admin, ident=1):
             "result": {"id": "u1", "name": "Voice", "is_owner": False, "is_admin": admin}}
 
 
+def agents_result(agents, ident=3):
+    return {"id": ident, "type": "result", "success": True,
+            "result": {"agents": [{"id": a, "name": n, "supported_languages": "*"} for a, n in agents]}}
+
+
+AGENTS = agents_result([("conversation.home_assistant", "Home Assistant"), ("conversation.claude", "Claude"),
+                        ("conversation.openai", "ChatGPT")])
 AUTH_REQUIRED = {"type": "auth_required", "ha_version": "2026.11.3"}
 AUTH_OK = {"type": "auth_ok", "ha_version": "2026.11.3"}
 GOOD_LIST = list_result([entry("p1", "Home Assistant"), entry("p2", "Second"), entry("p3", "Dritte")])
 
 
 class SuccessfulRun(HostCase):
-    def happy(self, admin=False, entries=None):
+    def happy(self, admin=False, entries=None, agents=AGENTS):
         entries = entries if entries is not None else GOOD_LIST
         return self.script(["init 0", "pre 10 200 1", ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(admin)),
-                            ws(entries)])
+                            ws(entries), ws(agents)])
 
     def test_a_good_run_ends_ok_with_three_pipelines_and_the_preferred_id(self):
         rows, _ = self.happy()
@@ -113,15 +120,40 @@ class SuccessfulRun(HostCase):
         self.assertEqual([done["p0"], done["p1"], done["p2"]],
                          ["p1|Home Assistant", "p2|Second", "p3|Dritte"])
 
+    def test_a_good_run_returns_the_agents_in_home_assistants_order_without_the_built_in_one(self):
+        done = self.happy()[0][-1]
+        self.assertEqual((done["cause"], done["ok"], done["agents_ok"], done["an"], done["trunc"]),
+                         ("ok", "1", "1", "2", "0"))
+        self.assertEqual([done["a0"], done["a1"]], ["conversation.claude|Claude", "conversation.openai|ChatGPT"])
+
+    def test_at_most_eight_agents_are_returned_and_the_ninth_is_flagged(self):
+        many = agents_result([("conversation.a%d" % i, "A%d" % i) for i in range(10)])
+        done = self.happy(agents=many)[0][-1]
+        self.assertEqual((done["agents_ok"], done["an"], done["trunc"], done["a0"], done["a7"]),
+                         ("1", "8", "1", "conversation.a0|A0", "conversation.a7|A7"))
+
+    def test_the_agent_list_is_asked_in_the_language_of_the_preferred_pipeline(self):
+        second = dict(entry("p2", "Second"), language="de")
+        rows, _ = self.happy(entries=list_result([entry("p1", "Home Assistant"), second], preferred="p2"))
+        self.assertEqual(json.loads(rows[5]["text"])["language"], "de")
+
+    def test_with_no_pipeline_the_agent_list_is_asked_without_a_language(self):
+        rows, _ = self.happy(entries=list_result([], ""))
+        self.assertEqual(json.loads(rows[5]["text"]), {"id": 3, "type": "conversation/agent/list"})
+        self.assertEqual((rows[-1]["cause"], rows[-1]["ok"], rows[-1]["agents_ok"]), ("no_pipeline", "1", "1"))
+
     def test_the_machine_asks_for_auth_then_current_user_then_the_list_in_order(self):
         rows, _ = self.happy()
         self.assertEqual([r["act"] for r in rows],
-                         ["init", "open_ws", "send", "send", "send", "done"])
+                         ["init", "open_ws", "send", "send", "send", "send", "done"])
         self.assertEqual(rows[2]["kind"], "auth")
         self.assertEqual((rows[3]["kind"], rows[3]["id"]), ("current_user", "1"))
         self.assertEqual(json.loads(rows[3]["text"]), {"id": 1, "type": "auth/current_user"})
         self.assertEqual((rows[4]["kind"], rows[4]["id"]), ("pipeline_list", "2"))
         self.assertEqual(json.loads(rows[4]["text"]), {"id": 2, "type": "assist_pipeline/pipeline/list"})
+        self.assertEqual((rows[5]["kind"], rows[5]["id"]), ("agent_list", "3"))
+        self.assertEqual(json.loads(rows[5]["text"]),
+                         {"id": 3, "type": "conversation/agent/list", "language": "en"})
 
     def test_the_token_is_in_no_output_line(self):
         _, raw = self.happy()
@@ -170,19 +202,20 @@ class WebSocketFailures(HostCase):
                          ("send", "done", "auth_invalid", "0"))
 
     def test_an_admin_token_is_ok_with_the_warning_and_still_lists_the_pipelines(self):
-        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(True)), ws(GOOD_LIST))
-        self.assertEqual([r["act"] for r in rows], ["send", "send", "send", "done"])
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(True)), ws(GOOD_LIST), ws(AGENTS))
+        self.assertEqual([r["act"] for r in rows], ["send", "send", "send", "send", "done"])
         done = rows[-1]
         self.assertEqual((done["cause"], done["ok"], done["admin"], done["n"], done["preferred"]),
                          ("ok", "1", "1", "3", "p1"))
 
     def test_zero_pipelines_is_ok_true_with_cause_no_pipeline(self):
-        done = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(list_result([], "")))[-1]
+        done = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(list_result([], "")),
+                           ws(AGENTS))[-1]
         self.assertEqual((done["act"], done["cause"], done["ok"], done["n"]), ("done", "no_pipeline", "1", "0"))
 
     def test_a_failed_current_user_reads_as_non_admin_and_the_run_goes_on(self):
         bad = {"id": 1, "type": "result", "success": False, "error": {"code": "unknown_error", "message": "x"}}
-        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(bad), ws(GOOD_LIST))
+        rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(bad), ws(GOOD_LIST), ws(AGENTS))
         self.assertEqual((rows[-1]["cause"], rows[-1]["admin"]), ("ok", "0"))
 
     def test_an_unrelated_message_while_waiting_is_ignored(self):
@@ -199,6 +232,70 @@ class WebSocketFailures(HostCase):
         bad = {"id": 2, "type": "result", "success": False, "error": {"code": "unauthorized", "message": "x"}}
         rows = self.run_to(ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(bad))
         self.assertEqual((rows[-1]["act"], rows[-1]["cause"], rows[-1]["ok"]), ("done", "not_ha", "0"))
+        self.assertNotIn("agent_list", [r.get("kind") for r in rows])   # never asked after a failed list
+
+    def test_a_test_that_fails_before_the_pipeline_list_never_asks_for_agents(self):
+        for tail in ([ws(AUTH_REQUIRED), ws({"type": "auth_invalid", "message": "x"})],
+                     [ws(AUTH_REQUIRED), ws(AUTH_OK), "tr 50 0 0 0 0 0"],
+                     [ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), "tick 10001"]):
+            rows = self.run_to(*tail)
+            self.assertNotIn("agent_list", [r.get("kind") for r in rows], tail)
+            self.assertEqual(rows[-1]["act"], "done")
+
+
+class AgentStep(HostCase):
+    """The agent list is best effort: it never changes cause or ok of a good test."""
+    TO_LIST = ["init 0", "pre 10 200 1", ws(AUTH_REQUIRED), ws(AUTH_OK), ws(user_result(False)), ws(GOOD_LIST)]
+
+    def after(self, *tail):
+        rows, _ = self.script([*self.TO_LIST, *tail])
+        return rows[len(self.TO_LIST):], rows[len(self.TO_LIST) - 1]
+
+    def assert_good_without_agents(self, row):
+        self.assertEqual((row["act"], row["cause"], row["ok"], row["http"], row["n"], row["preferred"]),
+                         ("done", "ok", "1", "200", "3", "p1"))
+        self.assertEqual((row["agents_ok"], row["an"]), ("0", "0"))
+        self.assertNotIn("a0", row)
+
+    def test_the_list_answer_alone_does_not_finish_the_test(self):
+        _, sent = self.after()
+        self.assertEqual((sent["act"], sent["kind"], sent["id"]), ("send", "agent_list", "3"))
+
+    def test_an_error_answer_keeps_cause_and_ok_and_leaves_agents_empty(self):
+        bad = {"id": 3, "type": "result", "success": False, "error": {"code": "unauthorized", "message": "x"}}
+        rows, _ = self.after(ws(bad))
+        self.assert_good_without_agents(rows[0])
+
+    def test_a_malformed_answer_keeps_cause_and_ok(self):
+        rows, _ = self.after(ws({"id": 3, "type": "result", "success": True, "result": {"agents": "nope"}}))
+        self.assert_good_without_agents(rows[0])
+
+    def test_silence_ends_the_step_after_three_seconds_with_the_list_cause(self):
+        rows, _ = self.after("tick 3100", "tick 3101")      # the list answered at t=100
+        self.assertEqual(rows[0]["act"], "none")
+        self.assert_good_without_agents(rows[1])
+
+    def test_the_budget_running_out_in_the_agent_step_is_not_a_timeout(self):
+        rows, _ = self.after("tick 10001")
+        self.assert_good_without_agents(rows[0])
+
+    def test_the_connection_dropping_in_the_agent_step_keeps_the_good_result(self):
+        rows, _ = self.after("tr 5000 0 0 0 0 0")
+        self.assert_good_without_agents(rows[0])
+
+    def test_a_late_agent_answer_after_the_step_deadline_is_not_used(self):
+        rows, _ = self.after(ws(AGENTS, 3500))
+        self.assert_good_without_agents(rows[0])
+
+    def test_another_message_while_waiting_for_agents_is_ignored(self):
+        event = {"id": 9, "type": "event", "event": {"type": "other"}}
+        rows, _ = self.after(ws(event), ws(user_result(False)), ws(AGENTS))
+        self.assertEqual([r["act"] for r in rows], ["none", "none", "done"])
+        self.assertEqual((rows[2]["agents_ok"], rows[2]["an"]), ("1", "2"))
+
+    def test_nothing_happens_after_the_agent_step_is_done(self):
+        rows, _ = self.after(ws(AGENTS), ws(AGENTS), "tick 99999")
+        self.assertEqual([r["act"] for r in rows], ["done", "none", "none"])
 
 
 class TransportFailures(HostCase):

@@ -62,6 +62,21 @@ void ma_ha_test_init(ma_ha_test_t *t, uint32_t now_ms)
     t->result.state = MA_HA_TEST_RUNNING;
 }
 
+const char *ma_ha_test_agent_language(const ma_ha_test_t *t)
+{
+    if (t == NULL) {
+        return NULL;
+    }
+    const ma_ha_pipeline_list_t *l = &t->result.list;
+    for (size_t i = 0; i < l->count; i++) {
+        if (l->preferred[0] != '\0' && strcmp(l->pipelines[i].id, l->preferred) == 0 &&
+            l->pipelines[i].language[0] != '\0') {
+            return l->pipelines[i].language;
+        }
+    }
+    return (l->count > 0 && l->pipelines[0].language[0] != '\0') ? l->pipelines[0].language : NULL;
+}
+
 static void finish(ma_ha_test_t *t, const ma_ha_cause_in_t *in, ma_ha_test_output_t *out)
 {
     ma_ha_cause_t cause = ma_ha_cause_from(in);
@@ -146,10 +161,38 @@ static void on_transport(ma_ha_test_t *t, const ma_ha_test_input_t *in, ma_ha_te
     finish(t, &ci, out);
 }
 
+/* End the agent step: the test finishes with what the pipeline list concluded, whatever happened to
+ * the agent list (D-11). agents_ok is set only by the answer that parsed. */
+static void finish_agents(ma_ha_test_t *t, ma_ha_test_output_t *out)
+{
+    finish(t, &t->list_ci, out);
+}
+
+static void on_agents_text(ma_ha_test_t *t, const ma_ha_test_input_t *in, ma_ha_test_output_t *out)
+{
+    /* Only the answer to our request counts; anything else (events, odd text) is ignored here and
+     * the step ends by its own deadline. */
+    if (ma_ha_parse(in->text, in->len, &t->msg) != 0 || t->msg.kind != MA_HA_MSG_RESULT ||
+        t->msg.id != MA_HA_TEST_ID_AGENTS) {
+        return;
+    }
+    if (ma_ha_parse_agent_list(in->text, in->len, &t->result.agents) == 0) {
+        t->result.agents_ok = true;
+    } else {
+        memset(&t->result.agents, 0, sizeof(t->result.agents));
+        t->result.agents_ok = false;
+    }
+    finish_agents(t, out);
+}
+
 static void on_text(ma_ha_test_t *t, const ma_ha_test_input_t *in, ma_ha_test_output_t *out)
 {
     if (t->phase == MA_HA_TEST_PH_PREFLIGHT) {
         return;   /* no WebSocket exists yet */
+    }
+    if (t->phase == MA_HA_TEST_PH_WAIT_AGENTS) {
+        on_agents_text(t, in, out);
+        return;
     }
     if (ma_ha_parse(in->text, in->len, &t->msg) != 0) {
         finish_not_ha(t, out);   /* it does not speak the Home Assistant protocol */
@@ -193,11 +236,14 @@ static void on_text(ma_ha_test_t *t, const ma_ha_test_input_t *in, ma_ha_test_ou
                 finish_not_ha(t, out);
                 return;
             }
-            ma_ha_cause_in_t ci;
-            memset(&ci, 0, sizeof(ci));
-            ci.stage = t->result.list.count == 0 ? MA_HA_STAGE_NO_PIPELINE : MA_HA_STAGE_DONE;
-            ci.http_status = t->result.http_status;
-            finish(t, &ci, out);
+            /* The pipeline list decides cause and ok. The agent list is asked next (D-11) and can
+             * only add agents: its cause input is kept and used when that step ends. */
+            memset(&t->list_ci, 0, sizeof(t->list_ci));
+            t->list_ci.stage = t->result.list.count == 0 ? MA_HA_STAGE_NO_PIPELINE : MA_HA_STAGE_DONE;
+            t->list_ci.http_status = t->result.http_status;
+            t->agents_ms = in->now_ms;
+            t->phase = MA_HA_TEST_PH_WAIT_AGENTS;
+            send_next(out, MA_HA_TEST_SEND_AGENT_LIST, MA_HA_TEST_ID_AGENTS);
         }
         break;
     default:
@@ -213,6 +259,15 @@ void ma_ha_test_step(ma_ha_test_t *t, const ma_ha_test_input_t *in, ma_ha_test_o
     memset(out, 0, sizeof(*out));
     out->act = MA_HA_TEST_ACT_NONE;
     if (t == NULL || in == NULL || t->phase == MA_HA_TEST_PH_DONE) {
+        return;
+    }
+    /* The agent step is best effort: its deadline, the budget running out or the connection
+     * dropping end the test with the pipeline list's cause (D-11), never as a timeout or an error. */
+    if (t->phase == MA_HA_TEST_PH_WAIT_AGENTS &&
+        ((uint32_t)(in->now_ms - t->agents_ms) > MA_HA_TEST_AGENTS_MS ||
+         (uint32_t)(in->now_ms - t->start_ms) > MA_HA_TEST_BUDGET_MS ||
+         in->kind == MA_HA_TEST_IN_TRANSPORT)) {
+        finish_agents(t, out);
         return;
     }
     /* The budget covers the whole run; unsigned subtraction survives a wrapped clock. */

@@ -313,6 +313,10 @@ static int send_kind(session_t *s, const ma_ha_test_output_t *o, uint32_t budget
     case MA_HA_TEST_SEND_PIPELINE_LIST:
         n = ma_ha_build_pipeline_list(msg, SMALL_MSG_CAP, o->send_id);
         break;
+    case MA_HA_TEST_SEND_AGENT_LIST:
+        /* D-11: in the language of the preferred pipeline (NULL: Home Assistant's own). */
+        n = ma_ha_build_agent_list(msg, SMALL_MSG_CAP, o->send_id, ma_ha_test_agent_language(&s->t));
+        break;
     }
     int sent = -1;
     if (n > 0) {

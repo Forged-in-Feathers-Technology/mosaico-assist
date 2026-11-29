@@ -44,6 +44,9 @@ static void print_out(const ma_ha_test_output_t *o, const char *token)
         } else if (o->send_kind == MA_HA_TEST_SEND_CURRENT_USER) {
             n = ma_ha_build_current_user(msg, 160, o->send_id);
             printf("act=send\tkind=current_user\tid=%u\ttext=%s", o->send_id, n > 0 ? msg : "");
+        } else if (o->send_kind == MA_HA_TEST_SEND_AGENT_LIST) {
+            n = ma_ha_build_agent_list(msg, 160, o->send_id, ma_ha_test_agent_language(&g_t));
+            printf("act=send\tkind=agent_list\tid=%u\ttext=%s", o->send_id, n > 0 ? msg : "");
         } else {
             n = ma_ha_build_pipeline_list(msg, 160, o->send_id);
             printf("act=send\tkind=pipeline_list\tid=%u\ttext=%s", o->send_id, n > 0 ? msg : "");
@@ -57,6 +60,11 @@ static void print_out(const ma_ha_test_output_t *o, const char *token)
                (unsigned)r->list.count, r->list.preferred, r->list.dropped);
         for (size_t i = 0; i < r->list.count; i++) {
             printf("\tp%zu=%s|%s", i, r->list.pipelines[i].id, r->list.pipelines[i].name);
+        }
+        printf("\tagents_ok=%d\tan=%u\ttrunc=%d", r->agents_ok, (unsigned)r->agents.count,
+               r->agents.truncated);
+        for (size_t i = 0; i < r->agents.count; i++) {
+            printf("\ta%zu=%s|%s", i, r->agents.agents[i].id, r->agents.agents[i].name);
         }
         break;
     }
