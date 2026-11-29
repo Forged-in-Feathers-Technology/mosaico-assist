@@ -172,6 +172,37 @@ static const claw_core_context_provider_t s_app_claw_skills_list_provider = {
 };
 #endif
 
+#if CONFIG_APP_CLAW_CAP_CORE
+/* Plan 03-07 (RTR-03, D-06): the root core takes its context providers at creation and is full and
+ * started when app_claw_start returns, so the voice agent's system-prompt block cannot be added
+ * later. This base provider is always present and asks the hook ma_agent installs; with no hook, or
+ * when the hook has nothing for the request, it contributes nothing (ESP_ERR_NOT_FOUND). */
+static claw_core_context_provider_collect_fn volatile s_ma_voice_collect;
+static void *volatile s_ma_voice_collect_ctx;
+
+esp_err_t app_claw_set_voice_context_hook(claw_core_context_provider_collect_fn collect, void *user_ctx);
+esp_err_t app_claw_set_voice_context_hook(claw_core_context_provider_collect_fn collect, void *user_ctx)
+{
+    s_ma_voice_collect_ctx = user_ctx;
+    s_ma_voice_collect = collect;
+    return ESP_OK;
+}
+
+static esp_err_t app_claw_ma_voice_collect(const claw_core_request_t *request, claw_core_context_t *out_context, void *user_ctx)
+{
+    claw_core_context_provider_collect_fn collect = s_ma_voice_collect;
+
+    (void)user_ctx;
+    return collect ? collect(request, out_context, s_ma_voice_collect_ctx) : ESP_ERR_NOT_FOUND;
+}
+
+static const claw_core_context_provider_t s_app_claw_ma_voice_provider = {
+    .name = "MA Voice",
+    .collect = app_claw_ma_voice_collect,
+    .flags = CLAW_CORE_CONTEXT_PROVIDER_FLAG_REQUEST_START_ONLY,
+};
+#endif
+
 #if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE && CONFIG_APP_CLAW_CAP_LUA
 static char *app_claw_split_job_field(char **cursor)
 {
@@ -932,6 +963,7 @@ esp_err_t app_claw_start(const app_claw_config_t *config, claw_hw_registry_handl
 #if CONFIG_APP_CLAW_CAP_SKILL_MGR
             s_app_claw_skills_list_provider,
 #endif
+            s_app_claw_ma_voice_provider,
         };
         const char *root_agent_id = NULL;
 

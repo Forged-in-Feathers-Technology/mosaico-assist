@@ -6,7 +6,7 @@ idf_component_register(
          "ma_voice_service.c" "ma_voice_audio.c" "ma_voice_sink_ha.c" "ma_voice_glue.c"
     INCLUDE_DIRS "include"
     REQUIRES ma_tone app_settings_service
-    PRIV_REQUIRES ma_ha_proto ma_ha_link ma_ha_cfg ma_face ma_memprobe
+    PRIV_REQUIRES ma_ha_proto ma_ha_link ma_ha_cfg ma_face ma_memprobe ma_agent
                   audio_hub audio_playback esp_board_manager gen_bmgr_codes
                   esp_timer esp_hw_support heap freertos log
 )

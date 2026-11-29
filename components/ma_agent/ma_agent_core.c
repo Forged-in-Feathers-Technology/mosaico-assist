@@ -4,7 +4,8 @@
 #include <string.h>
 
 /* The voice channel may use these capability groups and no others (D-14, SAFE-04). */
-static const char *const k_voice_groups[] = {"cap_ha_tools", "cap_web_search"};
+#define HA_TOOLS_GROUP "cap_ha_tools"
+static const char *const k_voice_groups[] = {HA_TOOLS_GROUP, "cap_web_search"};
 
 #define VOICE_PROMPT \
     "This is a spoken request through a voice assistant. Answer it directly in one to three short " \
@@ -200,7 +201,7 @@ bool ma_agent_authorize(const char *channel, bool is_voice_request, const char *
     bool voice = is_voice_request || (channel != NULL && strcmp(channel, MA_AGENT_CHANNEL) == 0);
     if (!voice) {
         /* Off the voice channel only the HA tool group is closed: ESP-Claw keeps its behaviour. */
-        return group_id == NULL || strcmp(group_id, k_voice_groups[0]) != 0;
+        return group_id == NULL || strcmp(group_id, HA_TOOLS_GROUP) != 0;
     }
     if (group_id == NULL) {
         return false;
