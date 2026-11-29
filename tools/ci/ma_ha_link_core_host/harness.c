@@ -11,9 +11,10 @@
  *   cmd KIND [SUB] [TEXT...]    stt | conv | tts | unsub ; prints id and the built text
  *   cmd convto AGENT CONVID|- TEXT...   conversation to a chosen agent (CONVID - is none)
  *   abort ID
+ *   bld agents|list ID          the core's own request text built for ID (what the glue sends)
  *   info
  * Each command prints one line of tab-separated outputs ("none" for no output):
- *   open, close, send:auth, send:list:ID, status:NAME, deliver:KIND:ID[:EVENT:handler=N]
+ *   open, close, send:auth, send:list:ID, send:agents:ID, status:NAME, deliver:KIND:ID[:EVENT:handler=N]
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -75,6 +76,8 @@ static void print_outs(const ma_ha_link_outs_t *o)
         case MA_LINK_OUT_SEND_TEXT:
             if (x->send_kind == MA_LINK_SEND_AUTH) {
                 printf("send:auth");
+            } else if (x->send_kind == MA_LINK_SEND_AGENT_LIST) {
+                printf("send:agents:%u", x->id);
             } else {
                 printf("send:list:%u", x->id);
             }
@@ -135,10 +138,29 @@ int main(void)
         }
         if (strcmp(cmd, "info") == 0) {
             printf("status=%s\tphase=%s\tpending=%zu\tpipeline=%s\tengine=%s\tlanguage=%s\tdropped=%u\t"
-                   "bad=%u\tattempt=%u\n",
+                   "bad=%u\tattempt=%u\tagents_ok=%d\ttruncated=%d\tagents=",
                    g_c.status_set ? status_name(g_c.status) : "none", phase_name(g_c.phase),
                    pending_count(), g_c.pipeline, g_c.engine, g_c.language, g_c.dropped, g_c.bad,
-                   g_c.attempt);
+                   g_c.attempt, g_c.agents_ok, g_c.agents.truncated);
+            for (size_t i = 0; i < g_c.agents.count; i++) {
+                printf("%s%s", i > 0 ? "," : "", g_c.agents.agents[i].id);
+            }
+            const char *auto_agent = ma_ha_link_core_auto_agent(&g_c);
+            printf("\tauto=%s\n", auto_agent != NULL ? auto_agent : "-");
+            continue;
+        }
+        if (strcmp(cmd, "bld") == 0) {
+            char kind[8] = "";
+            unsigned id = 0;
+            char msg[1024];
+            if (sscanf(rest, "%7s %u", kind, &id) < 2) {
+                printf("bad\n");
+                continue;
+            }
+            const int len = ma_ha_link_core_build(&g_c, strcmp(kind, "agents") == 0 ? MA_LINK_CMD_AGENT_LIST
+                                                                                  : MA_LINK_CMD_PIPELINE_LIST,
+                                                  id, NULL, 0, msg, sizeof msg);
+            printf("text=%s\n", len > 0 ? msg : "");
             continue;
         }
         if (strcmp(cmd, "abort") == 0) {
@@ -169,6 +191,8 @@ int main(void)
                 k = MA_LINK_CMD_CONVERSATION_TO;
             } else if (strcmp(kind, "conv") == 0) {
                 k = MA_LINK_CMD_CONVERSATION;
+            } else if (strcmp(kind, "agents") == 0) {
+                k = MA_LINK_CMD_AGENT_LIST;   /* the core's own request: a consumer is refused */
             } else if (strcmp(kind, "tts") == 0) {
                 k = MA_LINK_CMD_RUN_TTS;
             } else if (strcmp(kind, "unsub") == 0) {

@@ -379,6 +379,88 @@ class PipelineList(HostCase):
         self.assertEqual((zero["rc"], zero["count"]), (0, "0"))
 
 
+class AgentList(HostCase):
+    """conversation/agent/list: built and parsed (D-09, RESEARCH Pattern 7; no AI flag exists)."""
+    BUILTIN = "conversation.home_assistant"
+
+    @staticmethod
+    def agent(ident, name=None, langs=("en",)):
+        return {"id": ident, "name": name if name is not None else ident, "supported_languages": list(langs)}
+
+    def parse(self, agents, whole=True):
+        result = {"agents": agents}
+        message = {"id": 3, "type": "result", "success": True, "result": result} if whole else result
+        out = self.run_bin("agents", stdin=(json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+        fields = out.rstrip("\n").split("\t")
+        row = dict(kv.split("=", 1) for kv in fields if not kv.startswith("agent="))
+        row["agents"] = [kv[len("agent="):].split("|", 1) for kv in fields if kv.startswith("agent=")]
+        row["rc"] = int(row["rc"])
+        return row
+
+    def test_the_request_has_the_agreed_keys_and_omits_an_empty_language(self):
+        self.assertEqual(json.loads(self.build("agent-list", 256, 4, "en")[1]),
+                         {"id": 4, "type": "conversation/agent/list", "language": "en"})
+        self.assertEqual(json.loads(self.build("agent-list", 256, 4, "-")[1]),
+                         {"id": 4, "type": "conversation/agent/list"})
+        self.assertEqual(self.build("agent-list", 8, 4, "en")[0], -1)
+
+    def test_the_built_in_agent_is_dropped_and_the_rest_kept(self):
+        listed = {"id": 3, "type": "result", "success": True, "result": {"agents": [
+            {"id": self.BUILTIN, "name": "Home Assistant", "supported_languages": "*"},
+            {"id": "conversation.openai", "name": "OpenAI", "supported_languages": ["en"]}]}}
+        out = self.run_bin("agents", stdin=(json.dumps(listed) + "\n").encode()).rstrip("\n").split("\t")
+        self.assertEqual(out, ["rc=0", "count=1", "truncated=0", "agent=conversation.openai|OpenAI"])
+
+    def test_the_result_object_alone_parses_and_home_assistants_order_is_kept(self):
+        for whole in (True, False):
+            row = self.parse([self.agent("conversation.b"), self.agent(self.BUILTIN), self.agent("conversation.a")],
+                             whole=whole)
+            self.assertEqual((row["rc"], row["count"], row["truncated"]), (0, "2", "0"))
+            self.assertEqual([a[0] for a in row["agents"]], ["conversation.b", "conversation.a"])
+
+    def test_nine_agents_keep_eight_with_the_first_listed_at_index_0_and_set_truncated(self):
+        agents = [self.agent(self.BUILTIN)] + [self.agent("conversation.a%d" % i) for i in range(9)]
+        row = self.parse(agents)
+        self.assertEqual((row["rc"], row["count"], row["truncated"]), (0, "8", "1"))
+        self.assertEqual([a[0] for a in row["agents"]], ["conversation.a%d" % i for i in range(8)])
+        eight = self.parse([self.agent("conversation.a%d" % i) for i in range(8)])
+        self.assertEqual((eight["count"], eight["truncated"]), ("8", "0"))
+
+    def test_an_id_of_64_bytes_or_not_a_string_drops_that_entry_only(self):
+        long_id = "c" * 64
+        row = self.parse([self.agent(long_id), self.agent(7), self.agent(None), {"name": "no id"}, "text", None,
+                          self.agent("c" * 63), self.agent("conversation.ok")])
+        self.assertEqual([a[0] for a in row["agents"]], ["c" * 63, "conversation.ok"])
+        self.assertEqual(row["count"], "2")
+
+    def test_a_dropped_entry_does_not_count_toward_the_cap(self):
+        bad = [self.agent("c" * 64)] * 3
+        row = self.parse(bad + [self.agent("conversation.a%d" % i) for i in range(8)])
+        self.assertEqual((row["count"], row["truncated"]), ("8", "0"))
+
+    def test_a_name_is_cut_on_a_utf8_boundary_to_63_bytes(self):
+        name = "\u00e9" * 35   # 70 bytes
+        row = self.parse([self.agent("conversation.x", name)])
+        self.assertEqual(row["agents"][0][1], "\u00e9" * 31)   # 62 bytes: never half a character
+        self.assertLessEqual(len(row["agents"][0][1].encode("utf-8")), 63)
+        plain = self.parse([self.agent("conversation.x", "n" * 70)])
+        self.assertEqual(plain["agents"][0][1], "n" * 63)
+
+    def test_a_missing_or_non_string_name_is_empty(self):
+        row = self.parse([{"id": "conversation.x"}, {"id": "conversation.y", "name": 5}])
+        self.assertEqual(row["agents"], [["conversation.x", ""], ["conversation.y", ""]])
+
+    def test_a_failed_or_malformed_answer_is_an_error_with_an_empty_list(self):
+        failed = {"id": 3, "type": "result", "success": False, "error": {"code": "unauthorized"}}
+        out = self.run_bin("agents", stdin=(json.dumps(failed) + "\n").encode())
+        self.assertEqual(out.rstrip("\n"), "rc=-4\tcount=0")
+        for bad in ('{"agents":"x"}', "[]", "not json", '{"id":3,"type":"result","success":true,"result":null}'):
+            out = self.run_bin("agents", stdin=(bad + "\n").encode())
+            self.assertRegex(out, r"^rc=-[123]\tcount=0\n$", bad)
+        zero = self.parse([])
+        self.assertEqual((zero["rc"], zero["count"], zero["truncated"]), (0, "0", "0"))
+
+
 class UrlRules(HostCase):
     def url(self, text):
         out = self.run_bin("url", text).rstrip("\n").split("\t")

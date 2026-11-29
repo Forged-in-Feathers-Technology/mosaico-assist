@@ -4,6 +4,7 @@
  *   turn BASE              stdin: one HA wire message per line -> decoded fields per line
  *   conv                   stdin: one conversation result per line -> decoded fields per line
  *   pipelines              stdin: one pipeline/list result per line -> count, dropped, preferred, entries
+ *   agents                 stdin: one agent/list result per line -> count, truncated, agent=ID|NAME entries
  *   url URL                ma_ha_url_validate and ma_ha_ws_url
  *   url-same A B           ma_ha_url_same (1 or 0)
  *   token-usable URL LOCAL REMOTE   ma_ha_token_usable_for (- is empty)
@@ -116,6 +117,29 @@ static int cmd_pipelines(void)
     return 0;
 }
 
+static int cmd_agents(void)
+{
+    static char line[MA_HA_JSON_MAX + 64];
+    static ma_ha_agent_list_t list;
+    while (fgets(line, sizeof line, stdin) != NULL) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            n--;
+        }
+        const int rc = ma_ha_parse_agent_list(line, n, &list);
+        if (rc != 0) {
+            printf("rc=%d\tcount=%zu\n", rc, list.count);
+            continue;
+        }
+        printf("rc=0\tcount=%zu\ttruncated=%d", list.count, list.truncated);
+        for (size_t i = 0; i < list.count; i++) {
+            printf("\tagent=%s|%s", list.agents[i].id, list.agents[i].name);
+        }
+        printf("\n");
+    }
+    return 0;
+}
+
 static int cmd_url(const char *url)
 {
     ma_ha_url_t u;
@@ -168,6 +192,8 @@ static int cmd_build(int argc, char **argv)
         rc = ma_ha_build_current_user(out, cap, (uint32_t)strtoul(argv[0], NULL, 10));
     } else if (strcmp(kind, "pipeline-list") == 0 && argc >= 1) {
         rc = ma_ha_build_pipeline_list(out, cap, (uint32_t)strtoul(argv[0], NULL, 10));
+    } else if (strcmp(kind, "agent-list") == 0 && argc >= 2) {   /* ID LANG|- */
+        rc = ma_ha_build_agent_list(out, cap, (uint32_t)strtoul(argv[0], NULL, 10), or_null(argv[1]));
     } else if (strcmp(kind, "ping") == 0 && argc >= 1) {
         rc = ma_ha_build_ping(out, cap, (uint32_t)strtoul(argv[0], NULL, 10));
     } else if (strcmp(kind, "unsubscribe") == 0 && argc >= 2) {
@@ -249,6 +275,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "pipelines") == 0) {
         return cmd_pipelines();
+    }
+    if (strcmp(cmd, "agents") == 0) {
+        return cmd_agents();
     }
     if (strcmp(cmd, "url") == 0 && argc >= 3) {
         return cmd_url(argv[2]);
