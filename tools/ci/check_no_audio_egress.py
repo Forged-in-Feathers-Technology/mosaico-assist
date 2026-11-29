@@ -26,11 +26,18 @@ Ethernet, Linux cooked v1 and v2, and raw IPv4. IPv4 only: IPv6 packets are coun
 report (ipv6_packets_not_inspected) but cannot be attributed to the device address.
 
 Exit codes: 0 PASS, 1 FAIL, 2 the file cannot be read or is not a usable capture,
-3 INCOMPLETE (the capture is shorter than --min-seconds, or a stream could not be inspected
-completely), 64 bad command line.
+3 INCOMPLETE (the capture is shorter than --min-seconds, a stream could not be inspected
+completely, or with --require-ha-flow the capture holds no device flow of class ha-ws), 64 bad
+command line.
+
+--require-ha-flow (Phase 3 SC6, T-03-33): a configured device keeps one WebSocket open to Home
+Assistant, so a capture taken where that flow is not visible cannot show that no audio left the
+device. With the flag a capture with no device flow of class ha-ws on --ha-port is INCOMPLETE
+with reason no-ha-ws-flow. A FAIL still outranks it. Without the flag nothing changes. Take the
+capture on the local http address: behind HA Cloud the flow is TLS to 443, not ha-ws.
 
   check_no_audio_egress.py --device-ip ADDR [--ha-port 8123] [--min-seconds 270]
-                           [--json-out FILE] CAPTURE
+                           [--require-ha-flow] [--json-out FILE] CAPTURE
 
 The device address is given only on the command line. The report (console and JSON) holds no
 IP address, MAC address or port. Standard library only.
@@ -611,7 +618,7 @@ def peer_scope(raw):
     return "lan" if (ip.is_private or ip.is_link_local) else "public"
 
 
-def analyse(handle, device_ip, ha_port, min_seconds):
+def analyse(handle, device_ip, ha_port, min_seconds, require_ha_flow=False):
     state = Analysis(device_ip, ha_port)
     for ts, link, data in iter_packets(handle):
         state.feed(ts, link, data)
@@ -639,6 +646,8 @@ def analyse(handle, device_ip, ha_port, min_seconds):
     duration = state.duration()
     if duration < min_seconds:
         incomplete.add("capture-too-short")
+    if require_ha_flow and not any(f["class"] == "ha-ws" for f in flows):
+        incomplete.add("no-ha-ws-flow")
     verdict = "FAIL" if fail else ("INCOMPLETE" if incomplete else "PASS")
     classes = {}
     for record in flows:
@@ -698,6 +707,8 @@ def main(argv=None):
     ap.add_argument("--ha-port", type=int, default=8123, help="Home Assistant port (8123)")
     ap.add_argument("--min-seconds", type=float, default=270.0,
                     help="shortest capture that can pass (270)")
+    ap.add_argument("--require-ha-flow", action="store_true",
+                    help="require at least one device flow of class ha-ws on --ha-port")
     ap.add_argument("--json-out", metavar="FILE", help="also write the JSON report to FILE")
     args = ap.parse_args(argv)
     try:
@@ -709,7 +720,8 @@ def main(argv=None):
 
     try:
         with open(args.capture, "rb") as handle:
-            report = analyse(handle, args.device_ip, args.ha_port, args.min_seconds)
+            report = analyse(handle, args.device_ip, args.ha_port, args.min_seconds,
+                             args.require_ha_flow)
     except OSError as exc:
         sys.stderr.write("check_no_audio_egress: cannot read %s: %s\n" % (args.capture, exc.strerror))
         return EXIT_BAD
