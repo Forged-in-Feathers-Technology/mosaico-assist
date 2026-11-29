@@ -36,6 +36,7 @@ extern "C" {
 #define MA_HA_ERROR_CODE_MAX  32
 #define MA_HA_VERSION_MAX     24
 #define MA_HA_PIPELINES_MAX   16
+#define MA_HA_AGENTS_MAX      8      /* cached conversation agents: a RAM bound (8 x 128 bytes) */
 #define MA_HA_BASE_URL_MAX    200    /* longest base URL ma_ha_url_validate accepts, in chars */
 #define MA_HA_HOST_MAX        (MA_HA_BASE_URL_MAX + 1)
 
@@ -53,6 +54,9 @@ extern "C" {
 int ma_ha_build_auth(char *out, size_t cap, const char *token);
 int ma_ha_build_current_user(char *out, size_t cap, uint32_t id);
 int ma_ha_build_pipeline_list(char *out, size_t cap, uint32_t id);
+/* {"id":N,"type":"conversation/agent/list","language":"<lang>"}; language is omitted when NULL or
+ * empty (D-09). */
+int ma_ha_build_agent_list(char *out, size_t cap, uint32_t id, const char *language_or_null);
 /* start_stage stt, end_stage stt, input {sample_rate} and nothing else, plus timeout. */
 int ma_ha_build_run_stt(char *out, size_t cap, uint32_t id, const char *pipeline_or_null,
                         uint32_t sample_rate, uint32_t timeout_s);
@@ -157,6 +161,28 @@ typedef struct {
  * pipeline. A missing name or language is "" (the id alone is enough to select).
  */
 int ma_ha_parse_pipeline_list(const char *json, size_t len, ma_ha_pipeline_list_t *out);
+
+/* conversation/agent/list result (D-09). Home Assistant gives no flag that says "AI agent", so the
+ * list is every agent except MA_HA_BUILTIN_AGENT (RESEARCH Pattern 7, A9). */
+typedef struct {
+    char id[64];     /* never cut: an id over 63 bytes is dropped */
+    char name[64];   /* cut on a UTF-8 boundary to 63 bytes */
+} ma_ha_agent_t;
+
+typedef struct {
+    size_t count;      /* entries kept, in Home Assistant's order */
+    bool truncated;    /* more than MA_HA_AGENTS_MAX usable agents were listed */
+    ma_ha_agent_t agents[MA_HA_AGENTS_MAX];
+} ma_ha_agent_list_t;  /* about 1 KB */
+
+/*
+ * Parse an agent/list answer (the whole result message or just its result object). Returns 0,
+ * MA_HA_ERR_FAILED for success:false, or another negative MA_HA_ERR_*; *out is empty on any error.
+ * MA_HA_BUILTIN_AGENT is dropped. An entry whose id is missing, not a string, empty or longer than
+ * 63 bytes is dropped, never cut (a shortened id would address the wrong agent). A ninth usable
+ * entry sets truncated instead of overwriting; the first usable agent is always at index 0.
+ */
+int ma_ha_parse_agent_list(const char *json, size_t len, ma_ha_agent_list_t *out);
 
 /* ---- audio frames ---------------------------------------------------------------------- */
 

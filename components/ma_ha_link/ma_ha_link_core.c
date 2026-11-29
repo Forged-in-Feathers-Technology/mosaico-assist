@@ -94,6 +94,27 @@ static void enter_phase(ma_ha_link_core_t *c, ma_ha_link_phase_t p, uint32_t now
     c->phase_start_ms = now;
 }
 
+/* The agent cache is empty and nothing is awaited (the pending table is cleared by the caller or
+ * entry by entry in agents_give_up). */
+static void agents_forget(ma_ha_link_core_t *c)
+{
+    memset(&c->agents, 0, sizeof(c->agents));
+    c->agents_ok = false;
+    c->agents_wait = false;
+    c->agents_id = 0;
+}
+
+/* The agent list will not come (silence for MA_LINK_AGENT_LIST_MS): free its slot and keep the
+ * cache empty. The link is not touched: agents are an extra, never a reason to drop (D-09). */
+static void agents_give_up(ma_ha_link_core_t *c)
+{
+    ma_ha_link_pending_t *p = pending_find(c, c->agents_id);
+    if (p != NULL) {
+        p->used = false;
+    }
+    agents_forget(c);
+}
+
 /* ---- session end and reconnect --------------------------------------------------------- */
 
 /* The session is over: release the transport and forget everything it owned. */
@@ -108,6 +129,7 @@ static void session_end(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
     c->pipeline[0] = '\0';
     c->engine[0] = '\0';
     c->language[0] = '\0';
+    agents_forget(c);
 }
 
 /* The session dropped (or was ended by us because it cannot continue): report HA_DOWN once and
@@ -231,6 +253,22 @@ static void request_pipeline_list(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs,
     o->id = id;
 }
 
+/* Once UP: ask for the conversation agents (one request per link-up). No slot, no request. */
+static void request_agent_list(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t now)
+{
+    uint32_t id = 0;
+    agents_forget(c);
+    if (pending_add(c, MA_LINK_CMD_AGENT_LIST, &id) == NULL) {
+        return;
+    }
+    c->agents_wait = true;
+    c->agents_id = id;
+    c->agents_sent_ms = now;
+    ma_ha_link_out_t *o = emit(outs, MA_LINK_OUT_SEND_TEXT);
+    o->send_kind = MA_LINK_SEND_AGENT_LIST;
+    o->id = id;
+}
+
 static void deliver(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const char *json, size_t len)
 {
     ma_ha_link_out_t *o = emit(outs, MA_LINK_OUT_DELIVER);
@@ -261,6 +299,18 @@ static void on_result(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t no
         enter_phase(c, MA_LINK_PH_UP, now);
         c->up_since_ms = now;
         set_status(c, outs, MA_LINK_UP);
+        request_agent_list(c, outs, now);   /* after UP: the agents never delay it */
+        return;
+    }
+    if (kind == MA_LINK_CMD_AGENT_LIST) {
+        p->used = false;
+        if (c->phase != MA_LINK_PH_UP || !c->agents_wait) {
+            return;
+        }
+        /* An error or a malformed answer leaves the cache empty; it is never a drop. */
+        c->agents_ok = ma_ha_parse_agent_list(json, len, &c->agents) == 0;
+        c->agents_wait = false;
+        c->agents_id = 0;
         return;
     }
     /* A subscription stays until its run ends; a failed result means no events will follow. */
@@ -362,6 +412,10 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
     if (c->phase == MA_LINK_PH_UP && elapsed(now, c->up_since_ms) >= MA_LINK_STABLE_MS) {
         c->attempt = 0;
     }
+    /* The agent list never came: give it up, keep the link. */
+    if (c->agents_wait && elapsed(now, c->agents_sent_ms) >= MA_LINK_AGENT_LIST_MS) {
+        agents_give_up(c);
+    }
     /* A connect that never finishes is a drop (the glue cannot be trusted to always report). */
     if ((c->phase == MA_LINK_PH_CONNECTING || c->phase == MA_LINK_PH_AUTH ||
          c->phase == MA_LINK_PH_LIST) &&
@@ -432,7 +486,8 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
 
 uint32_t ma_ha_link_core_cmd_begin(ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t sub_id)
 {
-    if (c == NULL || c->phase != MA_LINK_PH_UP || kind == MA_LINK_CMD_PIPELINE_LIST) {
+    if (c == NULL || c->phase != MA_LINK_PH_UP || kind == MA_LINK_CMD_PIPELINE_LIST ||
+        kind == MA_LINK_CMD_AGENT_LIST) {
         return 0;
     }
     if (kind == MA_LINK_CMD_UNSUBSCRIBE) {
@@ -477,6 +532,8 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
         return ma_ha_build_unsubscribe(out, cap, id, arg);
     case MA_LINK_CMD_PIPELINE_LIST:
         return ma_ha_build_pipeline_list(out, cap, id);
+    case MA_LINK_CMD_AGENT_LIST:
+        return ma_ha_build_agent_list(out, cap, id, c->language);
     }
     return -1;
 }
@@ -489,4 +546,19 @@ int ma_ha_link_core_build_conversation_to(const ma_ha_link_core_t *c, uint32_t i
         return -1;
     }
     return ma_ha_build_conversation(out, cap, id, text, c->language, agent_id, conversation_id_or_null);
+}
+
+const char *ma_ha_link_core_auto_agent(const ma_ha_link_core_t *c)
+{
+    if (c == NULL) {
+        return NULL;
+    }
+    if (c->engine[0] != '\0' && strcmp(c->engine, MA_HA_BUILTIN_AGENT) != 0) {
+        return c->engine;
+    }
+    /* The cache never holds the built-in agent (ma_ha_parse_agent_list drops it). */
+    if (c->agents.count > 0 && strcmp(c->agents.agents[0].id, MA_HA_BUILTIN_AGENT) != 0) {
+        return c->agents.agents[0].id;
+    }
+    return NULL;
 }

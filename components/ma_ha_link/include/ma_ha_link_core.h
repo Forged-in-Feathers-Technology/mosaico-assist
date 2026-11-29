@@ -36,6 +36,7 @@ extern "C" {
 #define MA_LINK_RUN_SAMPLE_RATE 16000u
 #define MA_LINK_OUT_MAX        8
 #define MA_LINK_PIPELINE_CAP   64        /* pipeline id with its NUL (same as ma_ha_cfg) */
+#define MA_LINK_AGENT_LIST_MS  20000u    /* an agent list left unanswered this long is given up on */
 
 typedef enum {
     MA_LINK_UNCONFIGURED,   /* no URL or no token */
@@ -55,6 +56,7 @@ typedef enum {
     MA_LINK_CMD_PIPELINE_LIST,   /* the core's own request after auth_ok */
     MA_LINK_CMD_CONVERSATION_TO, /* a conversation to a chosen agent (D-02); the result is delivered
                                     like MA_LINK_CMD_CONVERSATION's */
+    MA_LINK_CMD_AGENT_LIST,      /* the core's own request once UP; its answer is consumed by the core */
 } ma_ha_link_cmd_t;
 
 typedef enum {
@@ -80,7 +82,7 @@ typedef struct {
 typedef enum {
     MA_LINK_OUT_OPEN_TRANSPORT,
     MA_LINK_OUT_CLOSE_TRANSPORT,
-    MA_LINK_OUT_SEND_TEXT,       /* the core's own sends: auth and the pipeline list */
+    MA_LINK_OUT_SEND_TEXT,       /* the core's own sends: auth, the pipeline list, the agent list */
     MA_LINK_OUT_STATUS,
     MA_LINK_OUT_DELIVER,         /* msg, json, len are valid only until the next call */
 } ma_ha_link_act_t;
@@ -88,6 +90,7 @@ typedef enum {
 typedef enum {
     MA_LINK_SEND_AUTH,
     MA_LINK_SEND_PIPELINE_LIST,
+    MA_LINK_SEND_AGENT_LIST,     /* after UP: build with ma_ha_link_core_build(MA_LINK_CMD_AGENT_LIST) */
 } ma_ha_link_send_t;
 
 typedef struct {
@@ -139,6 +142,12 @@ typedef struct {
     char pipeline[MA_LINK_PIPELINE_CAP];   /* "" when the preferred pipeline is used */
     char engine[64];
     char language[16];
+    /* conversation agents (D-09): asked once per link-up, never worth a drop */
+    ma_ha_agent_list_t agents;   /* RAM bound: MA_HA_AGENTS_MAX x 128 bytes = 1 KB (RESEARCH Pitfall 14) */
+    bool agents_ok;              /* a good answer was cached (it may list no agent) */
+    bool agents_wait;            /* the request is out and unanswered */
+    uint32_t agents_id;          /* its command id while agents_wait */
+    uint32_t agents_sent_ms;
     /* reconnect */
     uint32_t attempt;
     uint32_t retry_at_ms;
@@ -150,7 +159,7 @@ typedef struct {
     /* scratch (heap, never a task stack) */
     ma_ha_msg_t msg;             /* about 3.2 KB */
     ma_ha_pipeline_list_t list;  /* about 4.6 KB */
-} ma_ha_link_core_t;             /* about 8 KB */
+} ma_ha_link_core_t;             /* about 9 KB */
 
 void ma_ha_link_core_init(ma_ha_link_core_t *c, uint32_t seed, uint32_t now_ms);
 
@@ -158,7 +167,7 @@ void ma_ha_link_core_init(ma_ha_link_core_t *c, uint32_t seed, uint32_t now_ms);
 void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha_link_outs_t *outs);
 
 /* A consumer command: reserves a fresh id and a pending slot. Returns the id, or 0 when the
- * link is not UP or the table is full. UNSUBSCRIBE: sub_id is the subscription to end; its
+ * link is not UP, the table is full or the kind is one of the core's own requests. UNSUBSCRIBE: sub_id is the subscription to end; its
  * pending entry is dropped at once so late events for it are dropped and counted. */
 uint32_t ma_ha_link_core_cmd_begin(ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t sub_id);
 /* The send of a begun command failed: forget it. */
@@ -167,10 +176,17 @@ void ma_ha_link_core_cmd_abort(ma_ha_link_core_t *c, uint32_t id);
  * field when the preferred pipeline is used). MA_LINK_CMD_CONVERSATION is step 1: it always
  * addresses the built-in agent (D-18), never the pipeline's engine, with the pipeline's language.
  * MA_LINK_CMD_CONVERSATION_TO has its own builder below (it needs an agent id): here it gives -1.
+ * MA_LINK_CMD_AGENT_LIST builds the agent list request with the pipeline's language.
  * text: the conversation or speech text. arg: UNSUBSCRIBE's subscription id.
  * Returns the length or -1. */
 int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t id,
                           const char *text, uint32_t arg, char *out, size_t cap);
+
+/* The agent "Automatic" means (D-09), or NULL when there is none: the pipeline's engine when it is
+ * not empty and not MA_HA_BUILTIN_AGENT, else the first agent Home Assistant listed (the cache holds
+ * none of the built-in agent), else NULL. Never MA_HA_BUILTIN_AGENT and never an id Home Assistant
+ * did not report. The pointer stays valid until the next ma_ha_link_core_step. */
+const char *ma_ha_link_core_auto_agent(const ma_ha_link_core_t *c);
 
 /* Build the text of a begun MA_LINK_CMD_CONVERSATION_TO: conversation/process to agent_id with the
  * pipeline's language, and conversation_id only when it is not NULL or empty (D-02, D-07).
