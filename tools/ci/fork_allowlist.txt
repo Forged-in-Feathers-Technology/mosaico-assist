@@ -28,6 +28,7 @@ dependencies.lock
 requirements.lock
 .gitleaks.toml
 .gitleaks-baseline.json
+.gitleaksignore
 .mosaico.json
 
 # Upstream-owned files we expect to touch (each needs a row in UPSTREAM.md)
