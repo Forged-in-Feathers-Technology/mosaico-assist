@@ -16,21 +16,31 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 COMP = ROOT / "components" / "ma_voice"
 HARNESS = HERE / "ma_voice_host" / "harness.c"
-SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c"]
-INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include"]
+PROTO = ROOT / "components" / "ma_ha_proto"
+CJSON = HERE / "ma_host" / "cjson"
+SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
+INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include", PROTO / "include", CJSON]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
-VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) req="(.*?)" resp="(.*)"$')
+VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) ans=(\w+) handoff=(\d) '
+                  r'tools=(\d+) first=(\S+) last=(\S+) req="(.*?)" resp="(.*)"$')
+CONVERSATION = re.compile(r'^"(.*)" agent=(\S*) conv=(\S*)$')
 
 
 def compile_harness(out):
     cc = shutil.which("gcc") or shutil.which("cc")
     if cc is None:
         raise AssertionError("no C compiler (gcc or cc) on PATH: this test cannot run")
+    cjson_obj = Path(out).parent / "cJSON.o"
+    # cJSON is third-party code kept byte for byte: it is built without the strict flags.
+    done = subprocess.run([cc, "-std=gnu11", "-O1", "-w", "-I", str(CJSON), "-c", str(CJSON / "cJSON.c"),
+                           "-o", str(cjson_obj)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise AssertionError("cJSON compile failed:\n%s%s" % (done.stdout, done.stderr))
     cmd = [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-Wshadow"]
     for inc in INCLUDES:
         cmd += ["-I", str(inc)]
-    cmd += [*map(str, SOURCES), str(HARNESS), "-lm", "-o", str(out)]
+    cmd += [*map(str, SOURCES), str(HARNESS), str(cjson_obj), "-lm", "-o", str(out)]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
         raise AssertionError("compile failed:\n%s%s" % (done.stdout, done.stderr))
@@ -44,6 +54,7 @@ class Result:
         self.cnt = {}
         self.mapriv = None
         self.fwd = []
+        self.routes = []    # (route, fail) from every CONV_JSON
         for ln in self.lines:
             m = ACTION.match(ln)
             if m:
@@ -54,6 +65,9 @@ class Result:
                 self.cnt = {k: int(v) for k, v in (kv.split("=") for kv in ln.split()[1:])}
             elif ln.startswith("MAPRIV "):
                 self.mapriv = ln
+            elif ln.startswith("ROUTE "):
+                kv = dict(x.split("=") for x in ln.split()[1:])
+                self.routes.append((int(kv["route"]), int(kv["fail"])))
             elif ln.startswith("F t="):
                 self.fwd.append(ln.endswith("fwd=1"))
 
@@ -63,7 +77,9 @@ class Result:
         if kind == "VIEW":
             v = VIEW.match(rest)
             return "VIEW(%s)" % v.group(1)
-        if kind in ("PLAY_TONE", "SEND_CONVERSATION", "SEND_RUN_TTS"):
+        if kind == "SEND_CONVERSATION":
+            return "SEND_CONVERSATION(%s)" % CONVERSATION.match(rest).group(1)
+        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT"):
             return "%s(%s)" % (kind, rest.strip('"'))
         if kind == "PLAY_URL":
             return "PLAY_URL"
@@ -72,7 +88,13 @@ class Result:
     def view(self, act):
         m = VIEW.match(act[3])
         return {"state": m.group(1), "muted": m.group(2) == "1", "link": m.group(3) == "1", "err": m.group(4),
-                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "req": m.group(7), "resp": m.group(8)}
+                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "ans": m.group(7),
+                "handoff": m.group(8) == "1", "tools": int(m.group(9)), "first": m.group(10), "last": m.group(11),
+                "req": m.group(12), "resp": m.group(13)}
+
+    def conversation(self, act):
+        """(text, agent_id, conversation_id) of a SEND_CONVERSATION action."""
+        return CONVERSATION.match(act[3]).groups()
 
     def kinds(self, since=0):
         return [self.compact(a) for a in self.acts if a[0] >= since]
@@ -167,12 +189,34 @@ class HappyPath(VoiceBase):
 
 
 class Router(VoiceBase):
-    def test_every_conversation_outcome_is_spoken_by_ha_in_phase_2(self):
-        cases = [("Turned on the lamp", "action_done", "-"), ("Sorry, I couldn't understand that", "error", "no_intent_match"),
-                 ("", "error", "no_valid_targets"), ("x", "error", "failed_to_handle")]
-        for speech, rtype, code in cases:
-            done = subprocess.run([str(self.binary), "route", speech, rtype, code], capture_output=True, text=True)
-            self.assertEqual(done.stdout.strip(), "0", (speech, rtype, code))
+    def route(self, speech, rtype, code, *brain):
+        done = subprocess.run([str(self.binary), "route", speech, rtype, code, *brain], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_only_the_structured_miss_hands_off(self):
+        # (speech, type, code, expected route) with brain claw ready
+        for speech, rtype, code, want in [
+                ("Turned on the lamp", "action_done", "-", "0"),
+                ("Sorry, I couldn't understand that", "error", "no_intent_match", "1"),
+                ("", "error", "no_valid_targets", "0"), ("x", "error", "failed_to_handle", "0"),
+                ("x", "error", "No_Intent_Match", "0"), ("x", "Error", "no_intent_match", "0"),
+                ("x", "action_done", "no_intent_match", "0"), ("x", "error", "no_intent_match ", "0")]:
+            self.assertEqual(self.route(speech, rtype, code), want, (speech, rtype, code))
+
+    def test_the_decision_never_reads_the_speech(self):
+        for speech in ("", "Sorry, I couldn't understand that", "I did not understand", "no_intent_match"):
+            self.assertEqual(self.route(speech, "error", "no_intent_match"), "1", speech)
+            self.assertEqual(self.route(speech, "error", "failed_to_handle"), "0", speech)
+
+    def test_the_brain_rules(self):
+        miss = ("x", "error", "no_intent_match")
+        for brain, want in [(("off", "-", "-", "1"), "3"), (("claw", "-", "-", "0"), "3"), (("claw", "-", "-", "1"), "1"),
+                            (("ha", "conv.x", "-", "0"), "2"), (("ha", "-", "-", "0"), "3"),
+                            (("ha", "conversation.home_assistant", "-", "0"), "3"),
+                            (("auto", "-", "conv.y", "0"), "2"), (("auto", "-", "-", "1"), "3"),
+                            (("auto", "-", "conversation.home_assistant", "0"), "3")]:
+            self.assertEqual(self.route(*miss, *brain), want, brain)
 
 
 # ---- scripts that bring a turn to a given state; each ends with the clock at T ----
@@ -362,7 +406,7 @@ class Errors(VoiceBase):
 
     def test_blank_speech_skips_tts_and_ends_quietly(self):
         for speech in ("", "  "):
-            r = self.run_script(LINK + CONV + "event CONV_RESULT 2680 error no_intent_match %s\n" % speech)
+            r = self.run_script(LINK + CONV + "event CONV_RESULT 2680 error failed_to_handle %s\n" % speech)
             self.assertEqual(r.where("SEND_RUN_TTS"), [])
             after = [r.compact(a) for a in r.acts if a[0] == 2680]
             self.assertEqual(after, ["VIEW(idle)"])
@@ -477,7 +521,7 @@ class Contracts(VoiceBase):
             "160", "1160").replace("tick 200", "tick 1200").replace("210", "1210") + "event VAD_END 3000\n"
             "event STT_TEXT 3100 second\nevent RUN_END 3101\n")
         conv = r.where("SEND_CONVERSATION")
-        self.assertEqual([(a[1], a[3]) for a in conv], [(2, '"second"')])
+        self.assertEqual([(a[1], r.conversation(a)) for a in conv], [(2, ("second", STEP1, ""))])
         for a in r.acts:
             if a[0] >= 1000:
                 self.assertEqual(a[1], 2)
@@ -488,12 +532,76 @@ class Contracts(VoiceBase):
                                    "tts_url=- first_audio=- idle=50"])
 
 
+STEP1 = "conversation.home_assistant"
+# the brain verb comes first: it applies from the next press
+CLAW = "brain claw - - 1\n"
+
+
+class Handoff(VoiceBase):
+    MISS = ("event CONV_RESULT 2680 error no_intent_match Sorry, I couldn't understand that\n")
+    REPLY = "event AGENT_REPLY 3000 Try Miso.\n"
+
+    def test_step_1_addresses_the_builtin_agent_with_no_conversation_id(self):
+        r = self.run_script(LINK + TEXT + "event RUN_END 2501\n")
+        self.assertEqual(r.conversation(r.where("SEND_CONVERSATION")[0]), ("hello", STEP1, ""))
+
+    def test_a_miss_goes_to_the_agent_and_back_to_ha_tts_without_ha_s_apology(self):
+        script = (CLAW + LINK + CONV + self.MISS + self.REPLY +
+                  "event TTS_URL 3200 /x.mp3\nevent PLAYBACK_STARTED 3300\nevent PLAYBACK_DONE 4800\n")
+        r = self.run_script(script)
+        kinds = kinds_from(r, 2680)
+        self.assertEqual(kinds, ["VIEW(thinking)", "HANDOFF_AGENT(hello)", "SEND_RUN_TTS(Try Miso.)", "VIEW(thinking)",
+                                 "PLAY_URL", "VIEW(speaking)", "VIEW(idle)"])
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)
+        self.assertNotIn("PLAY_TONE", [a[2] for a in r.acts if a[0] >= 2680])
+        views = [r.view(a) for a in r.where("VIEW") if a[0] >= 2680]
+        self.assertTrue(all(v["ans"] == "agent" and v["handoff"] for v in views))
+        self.assertIn("outcome=ok", r.malat[-1])
+
+    def test_the_handoff_turn_is_in_flight_until_the_reply_and_the_view_says_so_first(self):
+        r = self.run_script(CLAW + LINK + CONV + self.MISS)
+        acts = [a for a in r.acts if a[0] == 2680]
+        self.assertEqual([r.compact(a) for a in acts], ["VIEW(thinking)", "HANDOFF_AGENT(hello)"])
+        v = r.view(acts[0])
+        self.assertEqual((v["ans"], v["handoff"], v["err"]), ("agent", True, "none"))
+
+    def test_ha_s_own_refusals_are_spoken_as_written_with_any_brain(self):
+        for brain in ("claw - - 1", "ha conv.x - 0", "auto - conv.y 0", "off - - 0"):
+            for code, speech in (("failed_to_handle", "Timers are not supported"), ("no_valid_targets", "No such lamp")):
+                r = self.run_script("brain %s\n" % brain + LINK + CONV +
+                                    "event CONV_RESULT 2680 error %s %s\n" % (code, speech))
+                self.assertEqual([r.compact(a) for a in r.where("SEND_RUN_TTS")], ["SEND_RUN_TTS(%s)" % speech])
+                self.assertEqual(r.where("HANDOFF_AGENT"), [])
+                self.assertEqual(len(r.where("SEND_CONVERSATION")), 1)  # only step 1
+                self.assertEqual(r.view([a for a in r.acts if a[0] == 2680 and a[2] == "VIEW"][-1])["ans"], "ha")
+
+    def test_a_brain_that_is_off_or_not_ready_ends_the_miss_without_speech(self):
+        for brain, err in (("off - - 0", "no_brain"), ("claw - - 0", "agent_no_key"), ("auto - - 0", "no_brain"),
+                           ("ha - - 0", "no_brain"), ("ha conversation.home_assistant - 0", "no_brain")):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + self.MISS)
+            self.assertEqual(r.where("SEND_RUN_TTS"), [], brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
+            self.assertIn("PLAY_TONE(ERROR)", kinds_from(r, 2680))
+            self.assertEqual(r.view([a for a in r.where("VIEW")][-1])["err"], err, brain)
+            self.assertIn("outcome=error_" + err, r.malat[-1])
+
+    def test_without_a_brain_call_the_default_is_off_and_never_hangs(self):
+        r = self.run_script(LINK + CONV + self.MISS)
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertIn("outcome=error_no_brain", r.malat[-1])
+
+
 class SourceRules(unittest.TestCase):
     def test_no_idf_header_and_no_component_manifest(self):
         for src in SOURCES:
             self.assertEqual(len(re.findall(r'#include\s*[<"](esp_|freertos)', src.read_text())), 0, src.name)
         self.assertFalse((COMP / "idf_component.yml").exists())
-        self.assertIn("MA_ROUTE_SPEAK_HA", (COMP / "ma_router.c").read_text())
+        router = (COMP / "ma_router.c").read_text()
+        self.assertIn("MA_ROUTE_SPEAK_HA", router)
+        self.assertIn("no_intent_match", router)
+        # D-01: an exact compare of the structured fields, no text heuristic of any kind
+        self.assertEqual(re.findall(r"strstr|strcasecmp|strncasecmp|strcasestr", router), [])
+        self.assertIn("strcmp", router)
 
 
 if __name__ == "__main__":
