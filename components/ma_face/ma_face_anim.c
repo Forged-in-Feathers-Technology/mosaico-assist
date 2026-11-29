@@ -5,7 +5,7 @@
  *
  * Model: a shape (both heights, centre y, x shift, colour) is morphed from the previous state to
  * the new one by ONE anim; on top of it sit small additive offsets, each owned by one animation
- * (pulse height, blink lid, gaze / sweep / wobble x, bounce y). Entering a state bakes the offsets
+ * (pulse height, anti-phase height for thinking-agent, blink lid, gaze / sweep / wobble x, bounce y). Entering a state bakes the offsets
  * into the "from" shape and deletes every loop, so at most 6 animations run: morph, one loop,
  * and in idle a blink and a gaze drift (the caption and icon fades in ma_face.c are the rest).
  */
@@ -31,6 +31,7 @@ static shape_t s_from, s_to, s_cur;
 static lv_color_t s_drawn_color;
 static bool s_drawn_color_valid;
 static int32_t s_pulse;       /* added to both heights */
+static int32_t s_pulse_anti;  /* thinking-agent: added to the left height, taken from the right */
 static int32_t s_lid;         /* 0 open .. 100 closed */
 static int32_t s_dx_gaze, s_dx_sweep, s_dx_wobble;
 static int32_t s_dy;          /* bounce, negative is up */
@@ -61,7 +62,7 @@ static void render(void)
     const int32_t dx = s_cur.dx + s_dx_gaze + s_dx_sweep + s_dx_wobble;
     const int32_t yc = s_cur.yc + s_dy;
     const int32_t base_x[2] = {MA_FACE_EYE_X_LEFT, MA_FACE_EYE_X_RIGHT};
-    const int32_t heights[2] = {s_cur.hl + s_pulse, s_cur.hr + s_pulse};
+    const int32_t heights[2] = {s_cur.hl + s_pulse + s_pulse_anti, s_cur.hr + s_pulse - s_pulse_anti};
     for (int i = 0; i < 2; i++) {
         int32_t h = heights[i];
         if (s_lid > 0 && h > CLOSED_H) {
@@ -101,6 +102,13 @@ static void pulse_exec(void *var, int32_t v)
 {
     (void)var;
     s_pulse = v;
+    render();
+}
+
+static void anti_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_pulse_anti = v;
     render();
 }
 
@@ -177,6 +185,7 @@ static void stop_all(void)
 {
     lv_anim_delete(&s_cur, morph_exec);
     lv_anim_delete(&s_cur, pulse_exec);
+    lv_anim_delete(&s_cur, anti_exec);
     lv_anim_delete(&s_cur, sweep_exec);
     lv_anim_delete(&s_cur, bounce_exec);
     lv_anim_delete(&s_cur, wobble_exec);
@@ -190,6 +199,18 @@ static void sweep_loop(lv_anim_t *a)
     lv_anim_t b;
     anim_basic(&b, sweep_exec, -24, 24, 800, lv_anim_path_ease_in_out);
     lv_anim_set_reverse_duration(&b, 800);
+    lv_anim_set_repeat_count(&b, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&b);
+}
+
+/* thinking-agent: left 96 -> 112 while the right goes 96 -> 80, then they swap; period 1,400 ms.
+ * Runs between +16 and -16 once the first half-swing has left the equal heights. */
+static void anti_loop(lv_anim_t *a)
+{
+    (void)a;
+    lv_anim_t b;
+    anim_basic(&b, anti_exec, 16, -16, 700, lv_anim_path_ease_in_out);
+    lv_anim_set_reverse_duration(&b, 700);
     lv_anim_set_repeat_count(&b, LV_ANIM_REPEAT_INFINITE);
     lv_anim_start(&b);
 }
@@ -234,7 +255,7 @@ bool ma_face_anim_build(lv_obj_t *screen, lv_obj_t *eye_left, lv_obj_t *eye_righ
     s_cur = (shape_t){EYE_H, EYE_H, CENTRE_Y, 0, lv_color_hex(0x9DB4C0)};
     s_drawn_color = s_cur.color;
     s_drawn_color_valid = true;
-    s_pulse = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
     s_brows_shown = false;
     s_idle = false;
     return s_brow[0] != NULL && s_brow[1] != NULL;
@@ -249,6 +270,9 @@ static shape_t target(ma_face_state_t st, uint32_t *morph_ms)
     case MA_FACE_THINKING:
         *morph_ms = 200;
         return (shape_t){88, 88, CENTRE_Y, 0, lv_color_hex(0xFFC857)};
+    case MA_FACE_THINKING_AGENT:
+        *morph_ms = 200;
+        return (shape_t){96, 96, CENTRE_Y, 0, lv_color_hex(0xB69CFF)};
     case MA_FACE_SPEAKING:
         *morph_ms = 150;
         return (shape_t){EYE_H, EYE_H, CENTRE_Y, 0, lv_color_hex(0x7BE0A4)};
@@ -274,15 +298,15 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
 
     /* bake the running offsets into the start shape so nothing jumps */
     s_from = s_cur;
-    s_from.hl += s_pulse;
-    s_from.hr += s_pulse;
+    s_from.hl += s_pulse + s_pulse_anti;
+    s_from.hr += s_pulse - s_pulse_anti;
     if (s_lid > 0) {
         s_from.hl = CLOSED_H + (s_from.hl - CLOSED_H) * (100 - s_lid) / 100;
         s_from.hr = CLOSED_H + (s_from.hr - CLOSED_H) * (100 - s_lid) / 100;
     }
     s_from.yc += s_dy;
     s_from.dx += s_dx_gaze + s_dx_sweep + s_dx_wobble;
-    s_pulse = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
     s_second_blink_due = false;
 
     uint32_t morph_ms = 200;
@@ -295,7 +319,7 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
     lv_anim_t a;
     anim_basic(&a, morph_exec, 0, 255, morph_ms,
                st == MA_FACE_IDLE || st == MA_FACE_MUTED || st == MA_FACE_THINKING ||
-                       st == MA_FACE_DISCONNECTED
+                       st == MA_FACE_THINKING_AGENT || st == MA_FACE_DISCONNECTED
                    ? lv_anim_path_ease_out
                    : lv_anim_path_ease_in_out);
     lv_anim_start(&a);
@@ -312,6 +336,12 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
         /* look around: centre -> -24, then -24 <-> +24, period 1,600 ms */
         anim_basic(&a, sweep_exec, 0, -24, 400, lv_anim_path_ease_out);
         lv_anim_set_completed_cb(&a, sweep_loop);
+        lv_anim_start(&a);
+        break;
+    case MA_FACE_THINKING_AGENT:
+        /* anti-phase: centre -> +16 (left 112, right 80), then +16 <-> -16, period 1,400 ms; no sideways move */
+        anim_basic(&a, anti_exec, 0, 16, 350, lv_anim_path_ease_out);
+        lv_anim_set_completed_cb(&a, anti_loop);
         lv_anim_start(&a);
         break;
     case MA_FACE_SPEAKING:
