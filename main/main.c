@@ -12,6 +12,7 @@
 #include "app_factory_reset.h"
 #include "app_recovery.h"
 #include "ma_face.h"
+#include "ma_ha_tools.h"
 #include "ma_memprobe.h"
 #include "ma_voice.h"
 #include "esp_iris.h"
@@ -1204,6 +1205,13 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_board_manager_init_device_by_name(ESP_BOARD_DEVICE_NAME_AUDIO_ADC));
 #endif
     ma_mem_mark("audio.post");
+    ESP_ERROR_CHECK(app_capabilities_register_external_group(
+        &(app_capability_external_group_t) {
+            .group_id = MA_HA_TOOLS_GROUP_ID,
+            .display_name = "Home Assistant tools",
+            .llm_visible_by_default = true,
+            .reg = ma_ha_tools_app_register,
+        }));
     ma_mem_mark("claw.pre");
     ESP_ERROR_CHECK(app_claw_start(s_claw_config, s_hw_registry));
     ma_mem_mark("claw.post");

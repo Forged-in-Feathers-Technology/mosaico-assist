@@ -17,6 +17,7 @@ idf_component_register(
         esp_wifi
         gen_bmgr_codes
         ma_face
+        ma_ha_tools
         ma_memprobe
         ma_voice
         mosaico_camera_service

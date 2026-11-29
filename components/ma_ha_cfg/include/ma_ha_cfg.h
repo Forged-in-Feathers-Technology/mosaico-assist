@@ -145,9 +145,11 @@ esp_err_t ma_ha_cfg_init(void);
  * MA_HA_EOS_DEFAULT. */
 esp_err_t ma_ha_cfg_get(ma_ha_cfg_view_t *out);
 
-/* Copy the token into out (NUL-terminated). FOR ma_ha_link ONLY: no HTTP handler, capability,
- * Lua binding or log line may call this (CFG-01 prohibition). ESP_ERR_NOT_FOUND when no token
- * is stored; ESP_ERR_INVALID_SIZE when cap is too small. */
+/* Copy the token into out (NUL-terminated). Readers: ma_ha_link (the WebSocket session) and
+ * components/ma_ha_tools/ma_ha_mcp_client.c, the one capability-side reader (RTR-05, Pitfall 8;
+ * tools/ci/check_token_callers.py names both). No HTTP handler, other capability, Lua binding or
+ * log line may call this (CFG-01 prohibition). ESP_ERR_NOT_FOUND when no token is stored;
+ * ESP_ERR_INVALID_SIZE when cap is too small. */
 esp_err_t ma_ha_cfg_copy_token(char *out, size_t cap);
 
 /* Store the flagged fields and commit once. The result is ma_ha_cfg_core_apply's: a save that
