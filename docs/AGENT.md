@@ -12,9 +12,9 @@ the safety switches do and do not cover. For the basic set-up (address, token, p
    conversation agent your Assist pipeline uses. This changes what you may have seen in the first
    release: if your pipeline uses an AI agent, that agent no longer gets the first try. Home
    Assistant's own commands ("turn on the kitchen light") are answered quickly and without any AI.
-2. Only the answer "no command found" hands the request to the fallback brain. Home Assistant's
-   other answers, such as "there is nothing called that" or "that did not work", are spoken
-   exactly as Home Assistant said them. The fallback brain is not asked about them.
+2. Two answers hand the request to the fallback brain: "no command found" and "there is nothing
+   called that". Home Assistant's other answers, such as "that did not work", are spoken exactly
+   as Home Assistant said them, and the fallback brain is not asked about them.
 3. A request Home Assistant does not recognise, for example "tell me a fun fact about owls", goes
    to the fallback brain. Home Assistant often reads a general question as a question about a
    device ("not aware of any device called ..."); that answer goes to the brain too. With no brain
