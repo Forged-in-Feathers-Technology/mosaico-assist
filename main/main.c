@@ -976,7 +976,9 @@ void app_main(void)
             NULL));
         ESP_ERROR_CHECK(wechat_binding_service_create(
             &(wechat_binding_service_config_t) {
+#if CONFIG_APP_CLAW_CAP_IM_WECHAT
                 .persist = main_wechat_binding_persist,
+#endif
                 .initially_configured =
                     s_config->wechat_token[0] != '\0' &&
                     s_config->wechat_base_url[0] != '\0',
