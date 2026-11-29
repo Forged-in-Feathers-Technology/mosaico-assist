@@ -42,7 +42,9 @@ static ma_route_decision_t route_miss(const ma_router_cfg_t *cfg)
         }
         return fail(MA_ROUTE_FAIL_NO_KEY);
     case MA_BRAIN_HA:
-        return ha_ai(cfg->ha_agent_id);
+        /* no agent chosen means the first agent HA lists (WR-03); a chosen one is never replaced */
+        return ha_ai(cfg->ha_agent_id != NULL && cfg->ha_agent_id[0] != '\0' ? cfg->ha_agent_id
+                                                                              : cfg->first_agent_id);
     case MA_BRAIN_AUTO:
         return ha_ai(cfg->auto_agent_id);
     case MA_BRAIN_OFF:

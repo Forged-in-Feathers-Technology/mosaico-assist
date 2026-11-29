@@ -684,16 +684,23 @@ static void refresh_brain(void)
     }
     ma_ha_cfg_view_t v;
     char auto_id[MA_HA_CFG_AGENT_CAP];
+    char first_id[MA_HA_CFG_AGENT_CAP];
     auto_id[0] = '\0';
+    first_id[0] = '\0';
     ma_router_cfg_t rc = {0};
     const ma_router_cfg_t *use = NULL;   /* unreadable config: no brain (Off), never a hang */
     if (ma_ha_cfg_get(&v) == ESP_OK) {
         if (ma_ha_link_auto_agent(auto_id, sizeof auto_id) != ESP_OK) {
             auto_id[0] = '\0';
         }
+        /* WR-03: brain "ha" with no agent saved means the first agent HA lists */
+        if (ma_ha_link_first_agent(first_id, sizeof first_id) != ESP_OK) {
+            first_id[0] = '\0';
+        }
         rc.brain = map_brain(v.brain);
         rc.ha_agent_id = v.brain_agent;
         rc.auto_agent_id = auto_id;
+        rc.first_agent_id = first_id;
         rc.claw_ready = ma_agent_ready() == MA_AGENT_READY;
         use = &rc;
     }

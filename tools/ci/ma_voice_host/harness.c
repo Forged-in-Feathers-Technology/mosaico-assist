@@ -2,7 +2,7 @@
  * Host harness for components/ma_voice (ma_voice_core), driven by tools/ci/test_ma_voice_host.py.
  *
  *   harness run SCRIPT                replays SCRIPT (one input per line) on the fake clock
- *   harness route SPEECH TYPE CODE [BRAIN HA_AGENT AUTO_AGENT READY]
+ *   harness route SPEECH TYPE CODE [BRAIN HA_AGENT AUTO_AGENT READY [FIRST_AGENT]]
  *                                     prints the ma_router_route route: 0 speak HA, 1 handoff to ESP-Claw,
  *                                     2 handoff to a HA AI agent, 3 fail (BRAIN auto|claw|ha|off, "-" no agent;
  *                                     default: claw, ready)
@@ -15,7 +15,8 @@
  *   cfg KEY VALUE           (before the first input) eos_mode quick|default, quick_rms, quick_speech_frames,
  *                           quick_hangover_ms, listen_cap_ms, reply_timeout_ms, run_start_timeout_ms, guard_ms,
  *                           fallback_timeout_ms, reply_cap_bytes, followup_window_ms
- *   brain MODE HA_AGENT AUTO_AGENT READY   auto|claw|ha|off, "-" for no agent id, 1 when ESP-Claw is ready;
+ *   brain MODE HA_AGENT AUTO_AGENT READY [FIRST_AGENT]   auto|claw|ha|off, "-" for no agent id, 1 when
+ *                           ESP-Claw is ready, FIRST_AGENT the first agent HA lists (default none);
  *                           applies from the next press (the default is off)
  *   frames NOW COUNT LEVEL  COUNT frames of 320 samples at LEVEL, 20 ms apart from NOW; prints one FR line
  *   tone_done LISTEN|END|ERROR NOW
@@ -47,7 +48,7 @@ static ma_voice_core_t g_core;
 static ma_voice_core_cfg_t g_cfg;
 static int g_inited;
 static ma_router_cfg_t g_rcfg = {.brain = MA_BRAIN_OFF};  /* the harness's own copy: for the ROUTE line */
-static char g_rha[64], g_rauto[64];
+static char g_rha[64], g_rauto[64], g_rfirst[64];
 static int g_rcfg_set;
 
 static void ensure_init(void)
@@ -176,13 +177,15 @@ static ma_brain_t parse_brain(const char *s)
                                                                                                            : MA_BRAIN_AUTO;
 }
 
-static void set_brain(const char *mode, const char *ha, const char *au, int ready)
+static void set_brain(const char *mode, const char *ha, const char *au, int ready, const char *first)
 {
     snprintf(g_rha, sizeof g_rha, "%s", strcmp(ha, "-") == 0 ? "" : ha);
     snprintf(g_rauto, sizeof g_rauto, "%s", strcmp(au, "-") == 0 ? "" : au);
+    snprintf(g_rfirst, sizeof g_rfirst, "%s", first == NULL || strcmp(first, "-") == 0 ? "" : first);
     g_rcfg.brain = parse_brain(mode);
     g_rcfg.ha_agent_id = g_rha;
     g_rcfg.auto_agent_id = g_rauto;
+    g_rcfg.first_agent_id = g_rfirst;
     g_rcfg.claw_ready = ready != 0;
     g_rcfg_set = 1;
     ma_voice_core_set_brain(&g_core, &g_rcfg);
@@ -338,7 +341,8 @@ static int run_script(const char *path)
             char *mode = token(&rest);
             char *ha = token(&rest);
             char *au = token(&rest);
-            set_brain(mode, ha, au, atoi(token(&rest)));
+            const int ready = atoi(token(&rest));
+            set_brain(mode, ha, au, ready, token(&rest));
         } else if (strcmp(cmd, "turn") == 0) {
             turn_override = (int64_t)strtol(token(&rest), NULL, 10);
         } else if (strcmp(cmd, "link") == 0) {
@@ -546,7 +550,7 @@ int main(int argc, char **argv)
         ma_router_input_t in = {.speech = argv[2], .response_type = argv[3], .code = argv[4]};
         ma_router_cfg_t rc = {.brain = MA_BRAIN_CLAW, .ha_agent_id = "-", .auto_agent_id = "-", .claw_ready = true};
         if (argc >= 9) {
-            set_brain(argv[5], argv[6], argv[7], atoi(argv[8]));
+            set_brain(argv[5], argv[6], argv[7], atoi(argv[8]), argc >= 10 ? argv[9] : NULL);
             rc = g_rcfg;
         }
         printf("%d\n", (int)ma_router_route(&in, &rc).route);

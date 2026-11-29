@@ -222,6 +222,19 @@ class Router(VoiceBase):
                             (("auto", "-", "conversation.home_assistant", "0"), "3")]:
             self.assertEqual(self.route(*miss, *brain), want, brain)
 
+    def test_brain_ha_with_no_agent_chosen_uses_the_first_agent_ha_lists(self):
+        # WR-03: ma_ha_cfg.h and ma_ha_web_json.c document "" as "the first agent HA lists"
+        for code, none_left in (("no_intent_match", "3"), ("no_valid_targets", "0")):
+            miss = ("x", "error", code)
+            for brain, want in [(("ha", "-", "-", "0", "conv.first"), "2"),
+                                (("ha", "-", "conv.auto", "0", "conv.first"), "2"),
+                                (("ha", "conv.x", "-", "0", "conv.first"), "2"),
+                                (("ha", "-", "-", "0", "-"), none_left),
+                                (("ha", "conversation.home_assistant", "-", "0", "conv.first"), none_left),
+                                (("auto", "-", "-", "0", "conv.first"), none_left),
+                                (("off", "-", "-", "0", "conv.first"), none_left)]:
+                self.assertEqual(self.route(*miss, *brain), want, (code, brain))
+
     def test_a_device_miss_goes_to_a_brain_and_is_spoken_by_ha_when_none_can_answer(self):
         # D-01 amended: no_valid_targets takes a brain like a miss; where a miss would FAIL, HA speaks
         miss = ("x", "error", "no_valid_targets")
@@ -777,6 +790,15 @@ class BrainStage(VoiceBase):
         r = self.run_script("brain ha conv.x - 0\n" + LINK + CONV + self.MISS)
         step2 = r.where("SEND_CONVERSATION")[1]
         self.assertEqual(r.conversation(step2), ("hello", "conv.x", ""))
+
+    def test_brain_ha_with_no_agent_saved_addresses_the_first_listed_agent_and_a_chosen_one_wins(self):
+        # WR-03: the empty brain_agent is the first agent HA lists, never the Automatic agent
+        for brain, agent in (("ha - conv.auto 0 conv.first", "conv.first"), ("ha conv.x conv.auto 0 conv.first", "conv.x")):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + self.MISS)
+            convs = r.where("SEND_CONVERSATION")
+            self.assertEqual(len(convs), 2, brain)
+            self.assertEqual(r.conversation(convs[1]), ("hello", agent, ""), brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
 
 
 GOLDEN = HERE / "ma_voice_host" / "golden" / "routing.jsonl"

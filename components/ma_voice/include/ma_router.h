@@ -10,7 +10,9 @@
  * speech text: HA's apology wording is data, not a signal.
  *
  * D-09: which brain takes a miss is configuration. Off and an unconfigured Home Assistant brain end
- * the turn (FAIL, nothing is spoken); ESP-Claw that is not ready ends it as "no key".
+ * the turn (FAIL, nothing is spoken); ESP-Claw that is not ready ends it as "no key". A Home
+ * Assistant brain with no agent chosen (an empty id) uses the first agent HA lists (review WR-03);
+ * it is unconfigured only when HA lists none.
  * The built-in agent conversation.home_assistant is never a fallback brain (it is the one that
  * just missed).
  */
@@ -42,6 +44,7 @@ typedef struct {
     ma_brain_t brain;
     const char *ha_agent_id;    /* the chosen agent for MA_BRAIN_HA; NULL or "" when none */
     const char *auto_agent_id;  /* the agent Automatic would use; NULL or "" when there is none */
+    const char *first_agent_id; /* MA_BRAIN_HA with no chosen agent: the first agent HA lists; NULL or "" when none */
     bool claw_ready;            /* the ESP-Claw agent has what it needs (a key) */
 } ma_router_cfg_t;
 

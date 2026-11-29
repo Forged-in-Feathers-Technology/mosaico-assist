@@ -360,6 +360,22 @@ class AgentCache(HostCase):
         info = self.info(rows[8])
         self.assertEqual((info["agents_ok"], info["agents"], info["auto"]), ("1", "", "-"))
 
+    def test_first_agent_is_the_first_listed_one_and_ignores_the_pipeline_engine(self):
+        # WR-03: brain "ha" with no agent chosen uses the first agent HA lists, not the Automatic pick
+        answer = agents_result(2, [agent(BUILTIN), agent("conversation.ollama"), agent("conversation.openai")])
+        for pipeline in (ENTRY_LLM, ENTRY_BUILTIN, ENTRY_NONE):
+            with self.subTest(engine=pipeline["conversation_engine"]):
+                rows = self.script(up_in(pipeline) + ["info", "text 50 " + answer, "info"])
+                self.assertEqual(self.info(rows[7])["first"], "-")             # nothing cached yet
+                self.assertEqual(self.info(rows[9])["first"], "conversation.ollama")
+        rows = self.script(up_in(ENTRY_LLM) + ["text 50 " + answer, "info"])
+        self.assertEqual(self.info(rows[8])["auto"], "conversation.openai")   # Automatic still prefers the engine
+
+    def test_first_agent_is_none_when_ha_lists_only_the_built_in_one_or_nothing(self):
+        for listed in ([], [agent(BUILTIN)]):
+            rows = self.script(up_in(ENTRY_LLM) + ["text 50 " + agents_result(2, listed), "info"])
+            self.assertEqual(self.info(rows[8])["first"], "-", listed)
+
     def test_automatic_never_returns_the_built_in_agent(self):
         for pipeline in (ENTRY_BUILTIN, ENTRY_NONE, ENTRY_LLM):
             for listed in ([], [agent(BUILTIN)], [agent(BUILTIN), agent("conversation.x")]):

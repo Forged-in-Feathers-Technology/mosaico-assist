@@ -86,6 +86,11 @@ esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id);
  */
 esp_err_t ma_ha_link_auto_agent(char *out, size_t cap);
 
+/* The first cached conversation agent HA listed (never conversation.home_assistant, the pipeline's
+ * engine is not consulted): what brain "ha" with no agent chosen addresses (review WR-03). Same
+ * return codes as ma_ha_link_auto_agent. */
+esp_err_t ma_ha_link_first_agent(char *out, size_t cap);
+
 /* One binary audio frame: the handler id from the run-start event, then samples s16le mono
  * 16 kHz (at most 4096 samples). send_end sends the end-of-audio frame (the handler byte alone). */
 esp_err_t ma_ha_link_send_audio(uint8_t handler, const int16_t *pcm, size_t samples);

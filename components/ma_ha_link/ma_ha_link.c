@@ -699,7 +699,7 @@ esp_err_t ma_ha_link_send_conversation_to(const char *text, const char *agent_id
     return send_cmd(MA_LINK_CMD_CONVERSATION_TO, text, 0, agent_id, conversation_id_or_null, out_id);
 }
 
-esp_err_t ma_ha_link_auto_agent(char *out, size_t cap)
+static esp_err_t copy_agent(const char *(*pick)(const ma_ha_link_core_t *), char *out, size_t cap)
 {
     if (out == NULL || cap == 0) {
         return ESP_ERR_INVALID_ARG;
@@ -710,7 +710,7 @@ esp_err_t ma_ha_link_auto_agent(char *out, size_t cap)
     }
     esp_err_t rc = ESP_ERR_NOT_FOUND;
     xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
-    const char *id = ma_ha_link_core_auto_agent(s_core);
+    const char *id = pick(s_core);
     if (id != NULL && id[0] != '\0') {
         const size_t len = strlen(id);
         if (len >= cap) {
@@ -722,6 +722,16 @@ esp_err_t ma_ha_link_auto_agent(char *out, size_t cap)
     }
     xSemaphoreGiveRecursive(s_lock);
     return rc;
+}
+
+esp_err_t ma_ha_link_auto_agent(char *out, size_t cap)
+{
+    return copy_agent(ma_ha_link_core_auto_agent, out, cap);
+}
+
+esp_err_t ma_ha_link_first_agent(char *out, size_t cap)
+{
+    return copy_agent(ma_ha_link_core_first_agent, out, cap);
 }
 
 esp_err_t ma_ha_link_send_run_tts(const char *text, uint32_t *out_id)

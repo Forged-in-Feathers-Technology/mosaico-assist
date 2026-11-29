@@ -556,8 +556,13 @@ const char *ma_ha_link_core_auto_agent(const ma_ha_link_core_t *c)
     if (c->engine[0] != '\0' && strcmp(c->engine, MA_HA_BUILTIN_AGENT) != 0) {
         return c->engine;
     }
+    return ma_ha_link_core_first_agent(c);
+}
+
+const char *ma_ha_link_core_first_agent(const ma_ha_link_core_t *c)
+{
     /* The cache never holds the built-in agent (ma_ha_parse_agent_list drops it). */
-    if (c->agents.count > 0 && strcmp(c->agents.agents[0].id, MA_HA_BUILTIN_AGENT) != 0) {
+    if (c != NULL && c->agents.count > 0 && strcmp(c->agents.agents[0].id, MA_HA_BUILTIN_AGENT) != 0) {
         return c->agents.agents[0].id;
     }
     return NULL;

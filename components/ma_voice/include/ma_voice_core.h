@@ -266,13 +266,15 @@ typedef struct ma_voice_core {
     bool malat_ready;
     ma_voice_counters_t counters;
     /* Phase 3 brain stage */
-    ma_router_cfg_t brain;  /* the running turn's snapshot; its strings point at brain_ha / brain_auto */
+    ma_router_cfg_t brain;  /* the running turn's snapshot; its strings point at brain_ha / brain_auto / brain_first */
     char brain_ha[64];
     char brain_auto[64];
+    char brain_first[64];
     ma_brain_t next_brain;  /* set by ma_voice_core_set_brain, applied at the next press */
     bool next_claw_ready;
     char next_ha[64];
     char next_auto[64];
+    char next_first[64];
     ma_voice_answerer_t answerer;
     bool handoff;
     int brain_kind;         /* 0 none, 1 ha_ai, 2 agent */

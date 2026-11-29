@@ -146,7 +146,9 @@ int main(void)
                 printf("%s%s", i > 0 ? "," : "", g_c.agents.agents[i].id);
             }
             const char *auto_agent = ma_ha_link_core_auto_agent(&g_c);
-            printf("\tauto=%s\n", auto_agent != NULL ? auto_agent : "-");
+            const char *first_agent = ma_ha_link_core_first_agent(&g_c);
+            printf("\tauto=%s\tfirst=%s\n", auto_agent != NULL ? auto_agent : "-",
+                   first_agent != NULL ? first_agent : "-");
             continue;
         }
         if (strcmp(cmd, "bld") == 0) {

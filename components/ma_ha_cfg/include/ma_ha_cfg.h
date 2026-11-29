@@ -76,7 +76,7 @@ typedef struct {
     ma_ha_eos_t eos;
     bool token_set;
     ma_ha_brain_t brain;
-    char brain_agent[MA_HA_CFG_AGENT_CAP];   /* "" = the first agent HA lists (plan 03-08) */
+    char brain_agent[MA_HA_CFG_AGENT_CAP];   /* "" = the first agent HA lists, read at each press (03-08, WR-03) */
     bool allow_locks;     /* off unless a stored 1 (D-13) */
     bool allow_alarm;
     bool allow_covers;

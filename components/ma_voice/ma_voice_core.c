@@ -174,10 +174,12 @@ static void apply_brain(ma_voice_core_t *c)
 {
     memcpy(c->brain_ha, c->next_ha, sizeof c->brain_ha);
     memcpy(c->brain_auto, c->next_auto, sizeof c->brain_auto);
+    memcpy(c->brain_first, c->next_first, sizeof c->brain_first);
     c->brain.brain = c->next_brain;
     c->brain.claw_ready = c->next_claw_ready;
     c->brain.ha_agent_id = c->brain_ha;
     c->brain.auto_agent_id = c->brain_auto;
+    c->brain.first_agent_id = c->brain_first;
 }
 
 void ma_voice_core_set_brain(ma_voice_core_t *c, const ma_router_cfg_t *cfg)
@@ -187,12 +189,14 @@ void ma_voice_core_set_brain(ma_voice_core_t *c, const ma_router_cfg_t *cfg)
         c->next_claw_ready = false;
         c->next_ha[0] = '\0';
         c->next_auto[0] = '\0';
+        c->next_first[0] = '\0';
         return;
     }
     c->next_brain = cfg->brain;
     c->next_claw_ready = cfg->claw_ready;
     copy_id(c->next_ha, sizeof c->next_ha, cfg->ha_agent_id);
     copy_id(c->next_auto, sizeof c->next_auto, cfg->auto_agent_id);
+    copy_id(c->next_first, sizeof c->next_first, cfg->first_agent_id);
 }
 
 void ma_voice_core_init(ma_voice_core_t *c, const ma_voice_core_cfg_t *cfg)

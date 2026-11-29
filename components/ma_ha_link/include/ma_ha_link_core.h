@@ -188,6 +188,11 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
  * did not report. The pointer stays valid until the next ma_ha_link_core_step. */
 const char *ma_ha_link_core_auto_agent(const ma_ha_link_core_t *c);
 
+/* The first agent Home Assistant listed (the cache holds none of the built-in agent), or NULL when
+ * the cache is empty: what a Home Assistant brain with no agent chosen uses (review WR-03). Unlike
+ * the Automatic agent it ignores the pipeline's engine. Valid until the next ma_ha_link_core_step. */
+const char *ma_ha_link_core_first_agent(const ma_ha_link_core_t *c);
+
 /* Build the text of a begun MA_LINK_CMD_CONVERSATION_TO: conversation/process to agent_id with the
  * pipeline's language, and conversation_id only when it is not NULL or empty (D-02, D-07).
  * Returns the length, or -1 for an empty agent id, a NULL text or a buffer that is too small. */

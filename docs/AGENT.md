@@ -48,7 +48,9 @@ On the device web page, section Home Assistant, the Fallback brain select has th
   miss shows "Agent has no API key. Add one in the web page."
 - **A listed Home Assistant agent.** Press Test connection first: the list appears after the test.
   The device keeps at most 8 listed agents. A saved agent that Home Assistant no longer lists is
-  shown as "(not listed)".
+  shown as "(not listed)". Saved through the API as brain `ha` with no agent, the device uses the
+  first agent Home Assistant lists other than the built-in one (not the pipeline's agent, as
+  Automatic would); if Home Assistant lists none, a miss shows "No fallback brain set".
 - **Off.** A miss shows the error line, nothing else answers.
 
 Changing the brain or the switches does not reconnect the device to Home Assistant.

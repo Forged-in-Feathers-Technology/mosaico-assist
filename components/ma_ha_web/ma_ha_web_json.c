@@ -124,7 +124,7 @@ static bool token_chars_ok(const char *t)
 
 /* An agent id: no quote, backslash or byte below 0x20 (it is sent in a JSON string), and never the
  * built-in agent, which the router already tries first (D-11). Empty is fine: it means "the first
- * agent HA lists". */
+ * agent HA lists" (the voice service asks the link for it at each press, review WR-03). */
 static bool agent_id_ok(const char *a)
 {
     for (const char *p = a; *p != '\0'; p++) {
