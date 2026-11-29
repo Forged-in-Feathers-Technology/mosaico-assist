@@ -56,7 +56,7 @@ python3 tools/ci/check_scrub.py
 
 | id | result |
 | --- | --- |
-| RTR-01 router is a host-tested function; routes only on structured no_intent_match | pending (plan 03-13 Task 2) |
+| RTR-01 router is a host-tested function; routes only on structured no_intent_match or no_valid_targets (D-01 amended) | pending (plan 03-13 Task 2) |
 | RTR-02 "Sorry, I didn't understand" never spoken on a fall-through | pending (plan 03-13 Task 2) |
 | RTR-03 transcript goes to the agent, reply spoken in the HA voice | pending (plan 03-13 Task 2) |
 | RTR-04 user chooses the fallback brain | pending (plan 03-13 Task 2) |

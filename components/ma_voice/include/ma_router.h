@@ -1,10 +1,13 @@
 /*
  * ma_router: who answers a conversation result. Pure C, no IDF header.
  *
- * D-01: Home Assistant answers everything it understood and everything it refused on purpose. Only a
- * structured miss, response_type exactly "error" with code exactly "no_intent_match" (case-sensitive
- * byte compare), hands the turn to a fallback brain. The decision NEVER reads the speech text: HA's
- * apology wording is data, not a signal.
+ * D-01 (amended 2026-11-29 after the 03-13 bench): Home Assistant answers everything it understood and
+ * everything it refused on purpose. A structured miss, response_type exactly "error" with code exactly
+ * "no_intent_match" or "no_valid_targets" (case-sensitive byte compare), hands the turn to a fallback
+ * brain. no_valid_targets is HA's sentence patterns reading a general question as a device query; when
+ * no brain can take it, HA's own sentence is spoken (a no_intent_match with no brain is FAIL).
+ * failed_to_handle and every other code are spoken as HA wrote them. The decision NEVER reads the
+ * speech text: HA's apology wording is data, not a signal.
  *
  * D-09: which brain takes a miss is configuration. Off and an unconfigured Home Assistant brain end
  * the turn (FAIL, nothing is spoken); ESP-Claw that is not ready ends it as "no key".

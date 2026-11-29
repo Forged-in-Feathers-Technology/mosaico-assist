@@ -200,7 +200,9 @@ class Router(VoiceBase):
         for speech, rtype, code, want in [
                 ("Turned on the lamp", "action_done", "-", "0"),
                 ("Sorry, I couldn't understand that", "error", "no_intent_match", "1"),
-                ("", "error", "no_valid_targets", "0"), ("x", "error", "failed_to_handle", "0"),
+                ("", "error", "no_valid_targets", "1"), ("x", "error", "failed_to_handle", "0"),
+                ("x", "error", "No_Valid_Targets", "0"), ("x", "error", "no_valid_targets ", "0"),
+                ("x", "query_answer", "no_valid_targets", "0"),
                 ("x", "error", "No_Intent_Match", "0"), ("x", "Error", "no_intent_match", "0"),
                 ("x", "action_done", "no_intent_match", "0"), ("x", "error", "no_intent_match ", "0")]:
             self.assertEqual(self.route(speech, rtype, code), want, (speech, rtype, code))
@@ -209,6 +211,7 @@ class Router(VoiceBase):
         for speech in ("", "Sorry, I couldn't understand that", "I did not understand", "no_intent_match"):
             self.assertEqual(self.route(speech, "error", "no_intent_match"), "1", speech)
             self.assertEqual(self.route(speech, "error", "failed_to_handle"), "0", speech)
+            self.assertEqual(self.route(speech, "error", "no_valid_targets"), "1", speech)
 
     def test_the_brain_rules(self):
         miss = ("x", "error", "no_intent_match")
@@ -217,6 +220,16 @@ class Router(VoiceBase):
                             (("ha", "conversation.home_assistant", "-", "0"), "3"),
                             (("auto", "-", "conv.y", "0"), "2"), (("auto", "-", "-", "1"), "3"),
                             (("auto", "-", "conversation.home_assistant", "0"), "3")]:
+            self.assertEqual(self.route(*miss, *brain), want, brain)
+
+    def test_a_device_miss_goes_to_a_brain_and_is_spoken_by_ha_when_none_can_answer(self):
+        # D-01 amended: no_valid_targets takes a brain like a miss; where a miss would FAIL, HA speaks
+        miss = ("x", "error", "no_valid_targets")
+        for brain, want in [(("off", "-", "-", "1"), "0"), (("claw", "-", "-", "0"), "0"), (("claw", "-", "-", "1"), "1"),
+                            (("ha", "conv.x", "-", "0"), "2"), (("ha", "-", "-", "0"), "0"),
+                            (("ha", "conversation.home_assistant", "-", "0"), "0"),
+                            (("auto", "-", "conv.y", "0"), "2"), (("auto", "-", "-", "1"), "0"),
+                            (("auto", "-", "conversation.home_assistant", "0"), "0")]:
             self.assertEqual(self.route(*miss, *brain), want, brain)
 
 
@@ -568,13 +581,25 @@ class Handoff(VoiceBase):
 
     def test_ha_s_own_refusals_are_spoken_as_written_with_any_brain(self):
         for brain in ("claw - - 1", "ha conv.x - 0", "auto - conv.y 0", "off - - 0"):
-            for code, speech in (("failed_to_handle", "Timers are not supported"), ("no_valid_targets", "No such lamp")):
+            for code, speech in (("failed_to_handle", "Timers are not supported"),):
                 r = self.run_script("brain %s\n" % brain + LINK + CONV +
                                     "event CONV_RESULT 2680 error %s %s\n" % (code, speech))
                 self.assertEqual([r.compact(a) for a in r.where("SEND_RUN_TTS")], ["SEND_RUN_TTS(%s)" % speech])
                 self.assertEqual(r.where("HANDOFF_AGENT"), [])
                 self.assertEqual(len(r.where("SEND_CONVERSATION")), 1)  # only step 1
                 self.assertEqual(r.view([a for a in r.acts if a[0] == 2680 and a[2] == "VIEW"][-1])["ans"], "ha")
+
+    def test_a_device_miss_hands_off_with_a_brain_and_is_never_spoken_then(self):
+        r = self.run_script(CLAW + LINK + CONV + "event CONV_RESULT 2680 error no_valid_targets No such device\n")
+        self.assertEqual([r.compact(a) for a in r.where("HANDOFF_AGENT")], ["HANDOFF_AGENT(hello)"])
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+
+    def test_a_device_miss_without_a_ready_brain_is_spoken_as_written(self):
+        for brain in ("off - - 0", "claw - - 0", "auto - - 0", "ha - - 0"):
+            r = self.run_script("brain %s\n" % brain + LINK + CONV + "event CONV_RESULT 2680 error no_valid_targets No such lamp\n")
+            self.assertEqual([r.compact(a) for a in r.where("SEND_RUN_TTS")], ["SEND_RUN_TTS(No such lamp)"], brain)
+            self.assertEqual(r.where("HANDOFF_AGENT"), [], brain)
+            self.assertEqual(r.view([a for a in r.acts if a[0] == 2680 and a[2] == "VIEW"][-1])["ans"], "ha", brain)
 
     def test_a_brain_that_is_off_or_not_ready_ends_the_miss_without_speech(self):
         for brain, err in (("off - - 0", "no_brain"), ("claw - - 0", "agent_no_key"), ("auto - - 0", "no_brain"),
@@ -757,7 +782,7 @@ class BrainStage(VoiceBase):
 GOLDEN = HERE / "ma_voice_host" / "golden" / "routing.jsonl"
 ROUTE_ANSWERER = {0: "ha", 1: "agent", 2: "ha_ai", 3: "none"}
 GOLDEN_NAMES = """open-claw open-auto-ha-ai open-ha-agent open-off open-auto-none open-claw-not-ready open-ha-builtin-agent
-unknown-spoken nonexistent-spoken timer-failed-to-handle-spoken fuzzy-empty-success-silent action-done-spoken
+unknown-handoff nonexistent-handoff nonexistent-no-brain-spoken general-question-device-miss-handoff timer-failed-to-handle-spoken fuzzy-empty-success-silent action-done-spoken
 query-answer-spoken error-unknown-code-spoken error-missing-code-spoken no-intent-empty-speech-handoff
 speech-trap-sorry-spoken odd-case-code-spoken odd-case-type-spoken blank-stt whitespace-stt cancel-during-brain
 brain-timeout-14999 brain-timeout-15000 late-reply-after-cancel agent-key-rejected agent-unreachable ha-ai-error-result

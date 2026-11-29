@@ -16,8 +16,11 @@ the safety switches do and do not cover. For the basic set-up (address, token, p
    other answers, such as "there is nothing called that" or "that did not work", are spoken
    exactly as Home Assistant said them. The fallback brain is not asked about them.
 3. A request Home Assistant does not recognise, for example "tell me a fun fact about owls", goes
-   to the fallback brain. Home Assistant matches loosely, so some questions you expect to reach the
-   brain are answered by Home Assistant instead.
+   to the fallback brain. Home Assistant often reads a general question as a question about a
+   device ("not aware of any device called ..."); that answer goes to the brain too. With no brain
+   set up, or the on-device agent without a key, you hear Home Assistant's own sentence instead.
+   Home Assistant matches loosely, so some questions you expect to reach the brain are still
+   answered by Home Assistant.
 4. The brain has 15 seconds to answer. The face shows a different thinking look and the response
    line shows who answered, `Agent` or `HA AI`, with up to two short lines for the Home Assistant
    tools the on-device agent used. Nothing extra is spoken while it works.

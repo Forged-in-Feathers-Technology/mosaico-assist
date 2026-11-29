@@ -29,13 +29,8 @@ static ma_route_decision_t ha_ai(const char *id)
     return d;
 }
 
-ma_route_decision_t ma_router_route(const ma_router_input_t *in, const ma_router_cfg_t *cfg)
+static ma_route_decision_t route_miss(const ma_router_cfg_t *cfg)
 {
-    /* D-01: exact, case-sensitive compare of the two structured fields; the speech is never read. */
-    if (in == NULL || in->response_type == NULL || in->code == NULL || strcmp(in->response_type, "error") != 0 ||
-        strcmp(in->code, "no_intent_match") != 0) {
-        return speak();
-    }
     if (cfg == NULL) {
         return fail(MA_ROUTE_FAIL_NO_BRAIN);
     }
@@ -54,4 +49,24 @@ ma_route_decision_t ma_router_route(const ma_router_input_t *in, const ma_router
     default:
         return fail(MA_ROUTE_FAIL_NO_BRAIN);
     }
+}
+
+ma_route_decision_t ma_router_route(const ma_router_input_t *in, const ma_router_cfg_t *cfg)
+{
+    /* D-01 (amended 2026-11-29): exact, case-sensitive compare of the two structured fields; the
+     * speech is never read. */
+    if (in == NULL || in->response_type == NULL || in->code == NULL || strcmp(in->response_type, "error") != 0) {
+        return speak();
+    }
+    if (strcmp(in->code, "no_intent_match") == 0) {
+        return route_miss(cfg);
+    }
+    if (strcmp(in->code, "no_valid_targets") == 0) {
+        /* HA read the sentence as a device query and found no such device. Its patterns catch general
+         * questions ("tell me a fun fact about owls"), so a brain gets the turn; with no brain able to
+         * answer, HA's own sentence is still the best reply and is spoken. */
+        ma_route_decision_t d = route_miss(cfg);
+        return d.route == MA_ROUTE_FAIL ? speak() : d;
+    }
+    return speak();
 }
