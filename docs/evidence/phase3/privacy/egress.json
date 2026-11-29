@@ -1,0 +1,335 @@
+{
+  "classes": {
+    "dhcp": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 584,
+      "bytes_up": 0,
+      "flows": 1,
+      "packets_down": 2,
+      "packets_up": 0,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    "dns": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 339,
+      "bytes_up": 126,
+      "flows": 4,
+      "packets_down": 4,
+      "packets_up": 4,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    "ha-http": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 6,
+      "bytes_up": 12,
+      "flows": 1,
+      "packets_down": 5,
+      "packets_up": 7,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    "ha-ws": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 2085,
+      "bytes_up": 902,
+      "flows": 1,
+      "packets_down": 193,
+      "packets_up": 251,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 59,
+        "pong": 0,
+        "text": 3
+      }
+    },
+    "region_service": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 2928,
+      "bytes_up": 383,
+      "flows": 1,
+      "packets_down": 10,
+      "packets_up": 12,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    "sntp": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 48,
+      "bytes_up": 48,
+      "flows": 1,
+      "packets_down": 1,
+      "packets_up": 1,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    "unclassified": {
+      "audio_shaped_flows": 0,
+      "bytes_down": 6288,
+      "bytes_up": 772,
+      "flows": 3,
+      "packets_down": 16,
+      "packets_up": 19,
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    }
+  },
+  "duration_s": 925.767,
+  "flows": [
+    {
+      "audio_shaped": false,
+      "bytes_down": 6,
+      "bytes_up": 12,
+      "class": "ha-http",
+      "packets_down": 5,
+      "packets_up": 7,
+      "peak_bytes_per_s_up": 6,
+      "peer": "lan",
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "class": "unclassified",
+      "packets_down": 2,
+      "packets_up": 2,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 584,
+      "bytes_up": 0,
+      "class": "dhcp",
+      "packets_down": 2,
+      "packets_up": 0,
+      "peak_bytes_per_s_up": 0,
+      "peer": "lan",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 157,
+      "bytes_up": 40,
+      "class": "dns",
+      "packets_down": 1,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 40,
+      "peer": "lan",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 2928,
+      "bytes_up": 383,
+      "class": "region_service",
+      "packets_down": 10,
+      "packets_up": 12,
+      "peak_bytes_per_s_up": 212,
+      "peer": "public",
+      "tls_sni_listed": true,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 2085,
+      "bytes_up": 902,
+      "class": "ha-ws",
+      "packets_down": 193,
+      "packets_up": 251,
+      "peak_bytes_per_s_up": 438,
+      "peer": "lan",
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 59,
+        "pong": 0,
+        "text": 3
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 94,
+      "bytes_up": 30,
+      "class": "dns",
+      "packets_down": 1,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 30,
+      "peer": "lan",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 48,
+      "bytes_up": 48,
+      "class": "sntp",
+      "packets_down": 1,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 48,
+      "peer": "public",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 44,
+      "bytes_up": 28,
+      "class": "dns",
+      "packets_down": 1,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 28,
+      "peer": "lan",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 341,
+      "bytes_up": 220,
+      "class": "unclassified",
+      "packets_down": 3,
+      "packets_up": 5,
+      "peak_bytes_per_s_up": 220,
+      "peer": "public",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 44,
+      "bytes_up": 28,
+      "class": "dns",
+      "packets_down": 1,
+      "packets_up": 1,
+      "peak_bytes_per_s_up": 28,
+      "peer": "lan",
+      "transport": "udp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    },
+    {
+      "audio_shaped": false,
+      "bytes_down": 5947,
+      "bytes_up": 552,
+      "class": "unclassified",
+      "packets_down": 11,
+      "packets_up": 12,
+      "peak_bytes_per_s_up": 351,
+      "peer": "public",
+      "tls_sni_listed": false,
+      "transport": "tcp",
+      "ws": {
+        "binary": 0,
+        "close": 0,
+        "ping": 0,
+        "pong": 0,
+        "text": 0
+      }
+    }
+  ],
+  "ipv6_packets_not_inspected": 0,
+  "reasons": [],
+  "verdict": "PASS"
+}

@@ -1,7 +1,7 @@
 # Phase 3: hardware checkpoint results (plan 03-13)
 
-Status: board session run by the user on 2026-11-29. SC1 to SC5 passed by the user's report;
-SC6 (the network egress capture, leg I) was not run. Each row below says pass, fail with what
+Status: board session run by the user on 2026-11-29. SC1 to SC6 passed by the user's report and
+the analysers (SC6 on the third candidate, see below). Each row below says pass, fail with what
 was seen, or not run with why. A failed or unmeasured item is recorded as such, never rewritten.
 
 No device identifier, address, URL, entity name, pipeline name, key or token is recorded in this
@@ -24,14 +24,21 @@ Second candidate, the one the remaining legs ran on: rebuilt from commit `7eecdc
 starts `479163427bf77efb`. `check_sdkconfig_safe.py` PASS and `guard.py check-manifest` accepted
 the bundle before the user installed it.
 
+Third candidate: rebuilt from commit `a6d5a07` (the code review fixes WR-01 to WR-04 and the brain
+hint text), 5,899,052 bytes, sha256 starts `8047b03aa59ca5cf`, `check_sdkconfig_safe.py` PASS and
+`guard.py check-manifest` accepted. On it the user re-checked SC1 (owl fact, Agent badge), the
+blocked lock (A2: refused with the blocked line, lock unchanged) and web chat (answers), all pass,
+and ran leg I (SC6). Agent turns on the re-check: brain_ms 3,279 and 9,111 (one tool call), both
+under the 15 s limit. The HA AI brain was again not run (the brain stayed ESP-Claw).
+
 ## Files this page links
 
 | file | content |
 | --- | --- |
 | `voice/malat.txt` | `parse_malat.py` table of the leg B boot, with the brain and brain_end fields |
 | `agent/maagent.txt` | MAAGENT lines (brain, outcome, brain_ms, tool counts), MAFPS while thinking, MAMEM; MATOOL and MAFACE not measured |
-| `privacy/mapriv.txt` | the MAPRIV line of the leg B boot, the `--check-privacy` result (INCOMPLETE) and the note that the capture was not run |
-| `privacy/egress.json` | not written: leg I (the capture) was not run, so no analyser report exists |
+| `privacy/mapriv.txt` | the MAPRIV line of the leg I idle boot, the `--check-privacy` result (PASS, rc=0) and the analyser verdict, plus the earlier INCOMPLETE attempt |
+| `privacy/egress.json` | the `check_no_audio_egress.py --require-ha-flow` report of the leg I capture (verdict PASS, 926 s); addresses are classed, not listed |
 
 ## Commands that produce the evidence
 
@@ -56,7 +63,7 @@ python3 tools/ci/check_scrub.py
 | SC3 brain choice and its two error lines (RTR-04, D-02, D-09) | pass for the ESP-Claw brain and both error lines (user report, legs B and D). The HA AI brain was not run (no HA AI conversation agent) |
 | SC4 home tools with a blocked call (RTR-05, UI-03, D-08, D-13) | pass (user report, legs E and A2: the agent read the lock and switched the light with tool lines shown; the blocked lock call was refused and the lock did not change) |
 | SC5 safe defaults and documented HA set-up (SAFE-01 to SAFE-04) | pass (`check_sdkconfig_safe.py` PASS on both candidates; leg A: the four switches off and brain Automatic on the web page, Test connection succeeded with the documented HA set-up) |
-| SC6 network egress proof with the HA flow present (Phase 2 SC3 carried, VOX-02) | not run: the user skipped leg I on 2026-11-29. No capture, no `egress.json`; `--check-privacy` on the only boot log is INCOMPLETE (it has a press). Open |
+| SC6 network egress proof with the HA flow present (Phase 2 SC3 carried, VOX-02) | pass on the third candidate (`a6d5a07`): analyser verdict PASS over 926 s with the HA WebSocket flow present, 0 audio-shaped flows, 0 binary WebSocket frames; `--check-privacy` PASS (rc=0, 300 s idle, 0 presses, 0 frames sent). A first attempt without a Reset was INCOMPLETE (`no-ha-ws-flow`, presses counted) and is kept in `privacy/mapriv.txt` |
 
 ## Requirements
 
@@ -71,7 +78,7 @@ python3 tools/ci/check_scrub.py
 | SAFE-01 IM channels off by default | pass (resolved sdkconfig check PASS on the candidate) |
 | SAFE-02 locks, alarm panels, covers and scripts need an opt-in | pass (A2 and leg E: blocked lock call refused, lock unchanged, switches off) |
 | SAFE-03 documented non-admin user and Assist-only endpoint | pass (leg A: Test connection succeeded with the set-up of `docs/AGENT.md`) |
-| SAFE-04 camera frames never leave the device; vision compiled out | pass for the compile-out (resolved sdkconfig check PASS); the network leg is SC6, not run |
+| SAFE-04 camera frames never leave the device; vision compiled out | pass for the compile-out (resolved sdkconfig check PASS); the network leg is SC6, pass |
 | UI-03 screen shows who answered and the tool calls | pass (user report, legs B, C and E: Agent and HA badges, tool lines and the blocked line) |
 
 ## Backstops
