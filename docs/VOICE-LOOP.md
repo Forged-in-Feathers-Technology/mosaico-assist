@@ -20,6 +20,13 @@ unless you press the button.
 5. Pick the Assist pipeline to use (MP3 and WAV text-to-speech such as Piper both work) and a
    sensitivity: Default, or Quick if the device cuts you off too late. Save.
 
+Every request is first tried with Home Assistant's built-in intent engine, whatever
+conversation agent the pipeline you picked uses. If your pipeline uses an AI agent, that agent no
+longer gets the first try.
+
+When Home Assistant has no command for what you said, a fallback brain can answer. To choose it
+and to set up the on-device agent, see [AGENT.md](AGENT.md).
+
 The token is stored on the device and never shown again: the page and `GET /api/ha` only say
 that a token is set.
 
