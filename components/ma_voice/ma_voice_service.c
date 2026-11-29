@@ -12,6 +12,7 @@
  */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -238,18 +239,29 @@ static void player_cb(ma_vplay_evt_t evt)
 
 /* ---- callbacks from the ma_agent worker: copy into a pool slot, post, never block ---- */
 
-/* Task 1 placeholders: every agent error is "unreachable" and every tool line "failed" until the
- * explicit maps of Task 2 replace them. */
+/* Explicit maps, never a numeric copy: the enums are different types with different order (Pitfall 14).
+ * An unknown value maps to the safe end of the range. */
 static ma_voice_error_t map_agent_err(ma_agent_err_t err)
 {
-    (void)err;
-    return MA_VOICE_ERR_AGENT_UNREACHABLE;
+    switch (err) {
+    case MA_AGENT_ERR_NO_KEY:       return MA_VOICE_ERR_AGENT_NO_KEY;
+    case MA_AGENT_ERR_KEY_REJECTED: return MA_VOICE_ERR_AGENT_KEY_REJECTED;
+    case MA_AGENT_ERR_TIMEOUT:      return MA_VOICE_ERR_AGENT_TIMEOUT;
+    case MA_AGENT_ERR_UNREACHABLE:
+    case MA_AGENT_OK:
+    default:                        return MA_VOICE_ERR_AGENT_UNREACHABLE;
+    }
 }
 
 static ma_voice_tool_kind_t map_tool_kind(ma_ha_line_kind_t kind)
 {
-    (void)kind;
-    return MA_VOICE_TOOL_FAILED;
+    switch (kind) {
+    case MA_HA_LINE_READ:    return MA_VOICE_TOOL_READ;
+    case MA_HA_LINE_CONTROL: return MA_VOICE_TOOL_CONTROL;
+    case MA_HA_LINE_BLOCKED: return MA_VOICE_TOOL_BLOCKED;
+    case MA_HA_LINE_FAILED:
+    default:                 return MA_VOICE_TOOL_FAILED;
+    }
 }
 
 static msg_slot_t *agent_slot(void)
@@ -400,6 +412,45 @@ static void log_mapriv(void)
     }
 }
 
+static const char *outcome_code(ma_voice_outcome_t o)
+{
+    switch (o) {
+    case MA_VOICE_OUTCOME_OK:                       return "ok";
+    case MA_VOICE_OUTCOME_CANCEL:                   return "cancel";
+    case MA_VOICE_OUTCOME_ERR_NOTHING_HEARD:        return "error_nothing_heard";
+    case MA_VOICE_OUTCOME_ERR_HA_UNREACHABLE:       return "error_ha_unreachable";
+    case MA_VOICE_OUTCOME_ERR_TOO_LONG:             return "error_too_long";
+    case MA_VOICE_OUTCOME_ERR_PIPELINE_ERROR:       return "error_pipeline_error";
+    case MA_VOICE_OUTCOME_ERR_REPLY_AUDIO_FAILED:   return "error_reply_audio_failed";
+    case MA_VOICE_OUTCOME_ERR_BUSY:                 return "error_busy";
+    case MA_VOICE_OUTCOME_ERR_NO_BRAIN:             return "error_no_brain";
+    case MA_VOICE_OUTCOME_ERR_AGENT_NO_KEY:         return "error_agent_no_key";
+    case MA_VOICE_OUTCOME_ERR_AGENT_KEY_REJECTED:   return "error_agent_key_rejected";
+    case MA_VOICE_OUTCOME_ERR_AGENT_UNREACHABLE:    return "error_agent_unreachable";
+    case MA_VOICE_OUTCOME_ERR_AGENT_TIMEOUT:        return "error_agent_timeout";
+    case MA_VOICE_OUTCOME_ERR_HA_AI_FAILED:         return "error_ha_ai_failed";
+    default:                                        return "error_unknown";
+    }
+}
+
+/* One line per brain turn: codes, counts and times only, never request, reply, agent or conversation
+ * text. brain_ms runs from the end of the HA conversation (the handoff) to the brain's reply, -1 when
+ * the reply never came. */
+static void log_maagent(const ma_voice_malat_t *m)
+{
+    if (m->brain != 1 && m->brain != 2) {
+        return;
+    }
+    const long brain_ms = (m->brain_end_ms >= 0 && m->conv_end_ms >= 0) ? (long)(m->brain_end_ms - m->conv_end_ms) : -1;
+    char line[160];
+    const int n = snprintf(line, sizeof line, "MAAGENT turn=%lu brain=%s outcome=%s brain_ms=%ld tools=%lu dropped=%lu",
+                           (unsigned long)m->turn, m->brain == 2 ? "agent" : "ha_ai", outcome_code(m->outcome), brain_ms,
+                           (unsigned long)s_turn_tools, (unsigned long)s_dropped_in);
+    if (n > 0 && (size_t)n < sizeof line) {
+        log_line(line);
+    }
+}
+
 static void after_core(void)
 {
     ma_voice_turn_state_t st = ma_voice_core_state(s_core);
@@ -428,6 +479,7 @@ static void after_core(void)
         if (ma_voice_format_malat(&m, line, sizeof line) > 0) {
             log_line(line);
         }
+        log_maagent(&m);
         log_mapriv();
     }
 }
