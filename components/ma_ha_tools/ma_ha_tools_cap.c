@@ -452,8 +452,10 @@ static size_t gate_domains(char *blob, const char **ptrs)
     }
     snap_ensure_locked();
     if (!s_snap.domains_overflow) {
-        for (; n < s_snap.n_domains && n < GATE_DOMAINS; n++) {
-            memcpy(blob + n * MA_HA_SNAP_DOMAIN_CAP, s_snap.domains[n], MA_HA_SNAP_DOMAIN_CAP);
+        const char *src[GATE_DOMAINS];
+        const size_t k = ma_ha_snapshot_domains(&s_snap, src, GATE_DOMAINS);
+        for (; n < k; n++) {
+            memcpy(blob + n * MA_HA_SNAP_DOMAIN_CAP, src[n], MA_HA_SNAP_DOMAIN_CAP);
             ptrs[n] = blob + n * MA_HA_SNAP_DOMAIN_CAP;
         }
     }
