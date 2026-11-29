@@ -73,9 +73,18 @@ def _random(length):
     return "".join(secrets.choice(ALNUM) for _ in range(length))
 
 
+def _wordless_random(length):
+    """Random letters and digits in strict alternation. gitleaks drops a generic-api-key match whose
+    value contains one of its stopwords ("view", "mini", ...); a free random run of letters spells
+    one about 1.75% of the time (7 of 400 measured), which made the proof fail at random. With no two
+    letters adjacent no stopword can appear, and the value keeps 30+ distinct symbols of entropy."""
+    letters, digits = string.ascii_letters, string.digits
+    return "".join(secrets.choice(letters if i % 2 == 0 else digits) for i in range(length))
+
+
 def make_fixtures():
     """Fresh synthetic secrets: a list of (rule family, file name, file text, planted value)."""
-    api_key = _random(40)
+    api_key = _wordless_random(40)
     header = _b64u(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
     payload = _b64u(json.dumps(
         {"iss": secrets.token_hex(16), "iat": 1700000000, "exp": 2000000000},
