@@ -16,6 +16,7 @@ idf_component_register(
         esp_lcd_touch_mux
         esp_wifi
         gen_bmgr_codes
+        ma_agent
         ma_face
         ma_ha_tools
         ma_memprobe

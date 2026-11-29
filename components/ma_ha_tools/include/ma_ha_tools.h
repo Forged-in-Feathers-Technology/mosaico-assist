@@ -23,7 +23,8 @@ extern "C" {
 
 #define MA_HA_TOOLS_GROUP_ID "cap_ha_tools"
 
-/* The app_capability_external_group_t .reg of the group (registers the two tools). */
+/* Registers the group and its two tools. main does not use it as the .reg directly: it registers
+ * ma_agent_register_ha_tools, which installs the per-channel authorizer first (review WR-02). */
 esp_err_t ma_ha_tools_app_register(const app_claw_config_t *config, const app_claw_storage_paths_t *paths);
 
 /* One call per ha_call_tool, from the claw core task, after the call ended. line is valid for the

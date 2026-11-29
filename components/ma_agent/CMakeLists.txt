@@ -5,7 +5,7 @@
 idf_component_register(
     SRCS "ma_agent_core.c" "ma_agent.c"
     INCLUDE_DIRS "include"
-    REQUIRES ma_ha_tools
-    PRIV_REQUIRES app_claw app_config claw_manager claw_core claw_cap
+    REQUIRES ma_ha_tools app_claw
+    PRIV_REQUIRES app_config claw_manager claw_core claw_cap
                   freertos heap esp_timer log
 )

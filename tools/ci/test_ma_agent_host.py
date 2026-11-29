@@ -6,6 +6,7 @@ tools/ci/ma_agent_host/harness.c, one command per line, against a scripted fake 
 side (post, receive, cancel, free). The IDF glue (worker task, claw_agent_mgr calls, authorizer
 wrapper, context provider) needs the board and is covered by the pinned build, not here.
 """
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,24 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 HARNESS = HERE / "ma_agent_host" / "harness.c"
 AGENT = ROOT / "components" / "ma_agent"
+COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+
+
+def code_of(path):
+    """The C source with comments removed (string literals kept: none of the checks look inside one)."""
+    return COMMENT_RE.sub(" ", path.read_text(encoding="utf-8"))
+
+
+def body_of(code, name):
+    """The brace-matched body of the definition of function `name` in `code`."""
+    m = re.search(r"\b" + re.escape(name) + r"\s*\([^;{]*\)\s*\{", code)
+    if m is None:
+        raise AssertionError("no definition of %s" % name)
+    depth, i = 1, m.end()
+    while depth:
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        i += 1
+    return code[m.end():i - 1]
 
 
 def compile_harness(out):
@@ -225,6 +244,64 @@ class CancelBackstopAndDrain(HostCase):
         self.assertEqual(rows[4][-1], "event:turn=4:reply:adopted")
         self.assertEqual(rows[7], ["cancel:6", "ok"])
         self.assertEqual(rows[9], ["rx:6:w0:got", "free:6", "none"])
+
+
+class PolicyInstalledBeforeAnyRequest(unittest.TestCase):
+    """Review WR-02: the per-channel authorizer must not depend on ma_voice_service_start succeeding.
+
+    It is installed from the .reg of cap_ha_tools, which app_capabilities_init runs inside
+    app_claw_start after claw_cap_init and before the root core, the event router, the scheduler and
+    the CLI start. The IDF calls cannot run on the host, so the order is checked in the source."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.main = code_of(ROOT / "main" / "main.c")
+        cls.agent = code_of(AGENT / "ma_agent.c")
+        cls.claw = code_of(ROOT / "components" / "app_claw" / "app_claw.c")
+        cls.caps = code_of(ROOT / "components" / "app_claw" / "app_capabilities.c")
+
+    def test_main_registers_the_ha_tools_group_through_the_policy_installer(self):
+        blocks = [b for b in re.finditer(r"app_capabilities_register_external_group\(.*?\}\)\)", self.main, re.S)
+                  if "MA_HA_TOOLS_GROUP_ID" in b.group(0)]
+        self.assertEqual(len(blocks), 1)
+        block = blocks[0]
+        self.assertIn(".reg = ma_agent_register_ha_tools,", block.group(0))
+        self.assertNotIn("ma_ha_tools_app_register", self.main)   # no path registers the group bare
+        self.assertLess(block.start(), self.main.index("app_claw_start(s_claw_config"))
+        self.assertLess(self.main.index("app_claw_start(s_claw_config"), self.main.index("ma_voice_service_start("))
+        self.assertRegex(self.main, r"ESP_ERROR_CHECK\(app_claw_start\(")   # a policy failure is fatal
+
+    def test_the_installer_puts_the_authorizer_in_before_the_group_exists(self):
+        reg = body_of(self.agent, "ma_agent_register_ha_tools")
+        self.assertLess(reg.index("ma_agent_install_policy()"), reg.index("ma_ha_tools_app_register("))
+        self.assertRegex(reg, r"if \(err != ESP_OK\) \{\s*return err;")   # no group without the policy
+        pol = body_of(self.agent, "ma_agent_install_policy")
+        for hook in ("claw_cap_set_llm_authorizer(llm_authorizer", "app_claw_set_voice_context_hook(",
+                     "ma_ha_tools_set_observer(tool_line"):
+            self.assertIn(hook, pol)
+        self.assertEqual(self.agent.count("claw_cap_set_llm_authorizer("), 1)   # installed in one place only
+
+    def test_the_worker_start_does_not_own_the_policy_but_still_ensures_it(self):
+        start = body_of(self.agent, "ma_agent_start")
+        self.assertNotIn("claw_cap_set_llm_authorizer", start)
+        self.assertLess(start.index("ma_agent_install_policy()"), start.index("xTaskCreate"))
+
+    def test_no_other_component_installs_or_clears_an_authorizer(self):
+        for path in list((ROOT / "components").rglob("*.c")) + list((ROOT / "main").rglob("*.c")):
+            if path == AGENT / "ma_agent.c":
+                continue
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertNotIn("claw_cap_set_llm_authorizer(", code_of(path))
+
+    def test_the_group_registration_runs_before_any_request_source_starts(self):
+        init = body_of(self.caps, "app_capabilities_init")
+        self.assertLess(init.index("claw_cap_init()"), init.index("app_cap_register_entry("))
+        self.assertLess(init.index("app_cap_register_entry("), init.index("claw_cap_start_all()"))
+        start = body_of(self.claw, "app_claw_start")
+        caps_at = start.index("app_capabilities_init(")
+        for later in ("claw_agent_mgr_init(", "claw_event_router_start()", "cap_scheduler_start()",
+                      "app_claw_cli_start("):
+            self.assertLess(caps_at, start.index(later), later)
 
 
 if __name__ == "__main__":

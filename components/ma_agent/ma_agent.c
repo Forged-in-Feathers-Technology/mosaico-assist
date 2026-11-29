@@ -1,6 +1,8 @@
 /* ma_agent: IDF glue for the voice channel into the ESP-Claw root agent. See ma_agent.h. The policy
  * and bookkeeping live in ma_agent_core.c (host tested); this file only backs them with the real
  * claw_agent_mgr calls, one worker task and the three hooks (authorizer, context, tool observer).
+ * The hooks are installed by ma_agent_install_policy, from the cap_ha_tools registration inside
+ * app_claw_start (review WR-02), not by the worker start.
  *
  * Logs carry request ids, turn ids, codes, durations and counters only: never request text, reply
  * text or entity text. */
@@ -53,6 +55,7 @@ typedef struct {
 
 static QueueHandle_t s_q;
 static bool s_started;
+static bool s_policy;            /* ma_agent_install_policy succeeded (main task only) */
 static ma_agent_cbs_t s_cbs;
 static ma_agent_core_t s_core;   /* the worker task only */
 static glue_t s_glue;            /* the worker task only */
@@ -308,6 +311,37 @@ static void worker_task(void *arg)
     }
 }
 
+esp_err_t ma_agent_install_policy(void)
+{
+    if (s_policy) {
+        return ESP_OK;
+    }
+    esp_err_t err = claw_cap_set_llm_authorizer(llm_authorizer, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "policy: authorizer %s", esp_err_to_name(err));
+        return err;
+    }
+    err = app_claw_set_voice_context_hook(voice_context_collect, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "policy: context hook %s", esp_err_to_name(err));
+        return err;
+    }
+    ma_ha_tools_set_observer(tool_line, NULL);
+    s_policy = true;
+    return ESP_OK;
+}
+
+esp_err_t ma_agent_register_ha_tools(const app_claw_config_t *config, const app_claw_storage_paths_t *paths)
+{
+    /* WR-02: the authorizer goes in before the group is registered, so no channel ever sees
+     * cap_ha_tools without the per-channel policy. A failure fails app_claw_start (fatal in main). */
+    esp_err_t err = ma_agent_install_policy();
+    if (err != ESP_OK) {
+        return err;
+    }
+    return ma_ha_tools_app_register(config, paths);
+}
+
 esp_err_t ma_agent_start(const ma_agent_cbs_t *cbs)
 {
     if (s_started) {
@@ -316,24 +350,17 @@ esp_err_t ma_agent_start(const ma_agent_cbs_t *cbs)
     if (cbs == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* The policy goes in before the worker can post anything (normally it already is: WR-02). */
+    esp_err_t err = ma_agent_install_policy();
+    if (err != ESP_OK) {
+        return err;
+    }
     s_cbs = *cbs;
     ma_agent_core_init(&s_core, RECEIVE_WAIT_MS);
     s_q = xQueueCreate(QUEUE_LEN, sizeof(q_item_t));
     if (s_q == NULL) {
         return ESP_ERR_NO_MEM;
     }
-
-    /* The policy goes in before the worker can post anything. */
-    esp_err_t err = claw_cap_set_llm_authorizer(llm_authorizer, NULL);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "start: authorizer %s", esp_err_to_name(err));
-        return err;
-    }
-    err = app_claw_set_voice_context_hook(voice_context_collect, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-    ma_ha_tools_set_observer(tool_line, NULL);
 
     BaseType_t created = pdFAIL;
 #if CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
