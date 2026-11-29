@@ -1,0 +1,912 @@
+/*
+ * ma_face: the product face. An exclusive LVGL session showing the seven states (UI-SPEC "Face
+ * States, Animation and Motion"), the last turn's caption, the state / error line and the
+ * provisioning hint. Eye geometry lives in ma_face_anim.c, the microphone icon in ma_face_icons.c.
+ *
+ * Threading: every LVGL call is made on the LVGL task (the 16 ms lv_timer below, lv_anim callbacks)
+ * or under display_service_session_lock(). Other tasks only call ma_face_set_view(), which merges
+ * into a mutex-protected newest view; the Wi-Fi listener writes its own small snapshot under the
+ * same mutex. Nothing here aborts the boot: failures are logged with esp_err_to_name and returned
+ * (T-02-09). All text drawn passes through ma_face_sanitize (T-02-23); no object is created per
+ * message.
+ */
+#include <stdbool.h>
+#include <string.h>
+
+#include "esp_err.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+#include "display_service.h"
+#include "lvgl.h"
+#include "ma_face.h"
+#include "ma_face_internal.h"
+#include "ma_memprobe.h"
+#include "wifi_manager.h"
+
+static const char *TAG = "ma_face";
+
+#define EYE_W 96
+#define EYE_H 120
+#define EYE_RADIUS 48
+#define EYE_LEFT_X 96
+#define EYE_RIGHT_X 288
+#define EYE_CENTRE_Y 176
+
+#define CAP_X 48
+#define CAP_W 384
+#define REQ_Y 296
+#define REQ_H 44
+#define RESP_Y 348
+#define RESP_H 84
+#define LINE_Y_DISCONNECTED 296 /* state line: 24 px, at most 2 lines */
+#define LINE_Y_ERROR 348
+#define LINE_H 56
+#define HINT_Y 360
+#define HINT_H 44
+#define MIC_X 212 /* mic-off icon: 56 x 56 at x 212, y 232 */
+#define MIC_Y 232
+#define MIC_SIZE 56
+
+/* Only this much of a caption can be seen in its box, so only this much goes into the label. */
+#define REQ_SHOWN_MAX 160
+#define RESP_SHOWN_MAX 256
+
+#define TICK_MS 16
+#define ERROR_HOLD_MS 5000
+#define CAPTION_HOLD_MS 4000
+#define FPS_WINDOW_MS 10000
+
+typedef struct {
+    ma_link_t link;
+    ma_face_turn_t turn;
+    bool muted;
+    int error_id;
+    uint32_t turn_id;
+    bool clear_caption;
+    bool blink_icon;
+    ma_face_net_t net;
+    char request[REQ_SHOWN_MAX];
+    char response[RESP_SHOWN_MAX];
+    char ap_ssid[33];
+    char ap_ip[16];
+} apply_t;
+
+static display_service_session_handle_t s_session;
+static bool s_ready;
+
+/* shared with other tasks, guarded by s_mutex */
+static SemaphoreHandle_t s_mutex;
+static ma_face_view_t s_latest; /* newest accepted view */
+static ma_face_net_t s_net;
+static char s_ap_ssid[33];
+static char s_ap_ip[16];
+static bool s_dirty;
+static ma_face_cbs_t s_cbs;
+static int s_pend_volume = -1; /* set by ma_face_set_volume, -1 = none */
+static int s_pend_muted = -1;  /* set by ma_face_set_muted, -1 = none */
+
+/* touch events: single producer (the display_service touch observer), single consumer (the tick) */
+static ma_touch_rec_t s_rec;
+static volatile uint8_t s_evq[8];
+static volatile uint8_t s_evq_w;
+static volatile uint8_t s_evq_r;
+
+/* LVGL task only */
+static lv_obj_t *s_eye[2];
+static lv_obj_t *s_req;
+static lv_obj_t *s_resp;
+static lv_obj_t *s_line;
+static lv_obj_t *s_hint;
+static ma_face_icon_t s_icon;
+static lv_timer_t *s_tick;
+static apply_t s_cur;
+static ma_face_state_t s_state = MA_FACE_DISCONNECTED;
+static bool s_state_valid;
+static uint32_t s_error_until_ms;
+static int s_err_id;
+static uint32_t s_err_turn;
+
+/* caption controller */
+static char s_pend_req[REQ_SHOWN_MAX];
+static char s_pend_resp[RESP_SHOWN_MAX];
+static bool s_pend;           /* texts waiting for the clear fade to finish */
+static bool s_cap_visible;    /* the labels hold text */
+static bool s_cap_allowed;    /* captions are shown in the current state */
+static bool s_cap_cancelled;  /* this turn was cancelled: ignore its text */
+static uint32_t s_cap_turn_id;
+static bool s_hold_armed;
+static uint32_t s_hold_deadline_ms;
+static bool s_blink_after;
+
+/* frame counter */
+static uint32_t s_frames;
+static uint32_t s_win_start_ms;
+static uint32_t s_win_frames;
+static uint32_t s_win_anim_ms;
+static uint32_t s_win_peak_anims;
+
+/* ---- shared state with other tasks ---- */
+
+esp_err_t ma_face_set_view(const ma_face_view_t *v)
+{
+    if (v == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_mutex == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    bool kept = ma_face_view_merge(&s_latest, v);
+    if (kept) {
+        s_dirty = true;
+    }
+    xSemaphoreGive(s_mutex);
+    return kept ? ESP_OK : ESP_ERR_INVALID_VERSION;
+}
+
+void ma_face_set_callbacks(const ma_face_cbs_t *cbs)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    if (cbs != NULL) {
+        s_cbs = *cbs;
+    } else {
+        memset(&s_cbs, 0, sizeof(s_cbs));
+    }
+    xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_volume(int pct)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_volume = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+    xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_muted(bool muted)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_muted = muted ? 1 : 0;
+    xSemaphoreGive(s_mutex);
+}
+
+static ma_face_cbs_t get_cbs(void)
+{
+    ma_face_cbs_t c;
+    memset(&c, 0, sizeof(c));
+    if (s_mutex != NULL && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        c = s_cbs;
+        xSemaphoreGive(s_mutex);
+    }
+    return c;
+}
+
+static void fwd_mute(bool muted, void *ctx)
+{
+    (void)ctx;
+    ma_face_cbs_t c = get_cbs();
+    if (c.on_mute != NULL) {
+        c.on_mute(muted, c.ctx);
+    }
+}
+
+static void fwd_volume(int pct, bool final, void *ctx)
+{
+    (void)ctx;
+    ma_face_cbs_t c = get_cbs();
+    if (c.on_volume != NULL) {
+        c.on_volume(pct, final, c.ctx);
+    }
+}
+
+static void wifi_event_cb(const wifi_manager_event_t *e, void *ctx)
+{
+    (void)ctx;
+    if (e == NULL || s_mutex == NULL ||
+        xSemaphoreTake(s_mutex, pdMS_TO_TICKS(50)) != pdTRUE) {
+        return;
+    }
+    s_net.sta_connected = e->sta_connected;
+    s_net.sta_configured = e->sta_configured;
+    s_net.ap_active = e->ap_active;
+    if (e->sta_connected) {
+        s_net.ever_connected = true;
+    }
+    strlcpy(s_ap_ssid, e->ap_ssid, sizeof(s_ap_ssid));
+    strlcpy(s_ap_ip, e->ap_ip, sizeof(s_ap_ip));
+    s_dirty = true;
+    xSemaphoreGive(s_mutex);
+}
+
+/* Copy the newest view and Wi-Fi snapshot out when either changed; consumes the one-shot flags. */
+static bool take_dirty(apply_t *out, int *volume, int *muted)
+{
+    bool had = false;
+    *volume = -1;
+    *muted = -1;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
+        return false;
+    }
+    *volume = s_pend_volume;
+    *muted = s_pend_muted;
+    s_pend_volume = -1;
+    s_pend_muted = -1;
+    if (s_dirty) {
+        out->link = s_latest.link;
+        out->turn = s_latest.turn;
+        out->muted = s_latest.muted;
+        out->error_id = s_latest.error_id;
+        out->turn_id = s_latest.turn_id;
+        out->clear_caption = s_latest.clear_caption;
+        out->blink_icon = s_latest.blink_mic_icon;
+        out->net = s_net;
+        strlcpy(out->request, s_latest.request_text, sizeof(out->request));
+        strlcpy(out->response, s_latest.response_text, sizeof(out->response));
+        strlcpy(out->ap_ssid, s_ap_ssid, sizeof(out->ap_ssid));
+        strlcpy(out->ap_ip, s_ap_ip, sizeof(out->ap_ip));
+        s_latest.clear_caption = false;
+        s_latest.blink_mic_icon = false;
+        s_dirty = false;
+        had = true;
+    }
+    xSemaphoreGive(s_mutex);
+    return had;
+}
+
+/* ---- small LVGL helpers ---- */
+
+static void set_text_if_changed(lv_obj_t *label, const char *text)
+{
+    const char *now = lv_label_get_text(label);
+    if (now == NULL || strcmp(now, text) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
+static void set_shown(lv_obj_t *obj, bool shown)
+{
+    if (shown) {
+        lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* LV_LABEL_LONG_DOT: fixed-size box, dot-truncated, never scrolls (T-02-23). */
+static lv_obj_t *make_label(lv_obj_t *screen, const lv_font_t *font, uint32_t rgb, int32_t y,
+                            int32_t h)
+{
+    lv_obj_t *l = lv_label_create(screen);
+    if (l == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(l, CAP_X, y);
+    lv_obj_set_size(l, CAP_W, h);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+
+static lv_obj_t *make_eye(lv_obj_t *screen, int32_t x)
+{
+    lv_obj_t *eye = lv_obj_create(screen);
+    if (eye == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_style_all(eye);
+    lv_obj_remove_flag(eye, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(eye, EYE_W, EYE_H);
+    lv_obj_set_pos(eye, x, EYE_CENTRE_Y - EYE_H / 2);
+    lv_obj_set_style_radius(eye, EYE_RADIUS, 0);
+    lv_obj_set_style_bg_color(eye, lv_color_hex(0x9DB4C0), 0);
+    lv_obj_set_style_bg_opa(eye, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(eye, 0, 0);
+    lv_obj_set_style_shadow_width(eye, 0, 0);
+    return eye;
+}
+
+/* ---- caption controller: last turn only (D-10, UI-02) ---- */
+
+static void cap_set_opa(int32_t o)
+{
+    lv_obj_set_style_text_opa(s_req, (lv_opa_t)o, 0);
+    lv_obj_set_style_text_opa(s_resp, (lv_opa_t)o, 0);
+}
+
+static void cap_opa_exec(void *var, int32_t o)
+{
+    (void)var;
+    cap_set_opa(o);
+}
+
+static void cap_stop_fade(void)
+{
+    lv_anim_delete(&s_cap_visible, cap_opa_exec);
+}
+
+static void cap_fade_done(lv_anim_t *a)
+{
+    (void)a;
+    lv_label_set_text(s_req, "");
+    lv_label_set_text(s_resp, "");
+    s_cap_visible = false;
+    if (s_pend) {
+        s_pend = false;
+        set_text_if_changed(s_req, s_pend_req);
+        set_text_if_changed(s_resp, s_pend_resp);
+        s_cap_visible = (s_pend_req[0] != '\0' || s_pend_resp[0] != '\0');
+    }
+    cap_set_opa(LV_OPA_COVER);
+}
+
+static void cap_fade(uint32_t ms)
+{
+    if (!s_cap_visible && !s_pend) {
+        return;
+    }
+    cap_stop_fade();
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_cap_visible);
+    lv_anim_set_exec_cb(&a, cap_opa_exec);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_completed_cb(&a, cap_fade_done);
+    lv_anim_start(&a);
+}
+
+static void cap_show(const char *req, const char *resp)
+{
+    cap_stop_fade();
+    s_pend = false;
+    cap_set_opa(LV_OPA_COVER);
+    set_text_if_changed(s_req, req);
+    set_text_if_changed(s_resp, resp);
+    s_cap_visible = (req[0] != '\0' || resp[0] != '\0');
+}
+
+/* A new turn: the previous caption clears (100 ms fade) before the new request line appears. */
+static void cap_replace(const char *req, const char *resp)
+{
+    if (!s_cap_visible) {
+        cap_show(req, resp);
+        return;
+    }
+    strlcpy(s_pend_req, req, sizeof(s_pend_req));
+    strlcpy(s_pend_resp, resp, sizeof(s_pend_resp));
+    s_pend = true;
+    cap_fade(100);
+}
+
+static void cap_update(const char *req, const char *resp)
+{
+    if (s_pend) {
+        strlcpy(s_pend_req, req, sizeof(s_pend_req));
+        strlcpy(s_pend_resp, resp, sizeof(s_pend_resp));
+        return;
+    }
+    const char *cur_req = lv_label_get_text(s_req);
+    const char *cur_resp = lv_label_get_text(s_resp);
+    if (strcmp(cur_req, req) != 0 || strcmp(cur_resp, resp) != 0) {
+        cap_show(req, resp);
+    }
+}
+
+/* ---- microphone icon: fade in 160 ms when muted, blink on a rejected press ---- */
+
+static int32_t s_icon_level;
+
+static void icon_exec(void *var, int32_t level)
+{
+    (void)var;
+    s_icon_level = level;
+    set_shown(s_icon.box, level > 0);
+    ma_face_icon_set_level(&s_icon, level);
+}
+
+static void icon_fade(int32_t to, uint32_t ms)
+{
+    lv_anim_delete(&s_icon_level, icon_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_icon_level);
+    lv_anim_set_exec_cb(&a, icon_exec);
+    lv_anim_set_values(&a, s_icon_level, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+}
+
+static void icon_blink(void)
+{
+    if (s_state != MA_FACE_MUTED) {
+        return;
+    }
+    /* opacity 100 -> 40 -> 100 over 300 ms */
+    lv_anim_delete(&s_icon_level, icon_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_icon_level);
+    lv_anim_set_exec_cb(&a, icon_exec);
+    lv_anim_set_values(&a, 255, 102);
+    lv_anim_set_duration(&a, 150);
+    lv_anim_set_reverse_duration(&a, 150);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);
+}
+
+/* ---- state line, hint and state entry ---- */
+
+static void line_stop_fade(void);
+
+static void line_opa_exec(void *var, int32_t o)
+{
+    (void)var;
+    lv_obj_set_style_text_opa(s_line, (lv_opa_t)o, 0);
+}
+
+static void line_fade_done(lv_anim_t *a)
+{
+    (void)a;
+    set_shown(s_line, false);
+    lv_obj_set_style_text_opa(s_line, LV_OPA_COVER, 0);
+}
+
+static void line_stop_fade(void)
+{
+    lv_anim_delete(&s_cur, line_opa_exec);
+    lv_obj_set_style_text_opa(s_line, LV_OPA_COVER, 0);
+}
+
+static void line_fade_out(uint32_t ms)
+{
+    lv_anim_delete(&s_cur, line_opa_exec);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_cur);
+    lv_anim_set_exec_cb(&a, line_opa_exec);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_completed_cb(&a, line_fade_done);
+    lv_anim_start(&a);
+}
+
+static ma_link_t effective_link(const apply_t *a)
+{
+    return ma_face_effective_link(&a->net, a->link);
+}
+
+/* The state line (D-12) and the PR-02 hint for the current state. */
+static void update_lines(ma_face_state_t st, const apply_t *a)
+{
+    char l1[96];
+    char l2[96];
+    bool show_line = false;
+    bool show_hint = false;
+
+    if (st == MA_FACE_DISCONNECTED) {
+        ma_link_t link = effective_link(a);
+        if (link == MA_LINK_PROVISIONING) {
+            ma_face_provision_lines(a->ap_ssid, a->ap_ip, l1, sizeof(l1), l2, sizeof(l2));
+            set_text_if_changed(s_line, l1);
+            set_text_if_changed(s_hint, l2);
+            show_hint = true;
+        } else {
+            const char *copy = ma_face_link_copy(link, a->net.ever_connected);
+            set_text_if_changed(s_line, copy != NULL ? copy : "");
+        }
+        lv_obj_set_y(s_line, LINE_Y_DISCONNECTED);
+        show_line = true;
+    } else if (st == MA_FACE_ERROR) {
+        const char *copy = ma_face_error_copy(a->error_id);
+        set_text_if_changed(s_line, copy != NULL ? copy : "");
+        lv_obj_set_y(s_line, LINE_Y_ERROR);
+        show_line = true;
+    }
+    if (show_line) {
+        line_stop_fade();
+        set_shown(s_line, true);
+    } else if (lv_anim_get(&s_cur, line_opa_exec) == NULL) {
+        /* leaving the error state fades its reason over 400 ms (enter_state); anything else just goes */
+        set_shown(s_line, false);
+    }
+    set_shown(s_hint, show_hint);
+}
+
+static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
+{
+    const ma_face_state_t prev = s_state;
+    const bool had_prev = s_state_valid;
+
+    ma_face_anim_enter(st, now);
+
+    if (st == MA_FACE_MUTED) {
+        icon_fade(255, 160);
+    } else if (had_prev && prev == MA_FACE_MUTED) {
+        icon_fade(0, 160);
+    }
+
+    /* captions: none while muted or disconnected; the error keeps the request line and shows the
+     * response line only when the reply audio failed (the caption still shows). */
+    s_cap_allowed = (st != MA_FACE_MUTED && st != MA_FACE_DISCONNECTED);
+    if (!s_cap_allowed) {
+        s_hold_armed = false;
+        cap_fade(160);
+    }
+    if (st == MA_FACE_ERROR) {
+        bool keep_resp = (a->error_id == MA_FACE_ERR_REPLY_AUDIO_FAILED);
+        set_shown(s_resp, keep_resp);
+        if (keep_resp) {
+            lv_obj_set_pos(s_resp, CAP_X, 408);
+            lv_obj_set_height(s_resp, 28);
+        }
+        s_hold_armed = false;
+    } else {
+        lv_obj_set_pos(s_resp, CAP_X, RESP_Y);
+        lv_obj_set_height(s_resp, RESP_H);
+        set_shown(s_resp, true);
+    }
+
+    if (st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_SPEAKING) {
+        s_hold_armed = false; /* the caption stays while a turn runs */
+    }
+    if (had_prev && st == MA_FACE_IDLE && !s_cap_cancelled) {
+        if (prev == MA_FACE_LISTENING || prev == MA_FACE_THINKING || prev == MA_FACE_SPEAKING) {
+            s_hold_armed = true; /* hold 4,000 ms after the turn ends, then fade 400 ms */
+            s_hold_deadline_ms = now + CAPTION_HOLD_MS;
+        } else if (prev == MA_FACE_ERROR) {
+            s_hold_armed = true; /* the 5,000 ms error hold is the hold: fade now */
+            s_hold_deadline_ms = now;
+            if (!lv_obj_has_flag(s_line, LV_OBJ_FLAG_HIDDEN)) {
+                line_fade_out(400);
+            }
+        }
+    }
+
+    s_state = st;
+    s_state_valid = true;
+}
+
+/* A view arrived: arm the error hold, then keep the caption in step with the turn. */
+static void note_error(const apply_t *a, uint32_t now)
+{
+    if (a->error_id == MA_FACE_ERR_NONE) {
+        s_err_id = 0;
+        return;
+    }
+    if (a->error_id != s_err_id || a->turn_id != s_err_turn) {
+        s_err_id = a->error_id;
+        s_err_turn = a->turn_id;
+        s_error_until_ms = now + ERROR_HOLD_MS;
+    }
+}
+
+static void note_caption(const apply_t *a)
+{
+    const bool new_turn = (a->turn_id != s_cap_turn_id);
+    if (new_turn) {
+        s_cap_turn_id = a->turn_id;
+        s_cap_cancelled = false;
+        s_hold_armed = false;
+        if (s_cap_allowed) {
+            cap_replace(a->request, a->response);
+        }
+        return;
+    }
+    if (a->clear_caption) {
+        /* cancel: the caption clears over 200 ms and the eyes blink once on their way to idle */
+        s_cap_cancelled = true;
+        s_hold_armed = false;
+        cap_fade(200);
+        s_blink_after = true;
+        return;
+    }
+    if (!s_cap_cancelled && s_cap_allowed) {
+        cap_update(a->request, a->response);
+    }
+}
+
+/* ---- touch: the face's own recogniser fed from the display_service observer ---- */
+
+/* Runs inside the LVGL touch read. The face session registers no exit-request callback, so the bottom-edge
+ * gesture cannot close it; a swipe is recognised here from the snapshots instead. */
+static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void *ctx)
+{
+    (void)ctx;
+    const bool pressed = (snap != NULL && snap->count > 0);
+    const int16_t x = pressed ? (int16_t)snap->points[0].x : 0;
+    const int16_t y = pressed ? (int16_t)snap->points[0].y : 0;
+    ma_touch_evt_t e =
+        ma_touch_rec_feed_face(&s_rec, pressed, x, y, lv_tick_get(), ma_face_strip_wanted());
+    if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) < 8) {
+        s_evq[s_evq_w & 7] = (uint8_t)e;
+        s_evq_w++;
+    }
+}
+
+static bool turn_running(ma_face_state_t st)
+{
+    return st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_SPEAKING;
+}
+
+static void process_touch(uint32_t now)
+{
+    while (s_evq_r != s_evq_w) {
+        ma_touch_evt_t e = (ma_touch_evt_t)s_evq[s_evq_r & 7];
+        s_evq_r++;
+        switch (e) {
+        case MA_TOUCH_SWIPE_UP:
+            ma_face_strip_show(true, now);
+            break;
+        case MA_TOUCH_STRIP_TOUCH:
+            ma_face_strip_touched(now);
+            break;
+        case MA_TOUCH_STRIP_SWIPE_DOWN:
+        case MA_TOUCH_HIDE_STRIP: /* a tap outside the strip hides it and is consumed */
+            ma_face_strip_show(false, now);
+            break;
+        case MA_TOUCH_TAP:
+            if (turn_running(s_state)) {
+                ma_face_cbs_t c = get_cbs();
+                if (c.on_cancel_tap != NULL) {
+                    c.on_cancel_tap(c.ctx);
+                }
+            }
+            break;
+        case MA_TOUCH_NONE:
+        default:
+            break;
+        }
+    }
+}
+
+/* ---- frame counter and object count ---- */
+
+static void render_ready_cb(lv_event_t *e)
+{
+    (void)e;
+    if (lv_anim_count_running() > 0) {
+        s_frames++;
+    }
+}
+
+static uint32_t count_objects(lv_obj_t *o)
+{
+    uint32_t n = 1;
+    uint32_t kids = lv_obj_get_child_count(o);
+    for (uint32_t i = 0; i < kids; i++) {
+        n += count_objects(lv_obj_get_child(o, (int32_t)i));
+    }
+    return n;
+}
+
+static void fps_tick(uint32_t now)
+{
+    uint32_t running = lv_anim_count_running();
+    if (running > 0) {
+        s_win_anim_ms += TICK_MS;
+    }
+    if (running > s_win_peak_anims) {
+        s_win_peak_anims = running;
+    }
+    if (s_win_start_ms == 0) {
+        s_win_start_ms = now;
+        return;
+    }
+    if (now - s_win_start_ms >= FPS_WINDOW_MS) {
+        if (s_win_anim_ms > 0) {
+            /* frames drawn while an animation ran, over the time one ran in this window */
+            ESP_LOGI(TAG, "MAFPS frames=%u window_ms=%u anim_ms=%u peak_anims=%u",
+                     (unsigned)(s_frames - s_win_frames), (unsigned)FPS_WINDOW_MS,
+                     (unsigned)s_win_anim_ms, (unsigned)s_win_peak_anims);
+        }
+        s_win_frames = s_frames;
+        s_win_anim_ms = 0;
+        s_win_peak_anims = 0;
+        s_win_start_ms = now;
+    }
+}
+
+/* ---- the 16 ms tick (LVGL task) ---- */
+
+static void tick_cb(lv_timer_t *t)
+{
+    (void)t;
+    const uint32_t now = lv_tick_get();
+    static apply_t in_view;
+    int pend_volume;
+    int pend_muted;
+    const bool changed = take_dirty(&in_view, &pend_volume, &pend_muted);
+    if (pend_volume >= 0) {
+        ma_face_strip_set_volume(pend_volume);
+    }
+    if (pend_muted >= 0) {
+        ma_face_strip_set_muted(pend_muted != 0);
+    }
+    process_touch(now);
+    if (changed) {
+        s_cur = in_view;
+        note_error(&s_cur, now);
+    }
+
+    ma_face_inputs_t in = {
+        .link = effective_link(&s_cur),
+        .turn = s_cur.turn,
+        .muted = s_cur.muted,
+        .error_id = s_cur.error_id,
+        .error_until_ms = s_error_until_ms,
+        .now_ms = now,
+    };
+    const ma_face_state_t st = ma_face_resolve(&in);
+    const bool state_changed = !s_state_valid || st != s_state;
+    if (state_changed) {
+        const bool was_turn = s_state_valid && turn_running(s_state);
+        enter_state(st, &s_cur, now);
+        if (turn_running(st) && !was_turn) {
+            ma_face_strip_show(false, now); /* a turn start hides the strip */
+        }
+    }
+    if (changed) {
+        note_caption(&s_cur);
+        if (s_cur.blink_icon) {
+            icon_blink();
+        }
+    }
+    if (state_changed || changed) {
+        update_lines(st, &s_cur);
+    }
+    if (s_blink_after && s_state == MA_FACE_IDLE) {
+        s_blink_after = false;
+        ma_face_anim_blink_now();
+    }
+    if (s_hold_armed && (int32_t)(now - s_hold_deadline_ms) >= 0) {
+        s_hold_armed = false;
+        cap_fade(400);
+    }
+    ma_face_anim_tick(now);
+    ma_face_strip_tick(now);
+    fps_tick(now);
+}
+
+/* ---- screen ---- */
+
+static esp_err_t build_screen_locked(void)
+{
+    lv_obj_t *screen = lv_obj_create(NULL);
+    if (screen == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+
+    lv_obj_t *left = make_eye(screen, EYE_LEFT_X);
+    lv_obj_t *right = make_eye(screen, EYE_RIGHT_X);
+    lv_obj_t *req = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, REQ_Y, REQ_H);
+    lv_obj_t *resp = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, RESP_Y, RESP_H);
+    lv_obj_t *line = make_label(screen, &lv_font_montserrat_24, 0xF2F6F8, LINE_Y_DISCONNECTED, LINE_H);
+    lv_obj_t *hint = make_label(screen, &lv_font_montserrat_20, 0x8A97A0, HINT_Y, HINT_H);
+    if (left == NULL || right == NULL || req == NULL || resp == NULL || line == NULL ||
+        hint == NULL || !ma_face_anim_build(screen, left, right) || !ma_face_strip_build(screen) ||
+        !ma_face_icon_create(&s_icon, screen, MIC_X, MIC_Y, MIC_SIZE, 0xFF6B6B, 0xFF6B6B,
+                             0x000000)) {
+        lv_obj_delete(screen);
+        return ESP_ERR_NO_MEM;
+    }
+    ma_face_icon_show_slash(&s_icon, true);
+    set_shown(s_icon.box, false);
+    ma_face_icon_set_level(&s_icon, 0);
+    s_eye[0] = left;
+    s_eye[1] = right;
+    s_req = req;
+    s_resp = resp;
+    s_line = line;
+    s_hint = hint;
+    set_shown(s_line, false);
+    set_shown(s_hint, false);
+
+    ma_face_strip_set_cbs(&(ma_face_strip_cbs_t){.on_mute = fwd_mute, .on_volume = fwd_volume});
+    ma_touch_rec_init(&s_rec);
+    s_cur.link = MA_LINK_HA_DOWN;
+    s_cap_allowed = false;
+    s_state_valid = false;
+    s_tick = lv_timer_create(tick_cb, TICK_MS, NULL);
+    lv_display_t *disp = display_service_session_display(s_session);
+    if (disp != NULL) {
+        lv_display_add_event_cb(disp, render_ready_cb, LV_EVENT_RENDER_READY, NULL);
+    }
+    esp_err_t err = display_service_session_load_screen_locked(s_session, screen);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "MAFACE objects=%u", (unsigned)count_objects(screen));
+    }
+    return err;
+}
+
+esp_err_t ma_face_start(void)
+{
+    ma_mem_mark("face.pre");
+    esp_err_t first_err = ESP_OK;
+
+    if (s_ready) {
+        ma_mem_mark("face.post");
+        return ESP_OK;
+    }
+    if (s_mutex == NULL) {
+        s_mutex = xSemaphoreCreateMutex();
+        if (s_mutex == NULL) {
+            ESP_LOGE(TAG, "mutex: no memory");
+            ma_mem_mark("face.post");
+            return ESP_ERR_NO_MEM;
+        }
+        ma_face_view_init(&s_latest);
+    }
+
+    esp_err_t err = ma_face_baseline_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "baseline: %s", esp_err_to_name(err));
+        ma_mem_mark("face.post");
+        return err;
+    }
+
+    /* No exit-request callback is set: the bottom-edge exit gesture cannot close the face. */
+    const display_service_session_config_t cfg = {
+        .owner_name = "ma_face",
+        .mode = DISPLAY_SERVICE_MODE_EXCLUSIVE_LVGL,
+    };
+    err = display_service_open(&cfg, &s_session);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "open session: %s", esp_err_to_name(err));
+        s_session = NULL;
+        ma_mem_mark("face.post");
+        return err;
+    }
+
+    err = display_service_session_lock(s_session);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "session lock: %s", esp_err_to_name(err));
+        first_err = err;
+    } else {
+        err = build_screen_locked();
+        display_service_session_unlock(s_session);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "face screen: %s", esp_err_to_name(err));
+            first_err = err;
+        }
+    }
+
+    s_ready = (first_err == ESP_OK);
+    if (s_ready) {
+        err = display_service_set_touch_observer(touch_observer_cb, NULL);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "touch observer: %s", esp_err_to_name(err));
+        }
+        /* The listener publishes the current Wi-Fi state on registration. */
+        err = wifi_manager_register_event_callback(wifi_event_cb, NULL);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "wifi listener: %s", esp_err_to_name(err));
+        }
+        ESP_LOGI(TAG, "face shown");
+    }
+    ma_mem_mark("face.post");
+    return first_err;
+}
+
+bool ma_face_is_ready(void)
+{
+    return s_ready;
+}

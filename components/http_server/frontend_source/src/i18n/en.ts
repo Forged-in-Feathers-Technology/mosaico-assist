@@ -70,6 +70,81 @@ export const en = {
   navFiles: 'Files',
   navWebIm: 'Web Chat',
   navLogs: 'Live Logs',
+  navHa: 'Home Assistant',
+  haDesc: 'Connect this device to Home Assistant so you can talk to your home.',
+  haConnection: 'Connection',
+  haVoice: 'Voice',
+  haLocalLabel: 'Local address',
+  haLocalPlaceholder: 'http://homeassistant.local:8123',
+  haLocalHint:
+    'Use http:// on your home network, or https:// with a publicly trusted certificate. Self-signed certificates are not supported.',
+  haRemoteLabel: 'Remote address',
+  haRemotePlaceholder: 'https://your-name.ui.nabu.casa',
+  haRemoteHint:
+    'For use away from home, for example your Home Assistant Cloud address. It uses the same token as the local address.',
+  haActiveLabel: 'Address to use',
+  haActiveLocal: 'Local address',
+  haActiveRemote: 'Remote address',
+  haActiveHint:
+    'Which saved address the device connects to. Switching between the two keeps the token.',
+  haActiveEmpty: 'The selected address is empty, so the device cannot connect. Enter it above.',
+  haTokenLabel: 'Long-lived access token',
+  haTokenPlaceholderNew: 'Paste a token from your Home Assistant profile page',
+  haTokenPlaceholderSet: 'Saved. Paste a new token to replace it.',
+  haTokenSaved: 'Token saved',
+  haNoToken: 'No token',
+  haTokenHint:
+    'Create it on your Home Assistant profile page, using a dedicated non-admin user. It is stored on this device and never shown again.',
+  haTokenNeededForUrl:
+    'The saved token is only kept for the addresses it was saved with. Paste the token again to use this new address.',
+  haSaveBtn: 'Save Home Assistant settings',
+  haSaveNote: 'Reconnecting to Home Assistant with the new settings.',
+  haSavedToast: 'Home Assistant settings saved',
+  haEmptyTitle: 'Not connected yet',
+  haEmptyBody:
+    'Enter your Home Assistant address and a long-lived access token, then press Test connection. Press Save Home Assistant settings when it works.',
+  haPipelineLabel: 'Assist pipeline',
+  haPipelineDisabled: 'Test the connection to load pipelines',
+  haPipelineHint:
+    'Which Assist pipeline handles your speech. Home Assistant preferred follows the choice you make in Home Assistant.',
+  haSensitivityLabel: 'End-of-speech sensitivity',
+  haSensitivityDefault: 'Default (Home Assistant decides when you stop)',
+  haSensitivityQuick: 'Quick (ends sooner after you stop talking)',
+  haSensitivityHint: 'How long a pause ends your request. Quick answers faster but may cut you off.',
+  haTestBtn: 'Test connection',
+  haTestHint: 'Tests the address you last edited ({which}), even if you have not saved it.',
+  haTestWhichLocal: 'local',
+  haTestWhichRemote: 'remote',
+  haTesting: 'Testing...',
+  haTestContacting: 'Contacting Home Assistant...',
+  haPipelineLoading: 'Loading pipelines...',
+  haPipelinePreferred: 'Home Assistant preferred',
+  haTestOkMany: 'Connected to Home Assistant {version}. Found {n} Assist pipelines.',
+  haTestOkOne: 'Connected to Home Assistant {version}. Found 1 Assist pipeline.',
+  haAdminWarning:
+    'This token belongs to an admin user. Create a dedicated non-admin Home Assistant user for this device and use its token instead. It limits what a lost device or token can do.',
+  haCauseUrlInvalid:
+    'That does not look like a Home Assistant URL. Use http://host:8123 or https://host.',
+  haCauseNoToken: 'Paste a long-lived access token to test the connection.',
+  haCauseDns: 'Could not find {host} on your network. Check the spelling, or use the IP address.',
+  haCauseTcp:
+    'Could not reach {host}. Check that Home Assistant is running and that this device is on the same network.',
+  haCauseTlsUntrusted:
+    "This device does not trust the certificate for {host}. Only publicly trusted certificates work. Use http:// on your home network, or a Nabu Casa or Let's Encrypt address.",
+  haCauseTlsNoMem:
+    'Secure connections are not available right now because the device is low on memory. Use http:// for now.',
+  haCauseTlsFailed:
+    'Could not set up a secure connection to {host}. Check the address and the certificate, or use http:// on your home network.',
+  haCauseRedirect: 'Home Assistant redirected the connection. Use the final address.',
+  haCauseNotHa:
+    '{host} answered, but it does not look like Home Assistant (HTTP {status}). Check the URL and port.',
+  haCauseAuthInvalid:
+    'Home Assistant rejected this token. Create a new long-lived token on your profile page and paste it here.',
+  haCauseNoPipeline:
+    'Connected, but Home Assistant has no Assist pipeline. Add one under Settings > Voice assistants.',
+  haCauseTimeout: 'Home Assistant did not answer within 10 seconds.',
+  haCauseBusy: 'Another connection test is already running. Try again in a few seconds.',
+  haCauseUnknown: 'The connection test failed. Check the URL and token, then try again.',
 
   logsDesc: 'View new device logs while this page is open. Older logs are not available.',
   logsConnecting: 'Connecting…',

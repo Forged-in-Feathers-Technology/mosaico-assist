@@ -14,6 +14,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "ma_ha_web.h"
 
 static const char *TAG = "http_server";
 
@@ -109,6 +110,7 @@ esp_err_t http_server_start(void)
     ESP_RETURN_ON_ERROR(http_server_register_webim_routes(s_ctx.server), TAG, "Failed to register Web IM routes");
     ESP_RETURN_ON_ERROR(http_server_register_webim_session_routes(s_ctx.server), TAG, "Failed to register session routes");
     ESP_RETURN_ON_ERROR(http_server_register_logs_routes(s_ctx.server), TAG, "Failed to register log routes");
+    ESP_RETURN_ON_ERROR(ma_ha_web_register(s_ctx.server), TAG, "Failed to register HA routes");
     ESP_RETURN_ON_ERROR(httpd_register_err_handler(s_ctx.server, HTTPD_404_NOT_FOUND, http_server_captive_404_handler),
                         TAG, "Failed to register captive 404 handler");
 

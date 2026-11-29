@@ -109,7 +109,8 @@ CONFIG_AUDIO_DECODER_OPUS_SUPPORT=n
 CONFIG_AUDIO_DECODER_VORBIS_SUPPORT=n
 CONFIG_AUDIO_DECODER_ADPCM_SUPPORT=n
 CONFIG_AUDIO_DECODER_ALAC_SUPPORT=n
-CONFIG_AUDIO_DECODER_PCM_SUPPORT=n
+# Plan 02-10, Research Pitfall 2: Piper answers with WAV, which needs the PCM decoder (MP3 stays on)
+CONFIG_AUDIO_DECODER_PCM_SUPPORT=y
 CONFIG_AUDIO_DECODER_SBC_SUPPORT=n
 CONFIG_AUDIO_DECODER_LC3_SUPPORT=n
 CONFIG_AUDIO_DECODER_G722_SUPPORT=n
@@ -149,4 +150,12 @@ CONFIG_PIX_CVT_YUV_TO_YUV_SUPPORT=n
 # Efuse Config
 CONFIG_TRIAL_DEVICE_HMAC_KEY_ID=1
 
-CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=n
+# WR-02: same-host redirects only. The pinned esp_websocket_client 1.8.0 has no such symbol and
+# follows any 3xx, so this line has no effect today (the redirect guard in ma_ha_link and
+# ma_ha_link_test is what protects the token); it takes effect if a later client adds it.
+CONFIG_ESP_WS_CLIENT_REDIRECT_SAME_HOST_ONLY=y
+
+# Face captions and error lines (plan 02-04): Montserrat 20, 24 and 32 for the UI-SPEC type scale
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_32=y

@@ -34,6 +34,7 @@ set(http_server_requires
     app_claw
     esp_http_server
     heap
+    ma_ha_web
 )
 
 if(CONFIG_APP_CLAW_LUA_MODULE_HTTP_SERVER)

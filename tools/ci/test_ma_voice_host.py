@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Host test for components/ma_voice (the push-to-talk turn core, VOX-01..06, CFG-04, HA-02, UI-02).
+
+The real sources are compiled with the host C compiler and driven through tools/ci/ma_voice_host/
+harness.c on a fake clock: no sound, no socket, no Home Assistant, no board. The script format and
+the action lines are described at the top of the harness.
+"""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+COMP = ROOT / "components" / "ma_voice"
+HARNESS = HERE / "ma_voice_host" / "harness.c"
+SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c"]
+INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include"]
+
+ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
+VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) req="(.*?)" resp="(.*)"$')
+
+
+def compile_harness(out):
+    cc = shutil.which("gcc") or shutil.which("cc")
+    if cc is None:
+        raise AssertionError("no C compiler (gcc or cc) on PATH: this test cannot run")
+    cmd = [cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-Wshadow"]
+    for inc in INCLUDES:
+        cmd += ["-I", str(inc)]
+    cmd += [*map(str, SOURCES), str(HARNESS), "-lm", "-o", str(out)]
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise AssertionError("compile failed:\n%s%s" % (done.stdout, done.stderr))
+
+
+class Result:
+    def __init__(self, text):
+        self.lines = text.splitlines()
+        self.acts = []      # (t, turn, kind, rest)
+        self.malat = []
+        self.cnt = {}
+        self.mapriv = None
+        self.fwd = []
+        for ln in self.lines:
+            m = ACTION.match(ln)
+            if m:
+                self.acts.append((int(m.group(1)), int(m.group(2)), m.group(3), m.group(4) or ""))
+            elif ln.startswith("MALAT "):
+                self.malat.append(ln)
+            elif ln.startswith("CNT "):
+                self.cnt = {k: int(v) for k, v in (kv.split("=") for kv in ln.split()[1:])}
+            elif ln.startswith("MAPRIV "):
+                self.mapriv = ln
+            elif ln.startswith("F t="):
+                self.fwd.append(ln.endswith("fwd=1"))
+
+    @staticmethod
+    def compact(act):
+        t, turn, kind, rest = act
+        if kind == "VIEW":
+            v = VIEW.match(rest)
+            return "VIEW(%s)" % v.group(1)
+        if kind in ("PLAY_TONE", "SEND_CONVERSATION", "SEND_RUN_TTS"):
+            return "%s(%s)" % (kind, rest.strip('"'))
+        if kind == "PLAY_URL":
+            return "PLAY_URL"
+        return kind
+
+    def view(self, act):
+        m = VIEW.match(act[3])
+        return {"state": m.group(1), "muted": m.group(2) == "1", "link": m.group(3) == "1", "err": m.group(4),
+                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "req": m.group(7), "resp": m.group(8)}
+
+    def kinds(self, since=0):
+        return [self.compact(a) for a in self.acts if a[0] >= since]
+
+    def where(self, kind):
+        return [a for a in self.acts if a[2] == kind]
+
+
+class VoiceBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.tmp.name) / "ma_voice_host"
+        compile_harness(cls.binary)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_script(self, script):
+        path = Path(self.tmp.name) / "script.txt"
+        path.write_text(script.strip("\n") + "\n", encoding="utf-8")
+        done = subprocess.run([str(self.binary), "run", str(path)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return Result(done.stdout)
+
+
+HAPPY = """
+link 1 0
+press 0
+tone_done LISTEN 160
+tick 200
+event RUN_STARTED 210 4 1
+frame 220 1000
+frame 240 1000
+frame 260 1000
+frame 280 1000
+frame 300 1000
+frame 320 1000
+frame 340 1000
+frame 360 1000
+frame 380 1000
+frame 400 1000
+event VAD_END 2380
+event STT_TEXT 2500 turn on the lamp
+event RUN_END 2501
+event CONV_RESULT 2680 action_done - Turned on the lamp
+event TTS_URL 2890 /api/tts_proxy/x.mp3
+event PLAYBACK_STARTED 3260
+event PLAYBACK_DONE 4800
+"""
+
+
+class HappyPath(VoiceBase):
+    def test_a_whole_turn_runs_in_the_agreed_order(self):
+        r = self.run_script(HAPPY)
+        first = next(a for a in r.acts if a[2] == "SEND_RUN_STT")
+        # everything from the press on (the link-up view before it is not part of the turn)
+        kinds = [r.compact(a) for a in r.acts[r.acts.index(first) - 2:]]
+        self.assertEqual(kinds, [
+            "VIEW(listening)", "PLAY_TONE(LISTEN)", "SEND_RUN_STT", "OPEN_CAPTURE", "CLOSE_CAPTURE",
+            "SEND_END_OF_AUDIO", "PLAY_TONE(END)", "VIEW(thinking)", "VIEW(thinking)",
+            "SEND_CONVERSATION(turn on the lamp)", "SEND_RUN_TTS(Turned on the lamp)", "VIEW(thinking)",
+            "PLAY_URL", "VIEW(speaking)", "VIEW(idle)"])
+
+    def test_the_chime_is_never_streamed_capture_opens_after_tone_plus_guard(self):
+        r = self.run_script(HAPPY)
+        (t, _, _, _), = r.where("OPEN_CAPTURE")
+        self.assertEqual(t, 200)
+        # a tick before the guard has run out opens nothing
+        r = self.run_script("link 1 0\npress 0\ntone_done LISTEN 160\ntick 199\n")
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["opens"], 0)
+
+    def test_the_malat_line_is_exactly_the_agreed_one(self):
+        r = self.run_script(HAPPY)
+        self.assertEqual(r.malat, ["MALAT turn=1 outcome=ok press=0 capture_open=200 eos=2380 stt_end=2500 "
+                                   "conv_end=2680 tts_url=2890 first_audio=3260 idle=4800"])
+
+    def test_the_mapriv_line_and_counters(self):
+        r = self.run_script(HAPPY)
+        self.assertEqual(r.mapriv, "MAPRIV boot_s=300 presses=1 turns=1 subscriber_opens=1 frames_sent=10")
+        self.assertEqual(r.fwd, [True] * 10)
+
+    def test_the_views_carry_the_texts(self):
+        r = self.run_script(HAPPY)
+        views = [r.view(a) for a in r.where("VIEW")]
+        self.assertEqual(views[-1]["req"], "turn on the lamp")
+        self.assertEqual(views[-1]["resp"], "Turned on the lamp")
+        self.assertFalse(views[-1]["clear"])
+        self.assertEqual(views[-1]["state"], "idle")
+
+
+class Router(VoiceBase):
+    def test_every_conversation_outcome_is_spoken_by_ha_in_phase_2(self):
+        cases = [("Turned on the lamp", "action_done", "-"), ("Sorry, I couldn't understand that", "error", "no_intent_match"),
+                 ("", "error", "no_valid_targets"), ("x", "error", "failed_to_handle")]
+        for speech, rtype, code in cases:
+            done = subprocess.run([str(self.binary), "route", speech, rtype, code], capture_output=True, text=True)
+            self.assertEqual(done.stdout.strip(), "0", (speech, rtype, code))
+
+
+# ---- scripts that bring a turn to a given state; each ends with the clock at T ----
+LINK = "link 1 0\n"
+TONE = "press 0\ntone_done LISTEN 160\ntick 200\nevent RUN_STARTED 210 4 1\n"          # listening, T=210
+ENDED = TONE + "event VAD_END 2380\n"                                                   # ending, T=2380
+TEXT = ENDED + "event STT_TEXT 2500 hello\n"                                            # thinking, T=2500
+CONV = TEXT + "event RUN_END 2501\n"                                                    # conversation sent
+TTS = CONV + "event CONV_RESULT 2680 action_done - Okay\n"                              # tts run requested
+URL = TTS + "event RUN_STARTED 2700 9 2\nevent TTS_URL 2890 /x.mp3\n"                  # speaking
+PLAYING = URL + "event PLAYBACK_STARTED 3260\n"
+STATES = [("tone_in", "press 0\n", 50), ("listening", TONE, 300), ("ending", ENDED, 2400), ("thinking", TTS, 2700),
+          ("speaking", PLAYING, 3300)]
+
+
+def kinds_from(r, t):
+    return [r.compact(a) for a in r.acts if a[0] >= t]
+
+
+class Cancel(VoiceBase):
+    def check_cancel(self, name, prefix, t, cancel):
+        r = self.run_script(LINK + prefix + cancel % t)
+        after = kinds_from(r, t)
+        self.assertEqual(after.count("SEND_UNSUBSCRIBE"), 1 if name != "ending_after_run" else 0, name)
+        self.assertEqual(after.count("CLOSE_CAPTURE"), 1 if name == "listening" else 0, name)
+        self.assertEqual(after.count("STOP_PLAYBACK"), 1 if name == "speaking" else 0, name)
+        self.assertNotIn("PLAY_TONE(END)", after)
+        self.assertNotIn("PLAY_TONE(ERROR)", after)  # a cancel is silent
+        self.assertEqual(after[-1], "VIEW(idle)")
+        v = r.view([a for a in r.acts if a[2] == "VIEW"][-1])
+        self.assertTrue(v["clear"], name)
+        self.assertIn("outcome=cancel", r.malat[-1], name)
+        self.assertEqual(r.cnt["cancels"], 1)
+        self.assertEqual(r.cnt["turns"], 1)  # D-06: the press that cancels never starts a new turn
+
+    def test_press_cancels_in_every_turn_state(self):
+        for name, prefix, t in STATES:
+            with self.subTest(name):
+                self.check_cancel(name, prefix, t, "press %d\n")
+
+    def test_tap_cancels_the_same_way(self):
+        for name, prefix, t in STATES:
+            with self.subTest(name):
+                self.check_cancel(name, prefix, t, "tap %d\n")
+
+    def test_tap_never_starts_a_turn_and_is_silent_when_idle_muted_or_in_error(self):
+        for script, quiet_from in ((LINK + "tap 10\n", 10), (LINK + "mute 1 0\ntap 10\n", 10),
+                                   (LINK + "press 0\ntick 5000\ntap 5100\n", 5100)):  # the last: error view
+            r = self.run_script(script)
+            self.assertEqual([a for a in r.acts if a[0] >= quiet_from], [])
+            self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        r = self.run_script(LINK + "tap 10\ntap 20\n")
+        self.assertEqual((r.cnt["turns"], r.cnt["cancels"]), (0, 0))
+
+    def test_two_cancels_in_a_row_send_one_unsubscribe_and_a_cancel_while_idle_is_silent(self):
+        r = self.run_script(LINK + TONE + "press 300\ntap 310\ntap 320\n")
+        self.assertEqual(len(r.where("SEND_UNSUBSCRIBE")), 1)
+        self.assertEqual(r.cnt["turns"], 1)
+        r = self.run_script(LINK + TONE + "tap 300\ntap 310\ntap 320\n")
+        self.assertEqual(len(r.where("SEND_UNSUBSCRIBE")), 1)
+        self.assertEqual([a for a in r.acts if a[0] >= 310], [])
+
+    def test_stale_events_after_a_cancel_are_dropped_and_counted_and_never_converse(self):
+        r = self.run_script(LINK + TEXT + "tap 2510\nevent RUN_END 2520\nevent CONV_RESULT 2530 action_done - Okay\n"
+                            "event TTS_URL 2540 /x.mp3\n")
+        after = kinds_from(r, 2520)
+        self.assertEqual(after, [])
+        self.assertNotIn("SEND_CONVERSATION", [r.compact(a) for a in r.acts])
+        self.assertEqual(r.cnt["stale"], 3)
+
+    def test_events_of_an_older_turn_are_dropped_in_a_newer_turn(self):
+        r = self.run_script(LINK + TONE + "tap 300\npress 400\nturn 1\nevent STT_TEXT 410 old\nturn 1\nevent VAD_END 420\n")
+        self.assertEqual(r.cnt["stale"], 2)
+        self.assertEqual([a for a in r.acts if a[0] >= 410], [])
+
+    def test_stop_playback_precedes_any_play_url_of_a_later_turn(self):
+        later = ("tap 3300\npress 3400\ntone_done LISTEN 3560\ntick 3600\nevent RUN_STARTED 3610 5 1\n"
+                 "event VAD_END 3700\nevent STT_TEXT 3800 again\nevent RUN_END 3810\n"
+                 "event CONV_RESULT 3900 action_done - Okay\nevent TTS_URL 3950 /y.mp3\n")
+        r = self.run_script(LINK + PLAYING + later)
+        kinds = [a[2] for a in r.acts]
+        self.assertLess(kinds.index("STOP_PLAYBACK"), len(kinds) - 1 - kinds[::-1].index("PLAY_URL"))
+        self.assertEqual(len(r.where("PLAY_URL")), 2)
+        self.assertEqual([a[1] for a in r.where("PLAY_URL")], [1, 2])
+
+
+class MutePressLink(VoiceBase):
+    def test_press_while_muted_only_blinks_the_icon(self):
+        r = self.run_script(LINK + "mute 1 0\npress 100\n")
+        acts = [a for a in r.acts if a[0] == 100]
+        self.assertEqual([a[2] for a in acts], ["VIEW"])
+        v = r.view(acts[0])
+        self.assertTrue(v["blink"] and v["muted"] and v["state"] == "idle")
+        self.assertEqual(r.cnt["turns"], 0)
+
+    def test_press_with_the_link_down_plays_the_error_tone_and_starts_nothing(self):
+        r = self.run_script("press 100\n")
+        self.assertEqual([r.compact(a) for a in r.acts], ["PLAY_TONE(ERROR)"])
+        self.assertEqual(r.cnt["turns"], 0)
+        self.assertEqual(r.cnt["presses"], 1)
+
+    def test_mute_while_listening_cancels_first_and_shows_muted(self):
+        r = self.run_script(LINK + TONE + "mute 1 300\npress 400\n")
+        after = [a for a in r.acts if a[0] == 300]
+        self.assertEqual([a[2] for a in after], ["CLOSE_CAPTURE", "SEND_UNSUBSCRIBE", "VIEW"])
+        v = r.view(after[-1])
+        self.assertTrue(v["muted"] and v["clear"] and v["state"] == "idle")
+        self.assertIn("outcome=cancel", r.malat[-1])
+        self.assertEqual(r.cnt["turns"], 1)  # the press at 400 only blinked
+
+    def test_mute_while_thinking_or_speaking_waits_for_idle(self):
+        for prefix, t in ((TEXT, 2600), (PLAYING, 3300)):
+            r = self.run_script(LINK + prefix + "mute 1 %d\nmute 1 %d\n" % (t, t + 5))
+            self.assertEqual([a for a in r.acts if a[0] >= t], [], "the turn must go on")
+        r = self.run_script(LINK + PLAYING + "mute 1 3300\nevent PLAYBACK_DONE 4800\n")
+        v = r.view([a for a in r.acts if a[2] == "VIEW"][-1])
+        self.assertTrue(v["muted"] and v["state"] == "idle")
+        self.assertIn("outcome=ok", r.malat[-1])
+
+    def test_mute_twice_equals_once_and_unmute_shows_idle(self):
+        r = self.run_script(LINK + "mute 1 10\nmute 1 20\nmute 0 30\nmute 0 40\n")
+        views = [(a[0], r.view(a)) for a in r.acts if a[0] >= 10 and a[2] == "VIEW"]
+        self.assertEqual([(t, v["muted"], v["state"]) for t, v in views], [(10, True, "idle"), (30, False, "idle")])
+
+    def test_unmute_before_the_turn_ends_cancels_the_pending_mute(self):
+        r = self.run_script(LINK + PLAYING + "mute 1 3300\nmute 0 3400\nevent PLAYBACK_DONE 4800\n")
+        self.assertFalse(r.view([a for a in r.acts if a[2] == "VIEW"][-1])["muted"])
+
+    def test_link_loss_aborts_the_turn_with_the_error_tone_and_no_unsubscribe(self):
+        r = self.run_script(LINK + TONE + "link 0 300\n")
+        after = [a for a in r.acts if a[0] == 300]
+        self.assertEqual([r.compact(a) for a in after], ["CLOSE_CAPTURE", "PLAY_TONE(ERROR)", "VIEW(idle)"])
+        self.assertFalse(r.view(after[-1])["link"])
+        self.assertEqual(r.where("SEND_UNSUBSCRIBE"), [])
+
+
+class Timers(VoiceBase):
+    def test_listening_is_capped_at_20_s_after_capture_opens(self):
+        r = self.run_script(LINK + TONE + "tick 20199\ntick 20200\n")
+        self.assertEqual([r.compact(a) for a in r.acts if a[0] == 20199], [])
+        self.assertEqual([r.compact(a) for a in r.acts if a[0] == 20200],
+                         ["CLOSE_CAPTURE", "SEND_END_OF_AUDIO", "PLAY_TONE(END)", "VIEW(thinking)"])
+
+    def test_no_terminal_event_ends_with_too_long_20_s_after_end_of_audio(self):
+        r = self.run_script(LINK + TONE + "tick 20200\ntick 40199\ntick 40200\n")
+        self.assertEqual([a for a in r.acts if a[0] == 40199], [])
+        after = [a for a in r.acts if a[0] == 40200]
+        self.assertEqual([r.compact(a) for a in after], ["SEND_UNSUBSCRIBE", "PLAY_TONE(ERROR)", "VIEW(idle)"])
+        self.assertEqual(r.view(after[-1])["err"], "too_long")
+        self.assertIn("outcome=error_too_long", r.malat[-1])
+
+    def test_no_run_start_within_5_s_is_ha_unreachable_and_capture_never_opens(self):
+        r = self.run_script(LINK + "press 0\ntone_done LISTEN 160\ntick 4999\ntick 5000\n")
+        self.assertEqual([a[0] for a in r.where("OPEN_CAPTURE")], [4999])  # the first tick: HA gets no more chance
+        late = [a for a in r.acts if a[0] == 5000]
+        self.assertEqual([a[2] for a in late], ["CLOSE_CAPTURE", "SEND_UNSUBSCRIBE", "PLAY_TONE", "VIEW"])
+        self.assertEqual(r.view(late[-1])["err"], "ha_unreachable")
+        r = self.run_script(LINK + "press 0\ntick 5000\n")  # nothing ever opened here
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["opens"], 0)
+
+    def test_a_reply_that_never_starts_playing_fails_after_20_s(self):
+        r = self.run_script(LINK + URL + "tick 22889\ntick 22890\n")
+        self.assertEqual([a for a in r.acts if a[0] == 22889], [])
+        after = [r.compact(a) for a in r.acts if a[0] == 22890]
+        self.assertEqual(after, ["STOP_PLAYBACK", "SEND_UNSUBSCRIBE", "PLAY_TONE(ERROR)", "VIEW(idle)"])
+
+
+class Errors(VoiceBase):
+    def check_error(self, script, t, err, outcome, extra=None):
+        r = self.run_script(LINK + script)
+        after = [a for a in r.acts if a[0] == t]
+        kinds = [r.compact(a) for a in after]
+        self.assertIn("PLAY_TONE(ERROR)", kinds)
+        self.assertNotIn("SEND_RUN_TTS", [a[2] for a in after])  # D-18a: no TTS round trip for an error
+        v = r.view([a for a in after if a[2] == "VIEW"][-1])
+        self.assertEqual((v["err"], v["state"]), (err, "idle"))
+        self.assertIn("outcome=" + outcome, r.malat[-1])
+        return r, v
+
+    def test_empty_or_blank_transcript_is_nothing_heard(self):
+        for text in ("", "   "):
+            self.check_error(ENDED + "event STT_TEXT 2500 %s\n" % text, 2500, "nothing_heard", "error_nothing_heard")
+
+    def test_an_empty_run_end_is_nothing_heard(self):
+        self.check_error(ENDED + "event RUN_END 2500\n", 2500, "nothing_heard", "error_nothing_heard")
+
+    def test_blank_speech_skips_tts_and_ends_quietly(self):
+        for speech in ("", "  "):
+            r = self.run_script(LINK + CONV + "event CONV_RESULT 2680 error no_intent_match %s\n" % speech)
+            self.assertEqual(r.where("SEND_RUN_TTS"), [])
+            after = [r.compact(a) for a in r.acts if a[0] == 2680]
+            self.assertEqual(after, ["VIEW(idle)"])
+            self.assertIn("outcome=ok", r.malat[-1])
+
+    def test_a_tts_run_that_ends_without_a_url_is_a_reply_audio_failure(self):
+        r, v = self.check_error(TTS + "event RUN_STARTED 2700 9 2\nevent RUN_END 2800\n", 2800,
+                                "reply_audio_failed", "error_reply_audio_failed")
+        self.assertEqual(r.where("SEND_UNSUBSCRIBE"), [])  # HA ended the run itself
+        self.assertEqual(v["resp"], "Okay")  # the response caption stays
+
+    def test_playback_failure_keeps_the_response_text(self):
+        r, v = self.check_error(URL + "event PLAYBACK_FAILED 3000\n", 3000, "reply_audio_failed",
+                                "error_reply_audio_failed")
+        self.assertEqual((v["resp"], v["clear"]), ("Okay", False))
+
+    def test_run_error_codes(self):
+        self.check_error(TONE + "event RUN_ERROR 400 stt-no-text-recognized\n", 400, "nothing_heard",
+                         "error_nothing_heard")
+        r, _ = self.check_error(TONE + "event RUN_ERROR 400 intent-failed\n", 400, "pipeline_error",
+                                "error_pipeline_error")
+        self.assertEqual(r.where("SEND_UNSUBSCRIBE"), [])
+
+    def test_busy_reports_busy_without_closing_a_capture_that_never_opened(self):
+        r, _ = self.check_error(TONE.split("event RUN_STARTED")[0] + "event BUSY 210\n", 210, "busy", "error_busy")
+        self.assertEqual(r.where("CLOSE_CAPTURE"), [])
+
+    def test_an_error_view_does_not_block_the_next_press(self):
+        r = self.run_script(LINK + ENDED + "event STT_TEXT 2500\npress 3000\n")
+        self.assertEqual(r.cnt["turns"], 2)
+
+
+class Privacy(VoiceBase):
+    def test_vox_05_no_capture_while_speaking(self):
+        r = self.run_script(LINK + PLAYING + "tone_done LISTEN 3300\ntick 3400\ntick 9000\nevent VAD_END 9001\n")
+        self.assertEqual(len(r.where("OPEN_CAPTURE")), 1)  # the one before PLAY_URL
+        self.assertEqual([r.compact(a) for a in r.acts if a[0] >= 3300], [])
+
+    def fuzz(self, seed, presses, count=1500):
+        done = subprocess.run([str(self.binary), "fuzz", str(seed), str(count), str(presses)], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return {k: int(v) for k, v in (kv.split("=") for kv in done.stdout.split()[1:])}
+
+    def test_vox_02_leg_b_no_press_never_opens_the_capture_subscriber(self):
+        for seed in range(1, 201):
+            k = self.fuzz(seed, 0)
+            self.assertEqual((k["subscriber_opens"], k["turns"], k["presses"], k["frames"], k["violations"]),
+                             (0, 0, 0, 0, 0), seed)
+            self.assertGreater(k["stale"], 0, "the fuzz must have thrown events at the core")
+
+    def test_with_presses_opens_never_exceed_turns_and_nothing_breaks_half_duplex(self):
+        played = opened = 0
+        for seed in range(1, 51):
+            k = self.fuzz(seed, 1)
+            self.assertEqual(k["violations"], 0, seed)
+            self.assertLessEqual(k["subscriber_opens"], k["turns"], seed)
+            played += k["played"]
+            opened += k["subscriber_opens"]
+        self.assertGreater(opened, 0, "the fuzz never opened a capture: it proves nothing")
+        self.assertGreater(played, 0, "the fuzz never reached playback: it proves nothing")
+
+    def test_the_counters_line_matches_the_run(self):
+        r = self.run_script(LINK + TONE + "frames 220 3 1000\n")
+        self.assertEqual(r.mapriv, "MAPRIV boot_s=300 presses=1 turns=1 subscriber_opens=1 frames_sent=3")
+
+
+class QuickGate(VoiceBase):
+    CFG = "cfg eos_mode quick\ncfg quick_rms 500\n"
+
+    def end_time(self, r):
+        ends = r.where("SEND_END_OF_AUDIO")
+        return ends[0][0] if ends else None
+
+    def test_three_speech_frames_then_400_ms_of_silence_end_the_audio(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 3 1000\nframes 280 20 0\n")
+        self.assertEqual(self.end_time(r), 280 + 19 * 20)  # the 20th silent frame completes 400 ms
+        self.assertEqual(len(r.where("CLOSE_CAPTURE")), 1)
+
+    def test_399_ms_of_silence_is_not_enough(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 3 1000\nframes 280 19 0\n")
+        self.assertIsNone(self.end_time(r))
+
+    def test_a_frame_whose_rms_equals_the_threshold_is_silence(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 10 500\nframes 420 40 0\n")
+        self.assertIsNone(self.end_time(r))  # never armed
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 3 501\nframes 280 20 0\n")
+        self.assertIsNotNone(self.end_time(r))
+
+    def test_silence_alone_never_ends_the_turn_before_the_cap(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 200 0\n")
+        self.assertIsNone(self.end_time(r))
+
+    def test_speech_frames_must_be_consecutive_to_arm_the_gate(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 2 1000\nframes 260 1 0\nframes 280 2 1000\n"
+                            "frames 320 40 0\n")
+        self.assertIsNone(self.end_time(r))
+
+    def test_speech_during_the_hangover_restarts_it(self):
+        r = self.run_script(self.CFG + LINK + TONE + "frames 220 3 1000\nframes 280 15 0\nframes 580 1 1000\n"
+                            "frames 600 19 0\n")
+        self.assertIsNone(self.end_time(r))
+
+    def test_default_mode_never_ends_the_audio_itself(self):
+        r = self.run_script(LINK + TONE + "frames 220 3 1000\nframes 280 60 0\n")
+        self.assertIsNone(self.end_time(r))
+
+
+class Contracts(VoiceBase):
+    def test_every_action_of_a_turn_carries_its_turn_id_and_captions_the_current_one(self):
+        r = self.run_script(LINK + TONE + "tap 300\n" + TONE.replace("press 0", "press 1000").replace(
+            "160", "1160").replace("tick 200", "tick 1200").replace("210", "1210") + "event VAD_END 3000\n"
+            "event STT_TEXT 3100 second\nevent RUN_END 3101\n")
+        conv = r.where("SEND_CONVERSATION")
+        self.assertEqual([(a[1], a[3]) for a in conv], [(2, '"second"')])
+        for a in r.acts:
+            if a[0] >= 1000:
+                self.assertEqual(a[1], 2)
+
+    def test_the_malat_line_marks_stages_never_reached_with_a_dash(self):
+        r = self.run_script(LINK + "press 0\ntap 50\n")
+        self.assertEqual(r.malat, ["MALAT turn=1 outcome=cancel press=0 capture_open=- eos=- stt_end=- conv_end=- "
+                                   "tts_url=- first_audio=- idle=50"])
+
+
+class SourceRules(unittest.TestCase):
+    def test_no_idf_header_and_no_component_manifest(self):
+        for src in SOURCES:
+            self.assertEqual(len(re.findall(r'#include\s*[<"](esp_|freertos)', src.read_text())), 0, src.name)
+        self.assertFalse((COMP / "idf_component.yml").exists())
+        self.assertIn("MA_ROUTE_SPEAK_HA", (COMP / "ma_router.c").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

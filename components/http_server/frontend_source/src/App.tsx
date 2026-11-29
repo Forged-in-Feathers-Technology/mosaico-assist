@@ -37,6 +37,7 @@ const MemoryPage = lazy(() =>
 );
 const LlmPage = lazy(() => import('./pages/LlmPage').then((mod) => ({ default: mod.LlmPage })));
 const AsrPage = lazy(() => import('./pages/AsrPage').then((mod) => ({ default: mod.AsrPage })));
+const HaPage = lazy(() => import('./pages/HaPage').then((mod) => ({ default: mod.HaPage })));
 const ImPage = lazy(() => import('./pages/ImPage').then((mod) => ({ default: mod.ImPage })));
 const CapabilitiesPage = lazy(() =>
   import('./pages/CapabilitiesPage').then((mod) => ({ default: mod.CapabilitiesPage })),
@@ -290,6 +291,9 @@ const App: Component = () => {
                       </Show>
                       <Show when={currentTab() === 'asr'}>
                         <AsrPage />
+                      </Show>
+                      <Show when={currentTab() === 'ha'}>
+                        <HaPage />
                       </Show>
                       <Show when={currentTab() === 'im'}>
                         <ImPage

@@ -6,6 +6,7 @@ export type TabId =
   | 'basic'
   | 'llm'
   | 'asr'
+  | 'ha'
   | 'im'
   | 'webreq'
   | 'memory'
@@ -20,6 +21,7 @@ const [dirtyTabs, setDirtyTabs] = createSignal<Record<TabId, boolean>>({
   basic: false,
   llm: false,
   asr: false,
+  ha: false,
   im: false,
   webreq: false,
   memory: false,

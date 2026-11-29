@@ -1,0 +1,77 @@
+/*
+ * ma_ha_web_json: the JSON side of /api/ha, pure (cJSON and ma_ha_proto only, no IDF call) so
+ * the host test compiles it. Host test: tools/ci/test_ma_ha_web_host.py.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "ma_ha_cfg.h"
+#include "ma_ha_test_core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Longest POST body accepted, in bytes. */
+#define MA_HA_WEB_BODY_MAX 1024
+
+/* Negative return codes of ma_ha_web_parse_post. */
+#define MA_HA_WEB_ERR_JSON   (-1)   /* not JSON, or not an object */
+#define MA_HA_WEB_ERR_FIELD  (-2)   /* a field is invalid: *err_field names it */
+
+/*
+ * Is a Content-Type header value application/json, with or without parameters ("; charset=...")?
+ * Case-insensitive. NULL, empty, text/plain, application/x-www-form-urlencoded and a longer
+ * subtype such as application/jsonp are all false. The POST routes require it (CR-01): a page on
+ * another origin cannot send it without a CORS preflight, which the device never answers.
+ */
+bool ma_ha_web_is_json_content_type(const char *value);
+
+/*
+ * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline
+ * and sensitivity, in that order. Returns the length, or -1 when it does not fit in cap (out is
+ * then empty).
+ */
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, char *out, size_t cap);
+
+/*
+ * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative
+ * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
+ * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline"
+ * or "sensitivity". Any subset may be present; keys other than those (including the old "url")
+ * are ignored.
+ */
+int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
+                         const char **err_field);
+
+/*
+ * The error body: {"error":"<field>_invalid"}, or {"error":"invalid_json"} when field is NULL.
+ * It names the field only and never echoes a submitted value. Returns the length, or -1.
+ */
+int ma_ha_web_build_error(const char *field, char *out, size_t cap);
+
+/*
+ * Parse a POST /api/ha/test body {"url":"...","token":"..."} (len bytes, no NUL needed). The url is
+ * required and must pass ma_ha_url_validate; the token is optional (absent or "" means the stored
+ * one) and is printable ASCII without spaces, quotes or backslashes, at most
+ * MA_HA_CFG_TOKEN_MAX bytes. Nothing is
+ * stored. Returns 0 and fills url and token (token "" when absent), or a negative
+ * MA_HA_WEB_ERR_*; on error both buffers are zeroed and, for MA_HA_WEB_ERR_FIELD, *err_field
+ * names "url" or "token". Unknown keys are ignored.
+ */
+int ma_ha_web_parse_test_post(const char *body, size_t len, char *url, size_t url_cap, char *token,
+                              size_t token_cap, const char **err_field);
+
+/*
+ * The GET /api/ha/test body: state, ok, cause, http_status, ha_version, admin, pipelines (id and
+ * name) and preferred, always all eight keys. Only a DONE result carries values; IDLE and RUNNING
+ * give ok false, cause "", status 0, empty version and list. Pipelines that do not fit in cap are
+ * left out from the end. Never contains the token. Returns the length, or -1.
+ */
+int ma_ha_web_build_test_result(const ma_ha_test_result_t *r, char *out, size_t cap);
+
+#ifdef __cplusplus
+}
+#endif

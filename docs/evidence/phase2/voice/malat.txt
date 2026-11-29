@@ -1,0 +1,43 @@
+# MALAT latency table, plan 02-11 bench (parse_malat.py, scrubbed live-follow logs)
+# Source: live1 + voice-live captures of one boot, turns 8 to 33 (turns 1 to 7 fell out of the log
+# before the live-follow capture). Turns 13 to 22 mixed the MP3 and the Piper (WAV) pipeline and the
+# log cannot split them, so they are combined. Turns 23 to 30 ran over https (wss); turns 31 to 33 over http
+# again (Quick sensitivity among them). Cancel turns are user presses, left out of the summary.
+
+turn  outcome  eos_to_first_audio  eos_to_stt_end  stt_end_to_conv_end  conv_end_to_tts_url  tts_url_to_first_audio  in_summary
+----  -------  ------------------  --------------  -------------------  -------------------  ----------------------  ----------
+   8  cancel                 1749              43                  299                  213                    1194          no
+   9  ok                     1713              98                  212                  113                    1290         yes
+  10  ok                     1580              44                  236                  112                    1188         yes
+  11  cancel                 1534              49                  204                  140                    1141          no
+  12  cancel                 1970              42                  382                  110                    1436          no
+  13  ok                     2355             252                  619                   76                    1408         yes
+  14  cancel                 1537             194                   88                  177                    1078          no
+  15  cancel                 1462             120                  166                   93                    1083          no
+  16  cancel                 2685              87                  603                  303                    1692          no
+  17  ok                     1813             240                  205                  214                    1154         yes
+  18  ok                     1694             190                  280                   98                    1126         yes
+  19  ok                     1793             103                  264                  214                    1212         yes
+  20  ok                     1826              77                  148                  183                    1418         yes
+  21  ok                     2046             177                  285                  234                    1350         yes
+  22  ok                     1624             132                  293                  122                    1077         yes
+  23  cancel                 1563              99                  204                  115                    1145          no
+  24  ok                     1499              83                  269                   88                    1059         yes
+  25  ok                     1715             185                  401                   95                    1034         yes
+  26  cancel                 1394              57                  249                   78                    1010          no
+  27  cancel                 1387              79                  201                   88                    1019          no
+  28  cancel                 1524              78                  219                  203                    1024          no
+  29  ok                     1717             158                  308                  163                    1088         yes
+  30  ok                     2002              86                  273                  552                    1091         yes
+  31  cancel                  707              42                  152                   55                     458          no
+  32  ok                      913              54                   92                   63                     704         yes
+  33  ok                      531              63                   57                   75                     336         yes
+
+summary over 15 ok turns with every stage present (ms)
+  eos_to_first_audio       median 1715  max 2355
+  eos_to_stt_end           median 103  max 252
+  stt_end_to_conv_end      median 269  max 619
+  conv_end_to_tts_url      median 113  max 552
+  tts_url_to_first_audio   median 1126  max 1418
+11 turns listed but left out of the summary (not ok, or a stage missing)
+10 repeated lines dropped

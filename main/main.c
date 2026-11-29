@@ -11,7 +11,9 @@
 #include "app_fs.h"
 #include "app_factory_reset.h"
 #include "app_recovery.h"
+#include "ma_face.h"
 #include "ma_memprobe.h"
+#include "ma_voice.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -1026,7 +1028,10 @@ void app_main(void)
      * SPI bus. */
     main_restore_display_rotation();
     main_restore_display_brightness();
+#if !CONFIG_MA_FACE_SKIP_VENDOR_UI
     ESP_ERROR_CHECK(mosaic_ui_start());
+#endif
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_face_start());
 #endif
     ma_mem_mark("ui.post");
 
@@ -1042,11 +1047,13 @@ void app_main(void)
             ESP_LOGW(TAG, "battery monitor unavailable: %s",
                      esp_err_to_name(battery_monitor_err));
         }
+#if !CONFIG_MA_FACE_OWN_AI_BUTTON
         esp_err_t button_err = mosaic_button_platform_init();
         if (button_err != ESP_OK) {
             ESP_LOGW(TAG, "Mosaic buttons unavailable: %s",
                      esp_err_to_name(button_err));
         }
+#endif
 #endif
         esp_err_t recovery_err = app_fs_wait_recovery();
         if (recovery_err != ESP_OK) {
@@ -1178,10 +1185,12 @@ void app_main(void)
     if (battery_monitor_err != ESP_OK) {
         ESP_LOGW(TAG, "battery monitor unavailable: %s", esp_err_to_name(battery_monitor_err));
     }
+#if !CONFIG_MA_FACE_OWN_AI_BUTTON
     esp_err_t button_err = mosaic_button_platform_init();
     if (button_err != ESP_OK) {
         ESP_LOGW(TAG, "Mosaic buttons unavailable: %s", esp_err_to_name(button_err));
     }
+#endif
 #endif
     esp_err_t recovery_err = app_fs_wait_recovery();
     if (recovery_err != ESP_OK) {
@@ -1208,6 +1217,7 @@ void app_main(void)
         ESP_LOGW(TAG, "Saved audio volume was not restored: %s",
                  esp_err_to_name(restore_err));
     }
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK) {
         ESP_ERROR_CHECK(http_server_start());

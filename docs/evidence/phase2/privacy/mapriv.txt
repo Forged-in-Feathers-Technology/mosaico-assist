@@ -1,0 +1,9 @@
+# MAPRIV lines with presses=0 and the privacy verdict, plan 02-11 leg F (device side)
+# Source: scrubbed live-follow log idle.log (a reboot inside the capture, no press after it).
+
+I (302117) ma_voice: MAPRIV boot_s=300 presses=0 turns=0 subscriber_opens=0 frames_sent=0
+
+$ parse_malat.py --check-privacy idle.log
+privacy: PASS
+  MAPRIV lines with presses=0: 1, of which boot_s >= 300: 1
+exit 0
