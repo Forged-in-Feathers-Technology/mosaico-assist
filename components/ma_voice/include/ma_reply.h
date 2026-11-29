@@ -31,18 +31,23 @@ typedef struct {
     char request[MA_REPLY_CARRY_TEXT];
     char answer[MA_REPLY_CARRY_TEXT];
     char conversation_id[MA_REPLY_CARRY_ID];
+    char agent[MA_REPLY_CARRY_ID];   /* the agent the stored turn addressed ("" for a brain without one) */
     int brain;          /* which brain stored it (the caller's own numbering) */
     uint32_t until_ms;  /* the carry is valid while now_ms < until_ms (wrap-safe) */
     bool valid;
 } ma_reply_carry_t;
 
-/** Store one finished brain turn. Texts longer than the buffers are cut at a UTF-8 boundary; a
- *  conversation id that does not fit is dropped (never cut). NULL strings count as empty. */
-void ma_reply_carry_store(ma_reply_carry_t *k, int brain, const char *request, const char *answer,
-                          const char *conversation_id, uint32_t until_ms);
+/** Store one finished brain turn of `brain` addressed to `agent` (NULL or "" for a brain without an
+ *  agent id). Texts longer than the buffers are cut at a UTF-8 boundary; a conversation id that does
+ *  not fit is dropped (never cut); an agent id that does not fit leaves no carry at all (it could not
+ *  be matched). NULL strings count as empty. */
+void ma_reply_carry_store(ma_reply_carry_t *k, int brain, const char *agent, const char *request,
+                          const char *answer, const char *conversation_id, uint32_t until_ms);
 
-/** True when `k` holds a carry of `brain` that is still inside its window at `now_ms`. */
-bool ma_reply_carry_valid(const ma_reply_carry_t *k, int brain, uint32_t now_ms);
+/** True when `k` holds a carry of `brain` addressed to exactly `agent` (NULL counts as "") that is
+ *  still inside its window at `now_ms`. A Home Assistant conversation id belongs to the agent that
+ *  returned it, so another agent never gets it (review WR-04). */
+bool ma_reply_carry_valid(const ma_reply_carry_t *k, int brain, const char *agent, uint32_t now_ms);
 
 /** `Earlier the user asked: <request> You answered: <answer> Now the user says: <new_text>` when `k`
  *  is non-NULL and valid-flagged (the caller checked ma_reply_carry_valid), else `new_text` alone.

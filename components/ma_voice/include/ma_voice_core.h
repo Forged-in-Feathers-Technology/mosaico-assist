@@ -278,6 +278,7 @@ typedef struct ma_voice_core {
     ma_voice_answerer_t answerer;
     bool handoff;
     int brain_kind;         /* 0 none, 1 ha_ai, 2 agent */
+    char brain_agent_id[64];  /* the HA agent the running brain turn addressed, "" for ESP-Claw (WR-04) */
     bool brain_timer;
     uint32_t brain_deadline_ms;
     bool agent_inflight;    /* an ESP-Claw request is out and not yet answered or cancelled */

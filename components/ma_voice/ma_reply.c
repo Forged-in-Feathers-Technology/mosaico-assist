@@ -108,10 +108,14 @@ size_t ma_reply_trim(const char *in, size_t cap_bytes, char *out, size_t out_siz
     return n;
 }
 
-void ma_reply_carry_store(ma_reply_carry_t *k, int brain, const char *request, const char *answer,
-                          const char *conversation_id, uint32_t until_ms)
+void ma_reply_carry_store(ma_reply_carry_t *k, int brain, const char *agent, const char *request,
+                          const char *answer, const char *conversation_id, uint32_t until_ms)
 {
     memset(k, 0, sizeof *k);
+    if (agent != NULL && strlen(agent) >= sizeof k->agent) {
+        return;  /* an agent id that does not fit cannot be matched: no carry */
+    }
+    put(k->agent, sizeof k->agent, agent);
     put(k->request, sizeof k->request, request);
     put(k->answer, sizeof k->answer, answer);
     if (conversation_id != NULL && strlen(conversation_id) < sizeof k->conversation_id) {
@@ -122,9 +126,10 @@ void ma_reply_carry_store(ma_reply_carry_t *k, int brain, const char *request, c
     k->valid = true;
 }
 
-bool ma_reply_carry_valid(const ma_reply_carry_t *k, int brain, uint32_t now_ms)
+bool ma_reply_carry_valid(const ma_reply_carry_t *k, int brain, const char *agent, uint32_t now_ms)
 {
-    return k != NULL && k->valid && k->brain == brain && (int32_t)(now_ms - k->until_ms) < 0;
+    return k != NULL && k->valid && k->brain == brain && strcmp(k->agent, agent != NULL ? agent : "") == 0 &&
+           (int32_t)(now_ms - k->until_ms) < 0;
 }
 
 int ma_reply_carry_compose(const ma_reply_carry_t *k, const char *new_text, char *out, size_t cap)

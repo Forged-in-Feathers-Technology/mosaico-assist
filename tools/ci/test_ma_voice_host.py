@@ -720,6 +720,35 @@ class FollowUp(VoiceBase):
             ai_calls = [c for c in convs if c[1] == "conv.x"]
             self.assertEqual([c[2] for c in ai_calls], ["", want], gap)
 
+    def test_a_conversation_id_never_follows_a_change_of_ha_agent(self):
+        # WR-04: the carry is keyed on brain kind AND agent id; HA's ids are not scoped to one agent
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Try Miso."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-1"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        for first, second, want in (("ha conv.a - 0", "ha conv.b - 0", ""),          # dropdown switched
+                                    ("auto - conv.a 0", "auto - conv.b 0", ""),      # Automatic re-picked
+                                    ("ha conv.a - 0", "auto - conv.a 0", "c-1"),     # same agent, other mode
+                                    ("ha - - 0 conv.a", "ha conv.a - 0", "c-1"),     # first-listed, then chosen
+                                    ("ha conv.a - 0", "ha conv.a - 0", "c-1")):
+            r = self.run_script("brain %s\n" % first + LINK + self.turn(0, "ha", ai_line) +
+                                "brain %s\n" % second + self.turn(60000, "ha", ai_line, request="and a dog"))
+            convs = [r.conversation(a) for a in r.where("SEND_CONVERSATION")]
+            ai_calls = [c for c in convs if c[1] != STEP1]
+            self.assertEqual(len(ai_calls), 2, (first, second))
+            self.assertEqual(ai_calls[1][2], want, (first, second))
+
+    def test_after_an_agent_switch_the_new_agents_id_is_carried_to_it(self):
+        ai = Path(self.tmp.name) / "ai.json"
+        ai.write_text(json.dumps({"response": {"speech": {"plain": {"speech": "Ok."}}, "response_type": "action_done",
+                                               "data": {}}, "conversation_id": "c-b"}), encoding="utf-8")
+        ai_line = "event CONV_JSON %%d %s" % ai
+        r = self.run_script("brain ha conv.a - 0\n" + LINK + self.turn(0, "ha", ai_line) +
+                            "brain ha conv.b - 0\n" + self.turn(60000, "ha", ai_line, request="b one") +
+                            self.turn(120000, "ha", ai_line, request="b two"))
+        ai_calls = [r.conversation(a) for a in r.where("SEND_CONVERSATION") if r.conversation(a)[1] != STEP1]
+        self.assertEqual([(c[1], c[2]) for c in ai_calls], [("conv.a", ""), ("conv.b", ""), ("conv.b", "c-b")])
+
     def test_a_carry_of_the_other_brain_is_not_used(self):
         r = self.run_script(CLAW + LINK + self.turn(0, "claw", "event AGENT_REPLY %d Try Miso.") +
                             "brain ha conv.x - 0\n" + self.turn(60000, "ha", "event AGENT_REPLY %d x", request="more"))

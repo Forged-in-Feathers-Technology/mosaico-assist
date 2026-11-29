@@ -575,8 +575,8 @@ static bool brain_speak(ma_voice_core_t *c, uint32_t now, const char *text, cons
     c->reply_seen = true;
     c->reply_timer = true;
     c->reply_deadline_ms = now + c->cfg.reply_timeout_ms;
-    ma_reply_carry_store(&c->carry, c->brain_kind, c->request_text, c->response_text, conversation_id,
-                         now + c->cfg.followup_window_ms);
+    ma_reply_carry_store(&c->carry, c->brain_kind, c->brain_agent_id, c->request_text, c->response_text,
+                         conversation_id, now + c->cfg.followup_window_ms);
     begin_tts(c);
     return true;
 }
@@ -586,6 +586,7 @@ static void enter_brain(ma_voice_core_t *c, uint32_t now, int kind, ma_voice_ans
     c->answerer = who;
     c->handoff = true;
     c->brain_kind = kind;
+    c->brain_agent_id[0] = '\0';
     c->malat.brain = kind;
     c->stage = STAGE_BRAIN;
     c->reply_timer = false;  /* the 20 s reply timer does not cover the brain stage */
@@ -637,20 +638,23 @@ static void on_conv_result(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t
     case MA_ROUTE_HANDOFF_CLAW: {
         enter_brain(c, now, BRAIN_AGENT, MA_VOICE_ANSWER_AGENT);
         /* D-07: inside the window the agent also gets the last request and answer; nothing else is carried */
-        ma_reply_carry_compose(ma_reply_carry_valid(&c->carry, BRAIN_AGENT, now) ? &c->carry : NULL, c->request_text,
-                               c->agent_text, sizeof c->agent_text);
+        ma_reply_carry_compose(ma_reply_carry_valid(&c->carry, BRAIN_AGENT, EMPTY, now) ? &c->carry : NULL,
+                               c->request_text, c->agent_text, sizeof c->agent_text);
         c->agent_inflight = true;
         emit_text(c, MA_VOICE_ACT_HANDOFF_AGENT, c->agent_text);
         return;
     }
     case MA_ROUTE_HANDOFF_HA_AI: {
         enter_brain(c, now, BRAIN_HA_AI, MA_VOICE_ANSWER_HA_AI);
+        copy_id(c->brain_agent_id, sizeof c->brain_agent_id, d.agent_id);
         ma_voice_action_t a;
         memset(&a, 0, sizeof a);
         a.kind = MA_VOICE_ACT_SEND_CONVERSATION;
         a.text = c->request_text;
         a.agent_id = d.agent_id;
-        a.conversation_id = ma_reply_carry_valid(&c->carry, BRAIN_HA_AI, now) ? c->carry.conversation_id : EMPTY;
+        /* WR-04: the id goes back only to the agent that returned it; switching agents starts afresh */
+        a.conversation_id = ma_reply_carry_valid(&c->carry, BRAIN_HA_AI, c->brain_agent_id, now) ? c->carry.conversation_id
+                                                                                                  : EMPTY;
         emit(c, &a);
         return;
     }
