@@ -8,6 +8,9 @@
  *        Prints: VERDICT <TAB> out_args <TAB> blocked_domain
  *   off_for DOMAIN BITS
  *        ma_ha_gate_switch_off_for: prints 1 or 0
+ *   line TOOL ARGS VERDICT TRANSPORT RESULT
+ *        ma_ha_line_describe. ARGS and RESULT "-" mean NULL; VERDICT is a gate verdict name;
+ *        TRANSPORT is 1 or 0. Prints: rc (1 line written, 0 not) <TAB> kind <TAB> name <TAB> outcome
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -16,6 +19,7 @@
 #include <string.h>
 
 #include "ma_ha_tools_gate.h"
+#include "ma_ha_tools_line.h"
 
 #define MAX_ITEMS 64
 
@@ -81,6 +85,34 @@ static int cmd_gate(int argc, char **argv)
     return 0;
 }
 
+static int cmd_line(int argc, char **argv)
+{
+    static const char *const names[] = {"OK", "READ", "BLOCKED", "NOT_LISTED", "BAD_ARGS", "NO_SNAPSHOT"};
+    static const char *const kinds[] = {"read", "control", "blocked", "failed"};
+    if (argc != 7) {
+        return 2;
+    }
+    int v = -1;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        if (strcmp(argv[4], names[i]) == 0) {
+            v = (int)i;
+        }
+    }
+    if (v < 0) {
+        return 2;
+    }
+    ma_ha_line_t line;
+    memset(&line, 0x5a, sizeof line);
+    const bool rc = ma_ha_line_describe(argv[2], strcmp(argv[3], "-") ? argv[3] : NULL, (ma_ha_gate_verdict_t)v,
+                                        strcmp(argv[5], "1") == 0, strcmp(argv[6], "-") ? argv[6] : NULL, &line);
+    if (!rc) {
+        printf("0\t\t\t\n");
+    } else {
+        printf("1\t%s\t%s\t%s\n", kinds[line.kind], line.name, line.outcome);
+    }
+    return 0;
+}
+
 static int cmd_off_for(int argc, char **argv)
 {
     if (argc != 4) {
@@ -93,6 +125,9 @@ static int cmd_off_for(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "line") == 0) {
+        return cmd_line(argc, argv);
+    }
     if (argc >= 2 && strcmp(argv[1], "off_for") == 0) {
         return cmd_off_for(argc, argv);
     }

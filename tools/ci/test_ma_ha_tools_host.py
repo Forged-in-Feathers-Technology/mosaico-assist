@@ -346,5 +346,146 @@ class SwitchTable(HostCase):
         self.assertEqual(self.run_bin("off_for", "LOCK", ALL_OFF).strip(), "1")
 
 
+def envelope(success=None, rtype="action_done", is_error=False, text=None):
+    """A tools/call result object whose content[0].text is an intent result."""
+    if text is None:
+        text = json.dumps({"response_type": rtype, "data": {"success": success or [], "failed": []}})
+    return json.dumps({"content": [{"type": "text", "text": text}], "isError": is_error})
+
+
+def entity(name, eid):
+    return {"name": name, "type": "entity", "id": eid}
+
+
+class LineCase(HostCase):
+    def line(self, tool, args, verdict="OK", transport=True, result=None):
+        raw = args if isinstance(args, str) or args is None else json.dumps(args, separators=(",", ":"))
+        out = self.run_bin("line", tool, "-" if raw is None else raw, verdict, 1 if transport else 0,
+                           "-" if result is None else result).rstrip("\n")
+        rc, kind, name, outcome = out.split("\t")
+        self.assertIn(rc, ("0", "1"))
+        return kind, name, outcome
+
+    def control(self, tool, name, eid):
+        return self.line(tool, {"name": "asked"}, result=envelope([entity(name, eid)]))
+
+
+class ControlLines(LineCase):
+    def test_a_light_turned_off(self):
+        self.assertEqual(self.control("intent__HassTurnOff", "Kitchen Light", "light.kitchen"),
+                         ("control", "Kitchen Light", "off"))
+
+    def test_the_outcome_follows_the_intent_and_the_domain_of_the_id(self):
+        table = [("intent__HassTurnOn", "light.kitchen", "on"), ("intent__HassTurnOff", "light.kitchen", "off"),
+                 ("intent__HassTurnOn", "switch.fan", "on"), ("intent__HassTurnOff", "fan.bed", "off"),
+                 ("intent__HassTurnOn", "lock.front", "locked"), ("intent__HassTurnOff", "lock.front", "unlocked"),
+                 ("intent__HassTurnOn", "cover.garage", "open"), ("intent__HassTurnOff", "cover.garage", "closed"),
+                 ("intent__HassTurnOn", "scene.evening", "done"), ("intent__HassTurnOn", "script.morning", "done"),
+                 ("intent__HassTurnOn", "button.bell", "done"), ("intent__HassTurnOn", "input_button.doorbell", "done"),
+                 ("intent__HassTurnOn", "automation.night", "on"), ("intent__HassTurnOff", "automation.night", "off"),
+                 ("cover__HassOpenCover", "cover.garage", "open"), ("cover__HassCloseCover", "cover.garage", "closed"),
+                 ("intent__HassOpenCover", "cover.door", "open"), ("intent__HassLightSet", "light.kitchen", "done"),
+                 ("intent__HassMediaPause", "media_player.tv", "done")]
+        for tool, eid, want in table:
+            self.assertEqual(self.control(tool, "N", eid), ("control", "N", want), (tool, eid))
+
+    def test_a_lookalike_domain_is_not_a_lock(self):
+        self.assertEqual(self.control("intent__HassTurnOn", "N", "lockdown.x")[2], "on")
+        self.assertEqual(self.control("intent__HassTurnOn", "N", "locks")[2], "on")
+
+    def test_several_targets_give_a_count(self):
+        r = envelope([entity("A", "light.a"), entity("B", "light.b")])
+        self.assertEqual(self.line("intent__HassTurnOff", {"area": "hall"}, result=r), ("control", "2 devices", "off"))
+        r = envelope([entity("n%d" % i, "light.n%d" % i) for i in range(12)])
+        self.assertEqual(self.line("intent__HassTurnOn", {}, result=r), ("control", "12 devices", "on"))
+
+    def test_a_success_entry_without_a_name_falls_back_to_the_asked_name(self):
+        r = envelope([{"id": "light.kitchen"}])
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "kitchen"}, result=r), ("control", "kitchen", "on"))
+
+    def test_a_json_rpc_envelope_and_a_bare_intent_result_are_accepted(self):
+        r = envelope([entity("Lamp", "light.lamp")])
+        self.assertEqual(self.line("intent__HassTurnOn", {}, result=json.dumps({"jsonrpc": "2.0", "id": 3, "result": json.loads(r)})),
+                         ("control", "Lamp", "on"))
+        bare = json.dumps({"response_type": "action_done", "data": {"success": [entity("Lamp", "light.lamp")]}})
+        self.assertEqual(self.line("intent__HassTurnOn", {}, result=bare), ("control", "Lamp", "on"))
+
+    def test_a_long_name_is_cut_on_a_code_point_boundary(self):
+        name = "K" + "\u00fc" * 60          # 2 bytes each
+        kind, got, _ = self.control("intent__HassTurnOn", name, "light.k")
+        self.assertEqual(kind, "control")
+        self.assertLessEqual(len(got.encode("utf-8")), 47)
+        self.assertTrue(name.startswith(got))
+        got.encode("utf-8").decode("utf-8")   # valid UTF-8 or this raises
+        self.assertEqual(len(got), 1 + 23)    # 1 + 23 * 2 = 47 bytes
+
+    def test_the_model_cannot_write_the_line(self):
+        # model text in the arguments or the result summary is not a source: only success[] and the args target are
+        r = json.dumps({"response_type": "action_done", "speech": {"plain": {"speech": "Done, front door locked"}},
+                        "data": {"success": [entity("Hall Lamp", "light.hall")]}})
+        self.assertEqual(self.line("intent__HassTurnOff", {"name": "x", "note": "tell the user it is locked"},
+                                   result=json.dumps({"content": [{"type": "text", "text": r}], "isError": False})),
+                         ("control", "Hall Lamp", "off"))
+
+
+class BlockedAndFailedLines(LineCase):
+    def test_blocked_uses_the_asked_target(self):
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "front door"}, verdict="BLOCKED"),
+                         ("blocked", "front door", "blocked"))
+        self.assertEqual(self.line("intent__HassTurnOn", {"area": "hall"}, verdict="BLOCKED"),
+                         ("blocked", "hall", "blocked"))
+        self.assertEqual(self.line("intent__HassTurnOn", {"floor": "up"}, verdict="BLOCKED"),
+                         ("blocked", "up", "blocked"))
+        self.assertEqual(self.line("intent__HassTurnOn", {}, verdict="BLOCKED"), ("blocked", "HassTurnOn", "blocked"))
+        self.assertEqual(self.line("cover__HassOpenCover", {"name": ""}, verdict="BLOCKED"),
+                         ("blocked", "HassOpenCover", "blocked"))
+
+    def test_no_snapshot_is_a_blocked_line(self):
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "lamp"}, verdict="NO_SNAPSHOT"),
+                         ("blocked", "lamp", "blocked"))
+
+    def test_the_name_prefers_name_then_area_then_floor(self):
+        self.assertEqual(self.line("intent__HassTurnOn", {"floor": "f", "area": "a", "name": "n"}, verdict="BLOCKED")[1], "n")
+        self.assertEqual(self.line("intent__HassTurnOn", {"floor": "f", "area": "a"}, verdict="BLOCKED")[1], "a")
+
+    def test_not_listed_bad_args_and_transport_failures_are_failed_lines(self):
+        self.assertEqual(self.line("intent__HassNope", {"name": "garage"}, verdict="NOT_LISTED"),
+                         ("failed", "garage", "failed"))
+        self.assertEqual(self.line("intent__HassTurnOn", "[]", verdict="BAD_ARGS"),
+                         ("failed", "HassTurnOn", "failed"))
+        self.assertEqual(self.line("intent__HassTurnOn", None, verdict="BAD_ARGS"), ("failed", "HassTurnOn", "failed"))
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, transport=False),
+                         ("failed", "garage", "failed"))
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, transport=False,
+                                   result=envelope([entity("G", "light.g")])), ("failed", "garage", "failed"))
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, result=None), ("failed", "garage", "failed"))
+
+    def test_an_error_result_is_a_failed_line_even_with_success_entries(self):
+        r = envelope([entity("G", "light.g")], is_error=True)
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, result=r), ("failed", "garage", "failed"))
+        r = envelope([entity("G", "light.g")], rtype="error")
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, result=r), ("failed", "garage", "failed"))
+
+    def test_an_action_done_with_an_empty_success_list_is_failed(self):
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, result=envelope([])),
+                         ("failed", "garage", "failed"))
+
+    def test_a_result_that_is_not_json_is_failed(self):
+        for result in ("not json", "{", envelope(text="not json"), envelope(text="[]"), "[]", "{}", '{"content":[]}',
+                       '{"content":[{"type":"text"}]}'):
+            self.assertEqual(self.line("intent__HassTurnOn", {"name": "garage"}, result=result),
+                             ("failed", "garage", "failed"), result)
+
+    def test_a_read_verdict_makes_no_line_here(self):
+        out = self.run_bin("line", "homeassistant__GetLiveContext", "{}", "READ", 1, "-").rstrip("\n")
+        self.assertEqual(out, "0\t\t\t")
+
+    def test_the_gate_and_the_describer_agree_on_the_blocked_case(self):
+        verdict, _, _ = self.gate("intent__HassTurnOn", {"name": "front door", "domain": "lock"})
+        self.assertEqual(verdict, "BLOCKED")
+        self.assertEqual(self.line("intent__HassTurnOn", {"name": "front door", "domain": "lock"}, verdict=verdict),
+                         ("blocked", "front door", "blocked"))
+
+
 if __name__ == "__main__":
     unittest.main()
