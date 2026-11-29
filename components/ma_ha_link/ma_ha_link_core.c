@@ -467,7 +467,10 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
     case MA_LINK_CMD_RUN_STT:
         return ma_ha_build_run_stt(out, cap, id, pipe, MA_LINK_RUN_SAMPLE_RATE, MA_LINK_RUN_TIMEOUT_S);
     case MA_LINK_CMD_CONVERSATION:
-        return ma_ha_build_conversation(out, cap, id, text, c->language, c->engine);
+        /* D-18: the built-in intent engine, whatever engine the pipeline uses. */
+        return ma_ha_build_conversation(out, cap, id, text, c->language, MA_HA_BUILTIN_AGENT, NULL);
+    case MA_LINK_CMD_CONVERSATION_TO:
+        return -1;   /* needs an agent id: ma_ha_link_core_build_conversation_to */
     case MA_LINK_CMD_RUN_TTS:
         return ma_ha_build_run_tts(out, cap, id, pipe, text, MA_LINK_RUN_TIMEOUT_S);
     case MA_LINK_CMD_UNSUBSCRIBE:
@@ -476,4 +479,14 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
         return ma_ha_build_pipeline_list(out, cap, id);
     }
     return -1;
+}
+
+int ma_ha_link_core_build_conversation_to(const ma_ha_link_core_t *c, uint32_t id, const char *text,
+                                          const char *agent_id, const char *conversation_id_or_null,
+                                          char *out, size_t cap)
+{
+    if (c == NULL || out == NULL || agent_id == NULL || agent_id[0] == '\0') {
+        return -1;
+    }
+    return ma_ha_build_conversation(out, cap, id, text, c->language, agent_id, conversation_id_or_null);
 }

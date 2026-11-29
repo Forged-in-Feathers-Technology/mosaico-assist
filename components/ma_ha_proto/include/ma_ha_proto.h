@@ -22,6 +22,11 @@
 extern "C" {
 #endif
 
+/* The id of Home Assistant's built-in intent engine (conversation/const.py HOME_ASSISTANT_AGENT).
+ * Step 1 of every turn addresses it whatever engine the pipeline uses (D-18), so that a miss is
+ * reported as no_intent_match. It is also the one agent the agent list never offers (D-09). */
+#define MA_HA_BUILTIN_AGENT   "conversation.home_assistant"
+
 /* ---- limits ---------------------------------------------------------------------------- */
 
 #define MA_HA_JSON_MAX        16384  /* longest HA JSON message the parsers accept, in bytes */
@@ -51,9 +56,11 @@ int ma_ha_build_pipeline_list(char *out, size_t cap, uint32_t id);
 /* start_stage stt, end_stage stt, input {sample_rate} and nothing else, plus timeout. */
 int ma_ha_build_run_stt(char *out, size_t cap, uint32_t id, const char *pipeline_or_null,
                         uint32_t sample_rate, uint32_t timeout_s);
-/* conversation/process. language and agent_id are omitted when NULL or empty. */
+/* conversation/process. language, agent_id and conversation_id are omitted when NULL or empty.
+ * conversation_id carries a chat across turns (D-07). */
 int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *text,
-                             const char *language_or_null, const char *agent_id_or_null);
+                             const char *language_or_null, const char *agent_id_or_null,
+                             const char *conversation_id_or_null);
 /* start_stage tts, end_stage tts, input {text}, plus timeout. */
 int ma_ha_build_run_tts(char *out, size_t cap, uint32_t id, const char *pipeline_or_null,
                         const char *text, uint32_t timeout_s);

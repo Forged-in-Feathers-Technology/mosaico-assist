@@ -111,7 +111,8 @@ int ma_ha_build_run_stt(char *out, size_t cap, uint32_t id, const char *pipeline
 }
 
 int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *text,
-                             const char *language_or_null, const char *agent_id_or_null)
+                             const char *language_or_null, const char *agent_id_or_null,
+                             const char *conversation_id_or_null)
 {
     if (text == NULL) {
         return -1;
@@ -119,7 +120,9 @@ int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *tex
     cJSON *obj = msg_new(id, "conversation/process");
     if (obj == NULL || cJSON_AddStringToObject(obj, "text", text) == NULL ||
         (has_text(language_or_null) && cJSON_AddStringToObject(obj, "language", language_or_null) == NULL) ||
-        (has_text(agent_id_or_null) && cJSON_AddStringToObject(obj, "agent_id", agent_id_or_null) == NULL)) {
+        (has_text(agent_id_or_null) && cJSON_AddStringToObject(obj, "agent_id", agent_id_or_null) == NULL) ||
+        (has_text(conversation_id_or_null) &&
+         cJSON_AddStringToObject(obj, "conversation_id", conversation_id_or_null) == NULL)) {
         cJSON_Delete(obj);
         return -1;
     }

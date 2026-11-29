@@ -53,6 +53,8 @@ typedef enum {
     MA_LINK_CMD_RUN_TTS,
     MA_LINK_CMD_UNSUBSCRIBE,
     MA_LINK_CMD_PIPELINE_LIST,   /* the core's own request after auth_ok */
+    MA_LINK_CMD_CONVERSATION_TO, /* a conversation to a chosen agent (D-02); the result is delivered
+                                    like MA_LINK_CMD_CONVERSATION's */
 } ma_ha_link_cmd_t;
 
 typedef enum {
@@ -162,11 +164,20 @@ uint32_t ma_ha_link_core_cmd_begin(ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, 
 /* The send of a begun command failed: forget it. */
 void ma_ha_link_core_cmd_abort(ma_ha_link_core_t *c, uint32_t id);
 /* Build the text of a begun command with the resolved pipeline (run commands omit the pipeline
- * field when the preferred pipeline is used; conversation carries the pipeline's language and
- * engine). text: the conversation or speech text. arg: UNSUBSCRIBE's subscription id.
+ * field when the preferred pipeline is used). MA_LINK_CMD_CONVERSATION is step 1: it always
+ * addresses the built-in agent (D-18), never the pipeline's engine, with the pipeline's language.
+ * MA_LINK_CMD_CONVERSATION_TO has its own builder below (it needs an agent id): here it gives -1.
+ * text: the conversation or speech text. arg: UNSUBSCRIBE's subscription id.
  * Returns the length or -1. */
 int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t id,
                           const char *text, uint32_t arg, char *out, size_t cap);
+
+/* Build the text of a begun MA_LINK_CMD_CONVERSATION_TO: conversation/process to agent_id with the
+ * pipeline's language, and conversation_id only when it is not NULL or empty (D-02, D-07).
+ * Returns the length, or -1 for an empty agent id, a NULL text or a buffer that is too small. */
+int ma_ha_link_core_build_conversation_to(const ma_ha_link_core_t *c, uint32_t id, const char *text,
+                                          const char *agent_id, const char *conversation_id_or_null,
+                                          char *out, size_t cap);
 
 static inline bool ma_ha_link_core_ready(const ma_ha_link_core_t *c)
 {
