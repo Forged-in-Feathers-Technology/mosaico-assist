@@ -23,6 +23,7 @@ SOURCES = [COMP / "ma_screen_arbiter.c", COMP / "ma_screen_power.c", COMP / "ma_
            FACE / "ma_face_model.c"]
 
 FACE_L, SCREEN_L, ANNOUNCE_L, RING_L, VOICE_L = 0, 1, 2, 3, 4
+DOT_ONLY = "dot_only"  # MA_PWR_DOT_ONLY as the harness prints it
 
 
 def compile_harness(out):
@@ -371,6 +372,218 @@ class Arbiter(HostCase):
         self.assertEqual(len(steps), len(script))
         self.assertEqual({x["level"] for x in steps}, {FACE_L, SCREEN_L, ANNOUNCE_L, RING_L, VOICE_L},
                          "the script must reach every level for the invariant to mean something")
+
+
+
+class SpecValidator(HostCase):
+    def test_text_over_the_cap_is_cut_with_dots_and_flagged(self):
+        sp, _ = self.spec({"kind": "text", "text": "a" * 300})
+        self.assertEqual(len(sp["text"]), 280)
+        self.assertTrue(sp["text"].endswith("a...") and sp["text"][:277] == "a" * 277)
+        self.assertEqual(sp["flags"], 1)
+
+    def test_text_at_the_cap_is_kept_whole(self):
+        sp, _ = self.spec({"kind": "text", "text": "b" * 280})
+        self.assertEqual((sp["text"], sp["flags"]), ("b" * 280, 0))
+
+    def test_the_cap_counts_the_sanitized_characters(self):
+        # U+2026 becomes three characters: 94 of them make 282 and go over the cap of 280.
+        sp, _ = self.spec({"kind": "text", "text": "\u2026" * 94})
+        self.assertEqual((len(sp["text"]), sp["flags"]), (280, 1))
+        sp, _ = self.spec({"kind": "text", "text": "\u2026" * 93})
+        self.assertEqual((len(sp["text"]), sp["flags"]), (279, 0))
+        self.assertEqual(sp["text"], "..." * 93)
+
+    def test_title_and_footer_caps(self):
+        sp, _ = self.spec({"kind": "text", "text": "x", "title": "t" * 40, "footer": "f" * 40})
+        self.assertEqual((len(sp["title"]), len(sp["footer"]), sp["flags"]), (28, 34, 1))
+
+    def test_list_keeps_six_items_and_cuts_labels(self):
+        sp, _ = self.spec({"kind": "list", "items": [{"label": "L%d" % i} for i in range(8)]})
+        self.assertEqual((sp["n_items"], sp["flags"]), (6, 1))
+        sp, _ = self.spec({"kind": "list", "items": [{"label": "l" * 25, "value": "v" * 12}]})
+        self.assertEqual(sp["items"], [["l" * 17 + "...", "v" * 5 + "..."]])
+        self.assertEqual(sp["flags"], 1)
+
+    def test_an_empty_list_is_accepted(self):
+        sp, _ = self.spec({"kind": "list", "items": []})
+        self.assertEqual((sp["kind"], sp["n_items"], sp["flags"]), ("list", 0, 0))
+        sp, _ = self.spec({"kind": "list"})
+        self.assertEqual(sp["n_items"], 0)
+
+    def test_number_with_range_without_range_and_without_a_value(self):
+        sp, _ = self.spec({"kind": "number", "value": 21.5, "unit": "C", "label": "Kitchen", "min": 0, "max": 40})
+        self.assertEqual((sp["has_value"], sp["value"], sp["has_range"], sp["min"], sp["max"]), (1, 21.5, 1, 0, 40))
+        self.assertEqual((sp["unit"], sp["label"]), ("C", "Kitchen"))
+        sp, _ = self.spec({"kind": "number", "value": 21.5})
+        self.assertEqual((sp["has_value"], sp["has_range"]), (1, 0))
+        sp, _ = self.spec({"kind": "number", "value": "warm", "min": 0, "max": 40})
+        self.assertEqual(sp["has_value"], 0)
+        sp, _ = self.spec({"kind": "number"})
+        self.assertEqual(sp["has_value"], 0)
+        sp, _ = self.spec({"kind": "number", "value": 5, "min": 10, "max": 10})
+        self.assertEqual(sp["has_range"], 0)
+
+    def test_number_unit_and_label_caps(self):
+        sp, _ = self.spec({"kind": "number", "value": 1, "unit": "u" * 9, "label": "l" * 40})
+        self.assertEqual((len(sp["unit"]), len(sp["label"]), sp["flags"]), (6, 28, 1))
+
+    def test_chart_points(self):
+        sp, _ = self.spec({"kind": "chart", "points": [1], "label": "Power"})
+        self.assertEqual((sp["kind"], sp["n_points"], sp["label"]), ("chart", 1, "Power"))
+        sp, _ = self.spec({"kind": "chart", "points": list(range(30))})
+        self.assertEqual((sp["n_points"], sp["flags"], sp["points"][23]), (24, 1, 23))
+        sp, err = self.spec({"kind": "chart", "points": [1, "two", 3]})
+        self.assertEqual((sp, err), (None, "points must be numbers"))
+        sp, _ = self.spec({"kind": "chart", "points": [1, 2, 3.5]})
+        self.assertEqual(sp["points"], [1, 2, 3.5])
+
+    def test_homie_caption_is_cut(self):
+        sp, _ = self.spec({"kind": "homie", "caption": "c" * 90})
+        self.assertEqual((len(sp["caption"]), sp["flags"]), (84, 1))
+        sp, _ = self.spec({"kind": "homie", "caption": "Hello"})
+        self.assertEqual(sp["caption"], "Hello")
+
+    def test_seconds_is_resolved_to_the_box(self):
+        got = [self.spec({"kind": "text", "text": "x", "seconds": v})[0]["seconds"] for v in (0, 5, 10, 90, 900)]
+        self.assertEqual(got, [60, 10, 10, 90, 300])
+        self.assertEqual(self.spec({"kind": "text", "text": "x"})[0]["seconds"], 60)
+
+    def test_rejected_specs_give_a_short_error_and_no_spec(self):
+        cases = [
+            ({"kind": "image", "text": "x"}, "unknown kind"),
+            ({"kind": "html", "text": "x"}, "unknown kind"),
+            ({"text": "x"}, "kind is required"),
+            ({"kind": "text", "text": ""}, "text is empty"),
+            ({"kind": "text", "text": "   "}, "text is empty"),
+            ({"kind": "text"}, "text is empty"),
+            ({"kind": "text", "text": 5}, "text must be text"),
+            ({"kind": "text", "text": "x", "color": "red"}, "unknown field"),
+            ({"kind": "list", "items": "milk"}, "items must be a list"),
+            ({"kind": "list", "items": ["milk"]}, "each item needs a label"),
+            ({"kind": "text", "text": "x", "seconds": "soon"}, "seconds must be a number"),
+            ("[1, 2]", "the spec must be an object"),
+            ("{not json", "the spec is not valid JSON"),
+            ("", "the spec is not valid JSON"),
+        ]
+        for doc, want in cases:
+            sp, err = self.spec(doc)
+            self.assertEqual((sp, err), (None, want), doc)
+            self.assertLessEqual(len(err), 60)
+
+    def test_a_style_key_is_rejected_whatever_it_is_called(self):
+        for key in ("color", "colour", "font", "x", "y", "width", "height", "size", "style", "position"):
+            sp, err = self.spec({"kind": "text", "text": "x", key: 1})
+            self.assertEqual((sp, err), (None, "unknown field"), key)
+
+    def test_the_spec_struct_has_no_style_field(self):
+        header = (COMP / "include" / "ma_screen_spec.h").read_text()
+        body = header[header.index("typedef struct {\n    ma_scr_kind_t kind;"):header.index("} ma_screen_spec_t;")]
+        for word in ("color", "colour", "font", "width", "height", "pos", "style", "size"):
+            self.assertNotIn(word, body.lower())
+
+    def test_number_formatting(self):
+        cases = {"21.5": "21.5", "22.0": "22", "22": "22", "1234.56": "1234.6", "-3.25": "-3.3", "3.25": "3.3",
+                 "0": "0", "-0.04": "0", "21.96": "22", "0.5": "0.5", "-7": "-7", "1000000": "1000000"}
+        for v, want in cases.items():
+            self.assertEqual(self.run_bin("num", v).strip(), want, v)
+
+    def test_axis_labels_are_at_most_five_characters(self):
+        cases = {"12345.6": "12346", "21.5": "21.5", "1234.56": "1235", "123456": "123k", "-12345.6": "-12k",
+                 "99999.6": "100k", "2500000": "2.5M", "3000000": "3M", "12345678": "12M", "-0.2": "-0.2", "1e12": "1T"}
+        for v, want in cases.items():
+            got = self.run_bin("axis", v).strip()
+            self.assertLessEqual(len(got), 5, v)
+            self.assertEqual(got, want, v)
+        for v in ("12345.6", "-99999.5", "-123456789", "9e14", "0.04", "-1234.56", "99999", "-9999.9"):
+            self.assertLessEqual(len(self.run_bin("axis", v).strip()), 5, v)
+
+    def test_no_style_word_in_the_validator_source(self):
+        src = (COMP / "ma_screen_spec.c").read_text()
+        import re
+        self.assertEqual(re.findall(r'"(?:color|colour|font|x|y|width|height)"', src), [])
+        self.assertNotIn("%g", src)
+
+
+class SleepStages(HostCase):
+    def test_dim_never_goes_straight_to_off(self):
+        r = self.pwr("init 0 0 600000", "tick 599999", "tick 600000", "tick 900000")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "off", "off"])
+
+    def test_off_never_leaves_dim(self):
+        r = self.pwr("init 0 120000 0", "tick 119999", "tick 120000", "tick 99999999")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "dim", "dim"])
+
+    def test_dim_then_off_at_their_moments(self):
+        r = self.pwr("init 0 120000 600000", "tick 119999", "tick 120000", "tick 599999", "tick 600000")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "dim", "dim", "off"])
+
+    def test_off_at_or_before_dim_is_treated_as_never_and_counted(self):
+        r = self.pwr("init 0 120000 120000", "tick 120000", "tick 9999999", "cfg 9999999 300000 100000",
+                     "tick 99999999")
+        self.assertEqual([x["stage"] for x in r], ["active", "dim", "dim", "dim", "dim"])
+        self.assertEqual([x["invalid"] for x in r], [1, 1, 1, 2, 2])
+
+    def test_a_hold_keeps_the_screen_active_and_the_count_restarts_at_the_release(self):
+        r = self.pwr("init 0 120000 600000", "hold 1000 1", "tick 400000", "tick 601000", "hold 601000 0",
+                     "tick 720999", "tick 721000")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "active", "active", "active", "active", "dim"])
+
+    def test_a_hold_wakes_a_sleeping_screen(self):
+        r = self.pwr("init 0 120000 600000", "tick 120000", "hold 130000 1")
+        self.assertEqual((r[1]["stage"], r[2]["stage"], r[2]["changed"]), ("dim", "active", 1))
+
+    def test_the_count_starts_at_the_later_of_activity_and_presence_clear(self):
+        r = self.pwr("init 0 120000 600000", "activity 100000", "clear 300000", "tick 419999", "tick 420000")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "active", "active", "dim"])
+        r = self.pwr("init 0 120000 600000", "clear 50000", "activity 100000", "tick 219999", "tick 220000")
+        self.assertEqual([x["stage"] for x in r][-2:], ["active", "dim"])
+
+    def test_a_presence_clear_never_wakes_the_panel(self):
+        r = self.pwr("init 0 120000 600000", "tick 120000", "clear 130000")
+        self.assertEqual((r[2]["stage"], r[2]["changed"]), ("dim", 0))
+
+    def test_camera_open_at_the_off_moment_gives_dot_only(self):
+        r = self.pwr("init 0 120000 600000", "cam 1000 1", "tick 600000", "cam 700000 0", "cam 800000 1")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", DOT_ONLY, "off", DOT_ONLY])
+        self.assertEqual([x["changed"] for x in r], [0, 0, 1, 1, 1])
+
+    def test_camera_events_before_the_off_moment_change_nothing(self):
+        r = self.pwr("init 0 120000 600000", "tick 120000", "cam 130000 1", "cam 140000 0")
+        self.assertEqual([x["stage"] for x in r], ["active", "dim", "dim", "dim"])
+
+    def test_tick_keeps_the_stage_in_step_with_the_camera(self):
+        r = self.pwr("init 0 0 600000", "tick 600000", "cam 610000 1", "tick 620000", "cam 630000 0", "tick 640000")
+        self.assertEqual([x["stage"] for x in r], ["active", "off", DOT_ONLY, DOT_ONLY, "off", "off"])
+
+    def test_the_first_touch_while_asleep_only_wakes_and_is_consumed(self):
+        r = self.pwr("init 0 120000 600000", "tick 120000", "touch 130000",
+                     "tick 600000", "tick 730000", "touch 740000",
+                     "cam 750000 1", "tick 1340000", "touch 1350000")
+        self.assertEqual((r[1]["stage"], r[2]["stage"], r[2]["consumed"]), ("dim", "active", 1))
+        self.assertEqual((r[4]["stage"], r[5]["stage"], r[5]["consumed"]), ("off", "active", 1))
+        self.assertEqual((r[7]["stage"], r[8]["stage"], r[8]["consumed"]), (DOT_ONLY, "active", 1))
+
+    def test_a_touch_while_active_is_not_consumed(self):
+        r = self.pwr("init 0 120000 600000", "touch 1000")
+        self.assertEqual((r[1]["stage"], r[1]["consumed"], r[1]["changed"]), ("active", 0, 0))
+
+    def test_a_press_while_asleep_wakes_and_is_not_consumed(self):
+        r = self.pwr("init 0 120000 600000", "tick 600000", "press 610000")
+        self.assertEqual((r[1]["stage"], r[2]["stage"], r[2]["consumed"]), ("off", "active", 0))
+
+    def test_a_presence_or_ha_wake_while_active_changes_nothing(self):
+        r = self.pwr("init 0 120000 600000", "wake 100000", "tick 119999", "tick 120000")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "active", "dim"])
+        self.assertEqual([x["changed"] for x in r], [0, 0, 0, 1])
+
+    def test_a_wake_from_sleep_counts_from_the_wake(self):
+        r = self.pwr("init 0 120000 600000", "tick 120000", "wake 200000", "tick 319999", "tick 320000")
+        self.assertEqual([x["stage"] for x in r], ["active", "dim", "active", "active", "dim"])
+
+    def test_the_clock_wraps(self):
+        r = self.pwr("init 4294967000 120000 600000", "tick 4294967295", "tick 119703", "tick 119704")
+        self.assertEqual([x["stage"] for x in r], ["active", "active", "active", "dim"])
 
 
 if __name__ == "__main__":
