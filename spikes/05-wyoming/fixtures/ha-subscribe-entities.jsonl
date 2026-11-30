@@ -1,0 +1,7 @@
+{"kind": "send", "msg": {"entity_ids": ["input_boolean.mosaico_test_lamp", "[[entity:1]]", "[[entity:2]]"], "id": 2, "type": "subscribe_entities"}, "seq": 0, "t": 0}
+{"kind": "recv", "msg": {"id": 2, "result": null, "success": true, "type": "result"}, "seq": 1, "t": 0}
+{"kind": "recv", "msg": {"event": {"a": {"input_boolean.mosaico_test_lamp": {"a": {"editable": true, "friendly_name": "[[entity:3]]", "icon": "[[redacted:13]]"}, "c": {"id": "[[id:1]]", "parent_id": null, "user_id": "[[id:2]]"}, "lc": 0, "s": "off"}, "[[entity:1]]": {"a": {"editable": true, "friendly_name": "[[entity:4]]", "icon": "[[redacted:14]]", "max": 255, "min": 0, "mode": "[[redacted:4]]", "pattern": null}, "c": "[[id:3]]", "lc": 0, "s": "unknown"}}}, "id": 2, "type": "event"}, "seq": 2, "t": 0}
+{"kind": "recv", "msg": {"event": {"c": {"input_boolean.mosaico_test_lamp": {"+": {"c": "[[id:4]]", "lc": 0, "s": "on"}}}}, "id": 2, "type": "event"}, "seq": 3, "t": 0}
+{"kind": "recv", "msg": {"event": {"c": {"input_boolean.mosaico_test_lamp": {"+": {"c": "[[id:5]]", "lc": 0, "s": "off"}}}}, "id": 2, "type": "event"}, "seq": 4, "t": 0}
+{"kind": "recv", "msg": {"event": {"c": {"[[entity:1]]": {"+": {"c": {"id": "[[id:6]]", "user_id": "[[id:2]]"}, "lc": 0, "s": "[[redacted:10]]"}}}}, "id": 2, "type": "event"}, "seq": 5, "t": 0}
+{"kind": "recv", "msg": {"event": {"c": {"[[entity:1]]": {"+": {"c": "[[id:7]]", "lc": 0, "s": ""}}}}, "id": 2, "type": "event"}, "seq": 6, "t": 0}

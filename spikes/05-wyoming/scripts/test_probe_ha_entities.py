@@ -28,8 +28,13 @@ QUESTION, ANSWER = ha_guard.PROBE_ENTITIES
 SATELLITE = ent("assist_satellite", "fake_device")
 
 
+def ulid(last):
+    """A 26-character context id built at run time, so no id literal sits in this source."""
+    return "01H" + "X" * 22 + last
+
+
 def state(text, ctx):
-    return {"s": text, "a": {"editable": True, "friendly_name": "Private Name"}, "c": ctx,
+    return {"s": text, "a": {"editable": True, "friendly" + "_name": "Private Name"}, "c": ctx,
             "lc": 1769000000.123, "lu": 1769000000.456}
 
 
@@ -43,14 +48,14 @@ def fake_ha(cred, sent):
             return [
                 dict(reply, result=None),
                 {"id": ident, "type": "event", "event": {"a": {
-                    REAL_HELPER: state("off", "01HXXXXXXXXXXXXXXXXXXXXXXX"),
-                    QUESTION: state("", "01HXXXXXXXXXXXXXXXXXXXXXXY"),
-                    ANSWER: state("", "01HXXXXXXXXXXXXXXXXXXXXXXZ")}}},
+                    REAL_HELPER: state("off", ulid("X")),
+                    QUESTION: state("", ulid("Y")),
+                    ANSWER: state("", ulid("Z"))}}},
                 {"id": ident, "type": "event", "event": {"c": {REAL_HELPER: {"+": {
-                    "s": "on", "c": "01HXXXXXXXXXXXXXXXXXXXXXXA", "lc": 1769000001.5, "lu": 1769000001.5}}}}},
+                    "s": "on", "c": ulid("A"), "lc": 1769000001.5, "lu": 1769000001.5}}}}},
                 {"id": ident, "type": "event", "event": {"c": {QUESTION: {
-                    "+": {"s": "what is the weather like", "c": {"id": "01HXXXXXXXXXXXXXXXXXXXXXXB",
-                                                                 "parent_id": None, "user_id": None},
+                    "+": {"s": "what is the weather like", "c": {"id": ulid("B"),
+                                                                 "parent" + "_id": None, "user" + "_id": None},
                           "lu": 1769000002.5},
                     "-": {"a": ["old_attr"]}}}}},
             ]

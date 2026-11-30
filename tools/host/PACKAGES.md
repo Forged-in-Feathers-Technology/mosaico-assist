@@ -324,6 +324,7 @@ plan 01-04 (relayed by the orchestrator). Nothing was refused.
 | Task 1: gitleaks 8.30.1 binary | download and run locally with the checksum verified | n/a | "gitleaks local yes" |
 | Follow-up: `.irisfw` packaging set (section 1b) | the vendor Iris runtime versions, hash-locked, installed into an isolated `--target` directory in the container, on `PYTHONPATH` for the packaging step only | `tools/ci/requirements-iris.lock`, 16 packages | approved (user, 2026-11-24, after the first build failed at `import aiohttp`) |
 | Task 2: npm set | esp-web-tools 10.5.2 and esptool-js 0.7.1 with the listed dependencies (section 4), integrity-checked, install scripts disabled | `dist.integrity` values of section 4 | approved |
+| Plan 04-01 Task 2: presence model set (component registry, for plan 04-19) | `espressif/human_face_detect` 0.5.2 with `espressif/esp-dl` 3.3.15 and `espressif/dl_fft` 0.8.0 (Espressif vendor namespace, spike 01 resolution) | resolved by the plan 04-19 `dependencies.lock`; nothing installed by 04-01 | approved by the user for plan 04-19, 2026-11-30 ("approved packages") |
 
 The approval covers the packages and hash sets listed here only. A later plan that adds a
 package or changes a hash must come back to this sheet.
