@@ -1017,6 +1017,71 @@ class QuestionTurn(VoiceBase):
         self.assertEqual(text, "\u00e9" * 127)
 
 
+class QuestionEnds(VoiceBase):
+    def tail(self, r, since):
+        return [r.compact(a) for a in r.acts if a[0] >= since]
+
+    def test_question_silent_d04(self):
+        r = self.run_script(Q_SILENT)
+        after = self.tail(r, 3100)
+        self.assertEqual(after, ["SEND_UNSUBSCRIBE", "PLAY_TONE(ERROR)", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.view(r.where("VIEW")[-1])["err"], "nothing_heard")
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)  # the prompt is not repeated
+        self.assertEqual(r.inturn[-1], 0)
+
+    def test_question_muted(self):
+        r = self.run_script("link 1 0\nmute 1 5\n" + Q_PROMPT_DONE.split("\n", 1)[1])
+        after = self.tail(r, 2400)
+        self.assertEqual(after, ["VIEW(speaking)", "SEND_ANSWER()", "VIEW(idle)"])
+        views = [r.view(a) for a in r.acts if a[0] >= 2400 and a[2] == "VIEW"]
+        self.assertTrue(views[0]["blink"])
+        self.assertFalse(views[1]["blink"])
+        self.assertTrue(views[1]["muted"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["opens"], 0)
+        self.assertNotIn("PLAY_TONE(LISTEN)", r.kinds())  # the prompt itself plays: only the listen tone is absent
+
+    def test_question_pending_mute_during_the_prompt_also_keeps_the_mic_shut(self):
+        r = self.run_script(Q_PLAYING + "mute 1 1000\nevent PLAYBACK_DONE 2400\n")
+        self.assertEqual(self.tail(r, 2400), ["VIEW(speaking)", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertTrue(r.view(r.where("VIEW")[-1])["muted"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+
+    def test_a_tap_during_the_prompt_stops_it_and_answers_empty(self):
+        r = self.run_script(Q_PLAYING + "tap 1000\ntick 1100\n")
+        self.assertEqual(self.tail(r, 1000), ["STOP_PLAYBACK", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["cancels"], 1)
+
+    def test_a_press_during_the_prompt_never_starts_a_turn(self):
+        r = self.run_script(Q_PLAYING + "press 1000\n")
+        self.assertEqual(self.tail(r, 1000), ["STOP_PLAYBACK", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.cnt["turns"], 1)
+
+    def test_a_press_while_listening_cancels_and_answers_empty(self):
+        r = self.run_script(Q_LISTENING + "press 2800\n")
+        self.assertEqual(self.tail(r, 2800), ["CLOSE_CAPTURE", "SEND_UNSUBSCRIBE", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.malat[-1].split()[2], "outcome=cancel")
+
+    def test_question_failures_use_the_phase_2_error_mapping_and_still_answer_empty(self):
+        cases = {
+            "tts run error": (Q_ASK + "event RUN_ERROR 100 -\n", "error_pipeline_error"),
+            "prompt reply timeout": (Q_ASK + "tick 20000\n", "error_too_long"),
+            "prompt playback failed": (Q_PLAYING + "event PLAYBACK_FAILED 500\n", "error_reply_audio_failed"),
+            "link lost while listening": (Q_LISTENING + "link 0 3000\n", "error_ha_unreachable"),
+            "run start timeout": (Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\ntick 7500\n", "error_ha_unreachable"),
+            "hub busy": (Q_PROMPT_DONE + "event BUSY 2450\n", "error_busy"),
+        }
+        for name, (script, outcome) in cases.items():
+            with self.subTest(name):
+                r = self.run_script(script)
+                self.assertEqual(r.malat[-1].split()[2], "outcome=" + outcome)
+                self.assertEqual([a[3] for a in r.where("SEND_ANSWER")], ['""'])
+                self.assertEqual(r.kinds()[-2:], ["SEND_ANSWER()", "VIEW(idle)"])
+                if name in ("tts run error", "prompt reply timeout", "prompt playback failed", "hub busy"):
+                    self.assertEqual(r.where("OPEN_CAPTURE"), [])  # the mic never opened for a prompt that failed
+
+
 class SourceRules(unittest.TestCase):
     def test_no_idf_header_and_no_component_manifest(self):
         for src in SOURCES:
