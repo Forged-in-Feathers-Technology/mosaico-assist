@@ -53,6 +53,11 @@ typedef struct {
     int fd;
     TaskHandle_t task;
     volatile uint32_t played_pending;
+    /* Bench timing of the last `played` handed to this connection (s_lock): HA waits audio length +
+     * 0.5 s from its own audio-stop for it, so the MAWYO played line shows how close the device came. */
+    int64_t played_stop_us;
+    uint32_t played_audio_ms;
+    uint32_t played_ingest_ms;
     ma_wyo_conn_t core;
     uint8_t rx[RX_STEP];
 } wyo_conn_t;
@@ -80,6 +85,8 @@ typedef struct {
     bool valid;
     uint8_t conn;
     uint32_t gen;
+    int64_t start_us;      /* audio-start and audio-stop received (bench timing only) */
+    int64_t stop_us;
 } owner_t;
 static ma_wyo_ingest_t s_pool;
 static int16_t *s_mem[2];
@@ -88,6 +95,7 @@ static owner_t s_owner[2];
 static bool s_open_valid; /* the FILLING slot belongs to connection s_open_conn / s_open_gen */
 static uint8_t s_open_conn;
 static uint32_t s_open_gen;
+static int64_t s_open_start_us;
 
 #define BUMP(field) __atomic_add_fetch(&(field), 1u, __ATOMIC_RELAXED)
 
@@ -200,6 +208,7 @@ static void announce_begin(wyo_conn_t *c, const ma_wyo_evt_t *e)
         if (idx >= 0) {
             s_open_conn = c->idx;
             s_open_gen = c->gen;
+            s_open_start_us = esp_timer_get_time();
             s_owner[idx].valid = false;
         }
     }
@@ -225,7 +234,8 @@ static void announce_end(wyo_conn_t *c)
         s_open_valid = false;
         const int k = slot_of(id);
         if (k >= 0) {
-            s_owner[k] = (owner_t){.valid = true, .conn = c->idx, .gen = c->gen};
+            s_owner[k] = (owner_t){.valid = true, .conn = c->idx, .gen = c->gen, .start_us = s_open_start_us,
+                                   .stop_us = esp_timer_get_time()};
             rate = s_pool.slot[k].rate;
             samples = (uint32_t)s_pool.slot[k].samples;
         }
@@ -301,6 +311,19 @@ static void conn_closed(wyo_conn_t *c)
     cancel_ids(gone, ng);
 }
 
+/* One line per `played` written: HA gives up audio_ms + 500 ms after it wrote audio-stop, which is
+ * no later than ingest end, so stop_to_played_ms above audio_ms + 500 was certainly too late. */
+static void log_played(const wyo_conn_t *c)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int64_t stop_us = c->played_stop_us;
+    const uint32_t audio_ms = c->played_audio_ms;
+    const uint32_t ingest_ms = c->played_ingest_ms;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "MAWYO played audio_ms=%" PRIu32 " ingest_ms=%" PRIu32 " stop_to_played_ms=%" PRIu32, audio_ms,
+             ingest_ms, (uint32_t)((esp_timer_get_time() - stop_us) / 1000));
+}
+
 static void serve(wyo_conn_t *c)
 {
     static const ma_wyo_conn_ops_t ops = {.write = op_write, .event = op_event, .audio = op_audio};
@@ -312,6 +335,7 @@ static void serve(wyo_conn_t *c)
             if (ma_wyo_conn_send_played(&c->core) != 0) {
                 return;
             }
+            log_played(c);
         }
         const int n = recv(c->fd, c->rx, sizeof c->rx, 0);
         if (n > 0) {
@@ -670,18 +694,32 @@ void ma_wyoming_announce_finished(uint32_t id, bool played)
     if (s_lock == NULL) {
         return;
     }
+    const char *unsent = NULL; /* why no `played` goes out, for the bench line after the lock */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const int k = s_pool_ready ? slot_of(id) : -1;
     if (k >= 0) {
         const owner_t o = s_owner[k];
+        bool handed = false;
         if (played && o.valid) {
             wyo_conn_t *c = s_conn[o.conn];
             if (c != NULL && c->active && c->gen == o.gen) {
+                const ma_wyo_slot_t *sl = &s_pool.slot[k];
+                c->played_stop_us = o.stop_us;
+                c->played_audio_ms = sl->rate > 0 ? (uint32_t)((uint64_t)sl->samples * 1000u / sl->rate) : 0u;
+                c->played_ingest_ms = (uint32_t)((o.stop_us - o.start_us) / 1000);
                 __atomic_add_fetch(&c->played_pending, 1u, __ATOMIC_ACQ_REL); /* its task writes it */
+                handed = true;
             }
+        }
+        if (!handed) {
+            /* Not played (watchdog, failed feed, drop) or the connection that sent it is gone. */
+            unsent = !played ? "not_played" : "no_connection";
         }
         ma_wyo_ingest_release(&s_pool, id);
         s_owner[k].valid = false;
     }
     xSemaphoreGive(s_lock);
+    if (unsent != NULL) {
+        ESP_LOGI(TAG, "MAWYO played=0 reason=%s", unsent);
+    }
 }
