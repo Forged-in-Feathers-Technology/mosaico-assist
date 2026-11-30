@@ -65,7 +65,8 @@ VOICE_TO_FACE = {
 }
 EYE, OK, CLOSE = "\uf06e", "\uf00c", "\uf00d"  # LV_SYMBOL_EYE_OPEN, LV_SYMBOL_OK, LV_SYMBOL_CLOSE
 READ, CONTROL, BLOCKED, FAILED = range(4)
-LAYOUT_P, LAYOUT_H, LAYOUT_A = range(3)
+LAYOUT_P, LAYOUT_H, LAYOUT_A, LAYOUT_N = range(4)
+PROMPT_NONE, PROMPT_ANNOUNCE, PROMPT_QUESTION = range(3)
 BOTTOM = 456
 
 
@@ -427,7 +428,7 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual(self.layout(LAYOUT_A, 9), a2)  # more slots than exist count as two
 
     def test_no_row_of_any_layout_ends_below_456_or_overlaps_the_next(self):
-        for kind in (LAYOUT_P, LAYOUT_H, LAYOUT_A):
+        for kind in (LAYOUT_P, LAYOUT_H, LAYOUT_A, LAYOUT_N):
             for slots in range(3):
                 l = self.layout(kind, slots)
                 rows = [(l["req_y"], l["req_h"]), (l["resp_y"], l["resp_h"])]
@@ -534,6 +535,65 @@ class FaceModelCases(unittest.TestCase):
         fields = out[0].split("\t")
         self.assertEqual((len(fields[2]), len(fields[3])), (47, 23))
 
+
+    # ---- Layout N, announcements and HA questions (plan 04-09, HA-05, HA-06) ----
+    def test_layout_n_is_a_label_row_and_a_three_line_text_row(self):
+        n = self.layout(LAYOUT_N, 0)
+        self.assertEqual((n["req_y"], n["req_h"], n["resp_y"], n["resp_h"]), (296, 24, 328, 84))
+        self.assertEqual((n["has_badge"], n["badge_y"], n["tool_slots"], n["tool_a_y"], n["tool_b_y"]), (0, 0, 0, 0, 0))
+        self.assertEqual(self.layout(LAYOUT_N, 2), n)  # N never carries tool rows
+
+    def prompt(self, *views):
+        """views: (turn_id, kind, request_text, prompt_text); returns one dict per merge."""
+        stdin = "".join("M %d %d\t%s|%s\n" % v for v in views).encode()
+        out = []
+        for line in self.run_h(["prompt"], stdin).splitlines():
+            head, _, held = line.partition("\t")
+            verdict, turn, kind, layout, rest = head.split(" ", 4)
+            label, show = rest.rsplit(" ", 1)
+            out.append({"verdict": verdict, "turn": int(turn), "kind": int(kind), "layout": layout,
+                        "label": label, "show": int(show), "text": held})
+        return out
+
+    def test_prompt_kind_selects_layout_n_with_its_label(self):
+        a, q = self.prompt((1, PROMPT_ANNOUNCE, "", "Dinner is ready"), (2, PROMPT_QUESTION, "", "Lock the door?"))
+        self.assertEqual((a["layout"], a["label"], a["show"], a["text"]), (str(LAYOUT_N), "Announcement", 1, "Dinner is ready"))
+        self.assertEqual((q["layout"], q["label"], q["show"]), (str(LAYOUT_N), "Home Assistant asks", 1))
+        self.assertIn("Home Assistant asks", MODEL_H.read_text())
+
+    def test_prompt_none_keeps_the_phase_3_layouts(self):
+        (n,) = self.prompt((1, PROMPT_NONE, "turn on the lamp", ""))
+        self.assertEqual((n["layout"], n["label"], n["show"]), ("-", "-", 0))
+
+    def test_empty_prompt_text_gives_the_label_row_only(self):
+        a, q = self.prompt((1, PROMPT_ANNOUNCE, "", ""), (2, PROMPT_QUESTION, "", ""))
+        self.assertEqual((a["layout"], a["show"]), (str(LAYOUT_N), 0))
+        self.assertEqual((q["layout"], q["show"]), (str(LAYOUT_N), 0))
+
+    def test_a_question_with_a_transcript_selects_layout_h(self):
+        asked, answered = self.prompt((7, PROMPT_QUESTION, "", "Lock the door?"),
+                                      (7, PROMPT_QUESTION, "yes please", ""))
+        self.assertEqual(asked["layout"], str(LAYOUT_N))
+        self.assertEqual((answered["layout"], answered["label"]), (str(LAYOUT_H), "-"))
+        # an announcement never has a transcript
+        (ann,) = self.prompt((8, PROMPT_ANNOUNCE, "stray", "Hello"))
+        self.assertEqual(ann["layout"], str(LAYOUT_N))
+
+    def test_prompt_survives_the_turn_and_clears_on_the_next(self):
+        a, b, c = self.prompt((3, PROMPT_ANNOUNCE, "", "Hello"), (3, PROMPT_NONE, "", ""), (4, PROMPT_NONE, "hi", ""))
+        self.assertEqual((a["kind"], a["text"]), (PROMPT_ANNOUNCE, "Hello"))
+        self.assertEqual((b["kind"], b["text"]), (PROMPT_ANNOUNCE, "Hello"))  # same turn: kept
+        self.assertEqual((c["kind"], c["text"], c["layout"]), (PROMPT_NONE, "", "-"))  # new turn: cleared
+
+    def test_prompt_text_is_sanitised_and_bounded(self):
+        (p,) = self.prompt((1, PROMPT_ANNOUNCE, "", "Caf\u00e9 \u2018hi\u2019 x"))
+        self.assertEqual(p["text"], "Cafe 'hi' x")
+        (long,) = self.prompt((1, PROMPT_ANNOUNCE, "", "x" * 400))
+        self.assertEqual(len(long["text"]), 255)
+
+    def test_an_older_turn_prompt_is_dropped(self):
+        a, b = self.prompt((5, PROMPT_QUESTION, "", "Newer?"), (4, PROMPT_ANNOUNCE, "", "Older"))
+        self.assertEqual((b["verdict"], b["kind"], b["text"]), ("DROP", PROMPT_QUESTION, "Newer?"))
 
     # ---- Homie (plan 04-09, D-09, D-25) ----
     def homie_wanted(self, state, answerer):

@@ -78,6 +78,7 @@ typedef struct {
     char request[REQ_SHOWN_MAX];
     char response[RESP_SHOWN_MAX];
     int answerer;                          /* ma_face_answerer_t */
+    bool prompt_n;                         /* an announcement or HA question: Layout N, request = label, response = text */
     bool handoff;
     uint8_t tool_slots;                    /* 0..2 rows in use */
     int tool_kind[2];                      /* colour only: blocked and failed are red */
@@ -310,6 +311,14 @@ static bool take_dirty(apply_t *out, int *volume, int *muted)
         compose_tools(out, &s_latest);
         strlcpy(out->request, s_latest.request_text, sizeof(out->request));
         strlcpy(out->response, s_latest.response_text, sizeof(out->response));
+        ma_face_prompt_layout_t pl;
+        out->prompt_n = ma_face_prompt_layout(&s_latest, &pl) && pl.kind == MA_FACE_LAYOUT_N;
+        if (out->prompt_n) {
+            /* HA-05, HA-06: the caption rows hold the label and the text; a question that has its
+             * transcript is an ordinary turn (Layout H) and is not rewritten here */
+            strlcpy(out->request, pl.label, sizeof(out->request));
+            strlcpy(out->response, pl.show_text ? s_latest.prompt_text : "", sizeof(out->response));
+        }
         strlcpy(out->ap_ssid, s_ap_ssid, sizeof(out->ap_ssid));
         strlcpy(out->ap_ip, s_ap_ip, sizeof(out->ap_ip));
         s_latest.clear_caption = false;
@@ -795,6 +804,14 @@ static void decor_update(const apply_t *a, ma_face_state_t st)
         return;
     }
     if (!s_decor_ok || s_cap_cancelled || !s_cap_allowed || s_pend) {
+        return;
+    }
+    if (a->prompt_n) {
+        /* an announcement or question is not an answer: no badge, no tool rows (UI-SPEC Layout N) */
+        if (decor_shown()) {
+            decor_reset();
+        }
+        layout_apply(MA_FACE_LAYOUT_N, 0);
         return;
     }
     const bool agent = (a->answerer == MA_FACE_ANSWER_AGENT);

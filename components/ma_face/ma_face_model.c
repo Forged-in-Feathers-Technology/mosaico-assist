@@ -229,6 +229,11 @@ bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming)
                   latest->tool_b_outcome, sizeof(latest->tool_b_outcome), incoming->tool_b_kind,
                   incoming->tool_b_name, incoming->tool_b_outcome);
     }
+    if (step > 0 || incoming->prompt_kind != MA_FACE_PROMPT_NONE) {
+        latest->prompt_kind = incoming->prompt_kind;
+        (void)ma_face_sanitize(incoming->prompt_text, latest->prompt_text,
+                               sizeof(latest->prompt_text));
+    }
     latest->turn_id = incoming->turn_id;
     latest->clear_caption = clear;
     latest->blink_mic_icon = blink;
@@ -289,6 +294,12 @@ void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_lay
             out->resp_h = 56;
         }
         break;
+    case MA_FACE_LAYOUT_N:
+        out->req_y = 296;  /* the label row */
+        out->req_h = 24;
+        out->resp_y = 328; /* the text row, ends y 412 */
+        out->resp_h = 84;
+        break;
     case MA_FACE_LAYOUT_H:
         out->req_y = 296;
         out->req_h = 44;
@@ -306,6 +317,27 @@ void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_lay
         out->line_y = 348;
         break;
     }
+}
+
+bool ma_face_prompt_layout(const ma_face_view_t *v, ma_face_prompt_layout_t *out)
+{
+    if (v == NULL || out == NULL) {
+        return false;
+    }
+    if (v->prompt_kind != MA_FACE_PROMPT_ANNOUNCE && v->prompt_kind != MA_FACE_PROMPT_QUESTION) {
+        return false;
+    }
+    if (v->prompt_kind == MA_FACE_PROMPT_QUESTION && v->request_text[0] != '\0') {
+        out->kind = MA_FACE_LAYOUT_H; /* the answer's transcript: a normal turn */
+        out->label = NULL;
+        out->show_text = false;
+        return true;
+    }
+    out->kind = MA_FACE_LAYOUT_N;
+    out->label = v->prompt_kind == MA_FACE_PROMPT_ANNOUNCE ? MA_FACE_LABEL_ANNOUNCE
+                                                           : MA_FACE_LABEL_QUESTION;
+    out->show_text = v->prompt_text[0] != '\0';
+    return true;
 }
 
 /* Cut an already sanitised string to `max` characters: the first max - 3 plus "...". */

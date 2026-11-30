@@ -90,6 +90,14 @@ size_t ma_face_sanitize(const char *utf8, char *out, size_t cap);
 #define MA_FACE_TEXT_MAX 1024
 #define MA_FACE_TOOL_NAME_MAX 48
 #define MA_FACE_TOOL_OUTCOME_MAX 24
+#define MA_FACE_PROMPT_MAX 256
+
+/* What an HA announcement or question shows (plan 04-09, HA-05, HA-06). NONE = a voice turn. */
+typedef enum {
+    MA_FACE_PROMPT_NONE = 0,
+    MA_FACE_PROMPT_ANNOUNCE,
+    MA_FACE_PROMPT_QUESTION,
+} ma_face_prompt_t;
 
 /* Who answered the turn (D-08). The router decides; the face only draws. */
 typedef enum {
@@ -128,6 +136,8 @@ typedef struct {
     int tool_b_kind;           /* the latest call; valid when tool_count > 1 */
     char tool_b_name[MA_FACE_TOOL_NAME_MAX];
     char tool_b_outcome[MA_FACE_TOOL_OUTCOME_MAX];
+    int prompt_kind;           /* ma_face_prompt_t: an announcement or an HA question; sticky within a turn */
+    char prompt_text[MA_FACE_PROMPT_MAX];
 } ma_face_view_t;
 
 /* link HA_DOWN, idle, not muted, no error, empty texts, turn_id 0. */
@@ -140,7 +150,9 @@ void ma_face_view_init(ma_face_view_t *v);
  * turn_id grew or when either view carried it, blink_mic_icon when either carried it. Within a
  * turn (same turn_id) answerer and handoff once set are kept against a later NONE or false, and a
  * view with a lower tool_count does not replace the tool records; a newer turn takes the incoming
- * values as they are. */
+ * values as they are. prompt_kind and prompt_text follow the same rule: within a turn a later NONE
+ * keeps the prompt and a later non-NONE kind replaces it (the text is sanitised); a newer turn takes
+ * the incoming values, so a prompt is cleared by the next turn. */
 bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming);
 
 /* ---- caption layouts and tool lines (03-UI-SPEC "Caption layout", "Tool-call lines") ---- */
@@ -159,6 +171,7 @@ typedef enum {
     MA_FACE_LAYOUT_P = 0,  /* Phase 2 error layout: request, state line, reply-audio-failed response */
     MA_FACE_LAYOUT_H,      /* Home Assistant or HA AI answer, and every turn before the router decides */
     MA_FACE_LAYOUT_A,      /* on-device agent: compact request, badge, up to two tool lines, response */
+    MA_FACE_LAYOUT_N,      /* announcement or HA question: label row and text row, no badge, no tool lines */
 } ma_face_layout_kind_t;
 
 typedef struct {
@@ -173,6 +186,21 @@ typedef struct {
 
 /* Fill `out` for a layout kind and the number of tool slots in use (0..2, larger values count as 2). */
 void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_layout_t *out);
+
+#define MA_FACE_LABEL_ANNOUNCE "Announcement"
+#define MA_FACE_LABEL_QUESTION "Home Assistant asks"
+
+typedef struct {
+    ma_face_layout_kind_t kind;  /* MA_FACE_LAYOUT_N, or MA_FACE_LAYOUT_H once a question has its transcript */
+    const char *label;           /* the label row text; NULL when kind is H */
+    bool show_text;              /* the text row has text (prompt_text is not empty) */
+} ma_face_prompt_layout_t;
+
+/* Layout choice for an announcement or HA question. Returns false (out untouched) when the view's
+ * prompt_kind is NONE or unknown: the Phase 3 layouts apply. Otherwise true: ANNOUNCE and QUESTION
+ * select Layout N with their label; a QUESTION view that carries request_text (the transcript of the
+ * answer) selects Layout H with label NULL. */
+bool ma_face_prompt_layout(const ma_face_view_t *v, ma_face_prompt_layout_t *out);
 
 /* Tool rows used by `total` calls: 0, 1, or 2 (three or more use slot A for "+N earlier"). */
 unsigned ma_face_tool_slots(unsigned total);
