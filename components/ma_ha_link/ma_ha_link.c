@@ -364,6 +364,9 @@ static bool send_core_text(const ma_ha_link_out_t *o)
     } else {
         /* After auth_ok the core asks for the pipelines; once UP it asks for the conversation
          * agents (D-09), so the cache fills at every link-up. */
+        if (o->send_kind != MA_LINK_SEND_AGENT_LIST && o->send_kind != MA_LINK_SEND_PIPELINE_LIST) {
+            return true;   /* entity, template and occupancy sends: routed in plan 04-15 */
+        }
         const ma_ha_link_cmd_t kind = o->send_kind == MA_LINK_SEND_AGENT_LIST ? MA_LINK_CMD_AGENT_LIST
                                                                               : MA_LINK_CMD_PIPELINE_LIST;
         n = ma_ha_link_core_build(s_core, kind, o->id, NULL, 0, msg, sizeof(msg));
@@ -410,6 +413,8 @@ static bool execute(const ma_ha_link_outs_t *outs)
                 s_cbs.on_message(o->msg, o->json, o->len, s_cbs.ctx);
             }
             break;
+        default:
+            break;   /* MA_LINK_OUT_ENTITY and MA_LINK_OUT_SATELLITE: routed in plan 04-15 */
         }
     }
     return failed;

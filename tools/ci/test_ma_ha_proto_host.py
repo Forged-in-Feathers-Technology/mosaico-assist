@@ -22,6 +22,13 @@ COMP = ROOT / "components" / "ma_ha_proto"
 CJSON = HERE / "ma_host" / "cjson"
 HARNESS = HERE / "ma_ha_proto_host" / "harness.c"
 FIXTURE = ROOT / "spikes" / "03-ha-payloads" / "fixtures" / "design-b-helper-on.jsonl"
+ENTITIES_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-subscribe-entities.jsonl"
+TEMPLATE_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-render-template.jsonl"
+GUARD = ROOT / "spikes" / "common" / "ha_guard.py"
+QUESTION = "input_text.mosaico_question"
+ANSWER = "input_text.mosaico_answer"
+LAMP = "input_boolean.mosaico_test_lamp"
+SAT = "assist_satellite.mosaico_assist_9da4"
 SOURCES = [COMP / "ma_ha_msg.c", COMP / "ma_ha_util.c"]
 
 
@@ -722,6 +729,174 @@ class Backoff(HostCase):
     def test_a_huge_attempt_number_cannot_overflow_the_shift(self):
         for attempt in (31, 32, 33, 1000, 4294967295):
             self.assertEqual(self.ms(attempt, 200), 30000)
+
+
+def fixture_messages(path):
+    """The received messages of a live-shape fixture, with the scrub markers put back: [[entity:1]] is
+    the question helper and [[entity:2]] the answer helper (plan 04-01)."""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        if row["kind"] == "recv":
+            text = json.dumps(row["msg"]).replace("[[entity:1]]", QUESTION).replace("[[entity:2]]", ANSWER)
+            out.append(json.loads(text))
+    return out
+
+
+def guard_module():
+    import importlib.util
+    import sys
+    sys.path.insert(0, str(GUARD.parent))
+    try:
+        spec = importlib.util.spec_from_file_location("ha_guard_for_ma_test", GUARD)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(GUARD.parent))
+    return module
+
+
+class SatelliteAndHelperBuilders(HostCase):
+    """HA-04, D-21, D-22, PRES-02, T-04-20: the extra builders and what they refuse."""
+
+    def test_conversation_carries_the_satellite_id_only_when_it_is_not_empty(self):
+        with_sat = json.loads(self.build("conversation", 512, 5, "hi", "en", "agent.x", "-", SAT)[1])
+        self.assertEqual(with_sat["satellite_id"], SAT)
+        for absent in ("-", ""):
+            old = self.build("conversation", 512, 5, "hi", "en", "agent.x", "-")[1]
+            same = self.build("conversation", 512, 5, "hi", "en", "agent.x", "-", absent)[1]
+            self.assertEqual(same, old)   # byte for byte the Phase 3 output
+            self.assertNotIn("satellite_id", same)
+
+    def test_the_answer_call_has_the_exact_shape_and_an_empty_answer_is_an_empty_string(self):
+        rc, body = self.build("call-service", 512, 9, "input_text", "set_value", ANSWER, "yes")
+        self.assertEqual(body, '{"id":9,"type":"call_service","domain":"input_text","service":"set_value",'
+                               '"target":{"entity_id":"%s"},"service_data":{"value":"yes"}}' % ANSWER)
+        empty = json.loads(self.build("call-service", 512, 9, "input_text", "set_value", ANSWER, "")[1])
+        self.assertEqual(empty["service_data"], {"value": ""})
+
+    def test_a_long_answer_is_cut_on_a_utf8_boundary_at_255_bytes(self):
+        text = "a" * 254 + "é" + "b" * 44   # the two bytes of the e-acute straddle byte 255
+        self.assertEqual(len(text.encode("utf-8")), 300)
+        rc, body = self.build("call-service", 1024, 9, "input_text", "set_value", ANSWER, text)
+        value = json.loads(body)["service_data"]["value"]
+        self.assertEqual(value, "a" * 254)
+        plain = json.loads(self.build("call-service", 1024, 9, "input_text", "set_value", ANSWER, "b" * 300)[1])
+        self.assertEqual(len(plain["service_data"]["value"]), 255)
+
+    def test_the_occupancy_calls_have_the_exact_shape(self):
+        for service in ("turn_on", "turn_off"):
+            rc, body = self.build("call-service", 512, 4, "input_boolean", service, LAMP, "-")
+            self.assertEqual(body, '{"id":4,"type":"call_service","domain":"input_boolean","service":"%s",'
+                                   '"target":{"entity_id":"%s"}}' % (service, LAMP))
+
+    def test_nothing_else_can_be_called(self):
+        refused = [
+            ("input_text", "set_value", "input_text.other", "x"),        # not the answer helper
+            ("input_text", "set_value", ANSWER, "-"),                    # no value
+            ("input_text", "reload", ANSWER, "x"),
+            ("input_boolean", "toggle", LAMP, "-"),
+            ("input_boolean", "turn_on", LAMP, "x"),                     # a value on a boolean
+            ("input_boolean", "turn_on", "light.kitchen", "-"),          # entity not in the domain
+            ("light", "turn_on", "light.kitchen", "-"),
+            ("lock", "unlock", "lock.front_door", "-"),
+            ("input_boolean", "turn_on", "Input_Boolean.x", "-"),
+            ("input_boolean", "turn_on", "input_boolean.", "-"),
+        ]
+        for domain, service, entity, value in refused:
+            with self.subTest(call=(domain, service, entity)):
+                self.assertEqual(self.build("call-service", 512, 4, domain, service, entity, value)[0], -1)
+
+    def test_subscribe_entities_lists_valid_ids_only(self):
+        rc, body = self.build("subscribe-entities", 512, 3, QUESTION + ",switch.camera")
+        self.assertEqual(json.loads(body), {"id": 3, "type": "subscribe_entities",
+                                            "entity_ids": [QUESTION, "switch.camera"]})
+        self.assertEqual(self.build("subscribe-entities", 512, 3, QUESTION + ",not an id")[0], -1)
+
+    def test_the_template_equals_the_guard_template_for_the_same_name(self):
+        guard = guard_module()
+        for name in ("Mosaico Assist 9DA4", "a", "x_y-Z 9", "N" * 32):
+            with self.subTest(name=name):
+                msg = json.loads(self.build("render-template", 1024, 3, name)[1])
+                self.assertEqual(msg["template"], guard.satellite_template(name))
+                self.assertEqual((msg["id"], msg["type"], msg["timeout"]), (3, "render_template", 5))
+        slot = json.loads(self.build("render-template", 1024, 3, "Mosaico Assist 9DA4")[1])["template"]
+        self.assertNotIn("__NAME__", slot)
+
+    def test_a_device_name_outside_the_rule_builds_nothing(self):
+        for name in ("bad;name", "N" * 33, "a'b", "a{b", "café", "x\ty"):
+            with self.subTest(name=name):
+                self.assertEqual(self.build("render-template", 1024, 3, name)[0], -1)
+                self.assertEqual(self.run_bin("sat-name", name).strip(), "0")
+        self.assertEqual(self.run_bin("sat-name", "ok name_1-2").strip(), "1")
+
+
+class EntityEvents(HostCase):
+    """D-20, D-21, D-22: parsers over the live shapes captured by plan 04-01."""
+
+    def entities(self, messages):
+        raw = "".join((m if isinstance(m, str) else json.dumps(m)) + "\n" for m in messages)
+        rows = []
+        for line in self.run_bin("entities", stdin=raw.encode("utf-8")).splitlines():
+            head, *items = line.split("\t")
+            parsed = []
+            for item in items:
+                entity, _, rest = item.partition("|")
+                state, initial, removed = rest.rsplit("|", 2)
+                parsed.append((entity, state, initial == "1", removed == "1"))
+            rows.append((int(head.split("=")[1]), parsed))
+        return rows
+
+    def test_the_live_fixture_snapshot_and_changes_parse(self):
+        events = [m for m in fixture_messages(ENTITIES_FIXTURE) if m.get("type") == "event"]
+        self.assertGreaterEqual(len(events), 5)
+        rows = self.entities(events)
+        self.assertEqual(rows[0], (2, [(LAMP, "off", True, False), (QUESTION, "unknown", True, False)]))
+        self.assertEqual(rows[1], (1, [(LAMP, "on", False, False)]))
+        self.assertEqual(rows[2], (1, [(LAMP, "off", False, False)]))
+        self.assertEqual(rows[3], (1, [(QUESTION, "[[redacted:10]]", False, False)]))   # an object context
+        self.assertEqual(rows[4], (1, [(QUESTION, "", False, False)]))                  # cleared text, bare context
+
+    def test_an_attribute_only_change_and_a_removal_are_handled(self):
+        attrs = {"id": 2, "type": "event", "event": {"c": {LAMP: {"+": {"a": {"icon": "x"}, "c": "i"}}}}}
+        minus = {"id": 2, "type": "event", "event": {"c": {LAMP: {"-": {"a": ["icon"]}}}}}
+        gone = {"id": 2, "type": "event", "event": {"r": [LAMP]}}
+        rows = self.entities([attrs, minus, gone])
+        self.assertEqual(rows, [(0, []), (0, []), (1, [(LAMP, "", False, True)])])
+
+    def test_malformed_events_are_refused(self):
+        rows = self.entities(["{", json.dumps({"id": 2, "type": "event", "event": {"zzz": 1}}),
+                              json.dumps({"id": 2, "type": "event"}), json.dumps([1])])
+        self.assertEqual([r[0] for r in rows], [-1, -1, -1, -1])
+
+    def test_a_long_state_is_cut_on_a_utf8_boundary(self):
+        text = "a" * 254 + "é" + "b" * 40
+        row = self.entities([{"id": 2, "type": "event", "event": {"c": {QUESTION: {"+": {"s": text}}}}}])[0]
+        self.assertEqual(row[1], [(QUESTION, "a" * 254, False, False)])
+
+    def test_the_message_parser_tells_the_two_event_shapes_apart(self):
+        snapshot = fixture_messages(ENTITIES_FIXTURE)[1]
+        template = fixture_messages(TEMPLATE_FIXTURE)[1]
+        out = self.run_bin("turn", BASE, stdin=(json.dumps(snapshot) + "\n" + json.dumps(template) + "\n").encode())
+        self.assertIn("ENTITIES", out.splitlines()[0])
+        self.assertIn("TEMPLATE", out.splitlines()[1])
+
+    def test_the_live_template_event_gives_its_result(self):
+        events = [m for m in fixture_messages(TEMPLATE_FIXTURE) if m.get("type") == "event"]
+        self.assertEqual(len(events), 1)
+        out = self.run_bin("template", stdin=(json.dumps(events[0]) + "\n").encode()).strip()
+        self.assertEqual(out, "rc=0\tresult=")   # the one case the live probe proved: no match
+
+    def template(self, event):
+        msg = {"id": 3, "type": "event", "event": event}
+        return self.run_bin("template", stdin=(json.dumps(msg) + "\n").encode()).rstrip("\n")
+
+    def test_template_results_errors_and_oversize(self):
+        self.assertEqual(self.template({"result": SAT, "listeners": {}}), "rc=0\tresult=" + SAT)
+        self.assertEqual(self.template({"error": "boom", "level": "ERROR"}), "rc=-4\tresult=")
+        self.assertEqual(self.template({"result": 5}), "rc=-1\tresult=")
+        self.assertEqual(self.template({"result": "x" * 400}), "rc=-3\tresult=")   # never cut
+        self.assertEqual(self.template({"listeners": {}}), "rc=-1\tresult=")
 
 
 class Provenance(unittest.TestCase):

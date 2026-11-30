@@ -83,6 +83,10 @@ static ma_ha_link_pending_t *pending_add(ma_ha_link_core_t *c, ma_ha_link_cmd_t 
     return NULL;
 }
 
+/* A pending entry of the core's own unsubscribe (its result is consumed, never delivered). Not part
+ * of ma_ha_link_cmd_t: no consumer can ask for it. */
+#define PK_OWN_UNSUB 0xF0
+
 static bool is_subscription(uint8_t kind)
 {
     return kind == MA_LINK_CMD_RUN_STT || kind == MA_LINK_CMD_RUN_TTS;
@@ -130,6 +134,12 @@ static void session_end(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
     c->engine[0] = '\0';
     c->language[0] = '\0';
     agents_forget(c);
+    c->ent_sub_id = 0;
+    c->tmpl_sub_id = 0;
+    c->ent_dirty = false;
+    c->tmpl_dirty = false;
+    c->question_seen[0] = '\0';
+    c->occ_sent_valid = false;   /* the next session sends the desired occupancy again */
 }
 
 /* The session dropped (or was ended by us because it cannot continue): report HA_DOWN once and
@@ -277,6 +287,87 @@ static void deliver(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const char *j
     o->len = len;
 }
 
+/* ---- entities, satellite discovery and occupancy ------------------------------------------ */
+
+static bool blank_state(const char *s)
+{
+    return s[0] == '\0' || strcmp(s, "unknown") == 0 || strcmp(s, "unavailable") == 0;
+}
+
+static void ent_text_out(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, ma_ha_link_entity_t kind,
+                         const char *state)
+{
+    if (c->ent_text_n >= MA_LINK_ENT_OUT_MAX) {
+        return;
+    }
+    char *buf = c->ent_text[c->ent_text_n++];
+    copy_field(buf, MA_HA_STATE_MAX, state);
+    ma_ha_link_out_t *o = emit(outs, MA_LINK_OUT_ENTITY);
+    o->entity_kind = kind;
+    o->json = buf;
+    o->len = strlen(buf);
+}
+
+typedef struct {
+    ma_ha_link_core_t *c;
+    ma_ha_link_outs_t *outs;
+} ent_ctx_t;
+
+static void on_entity(void *ctx, const char *id, const char *state, bool initial, bool removed)
+{
+    ent_ctx_t *x = ctx;
+    ma_ha_link_core_t *c = x->c;
+    if (strcmp(id, MA_HA_QUESTION_ENTITY) == 0) {
+        /* unknown and unavailable are not a question; the snapshot only records what is there. */
+        const char *s = (removed || blank_state(state)) ? "" : state;
+        const bool fresh = !initial && s[0] != '\0' && strcmp(s, c->question_seen) != 0;
+        copy_field(c->question_seen, sizeof(c->question_seen), s);
+        if (fresh) {
+            c->questions++;
+            ent_text_out(c, x->outs, MA_LINK_ENTITY_QUESTION, s);
+        }
+        return;
+    }
+    if (c->control[0] != '\0' && strcmp(id, c->control) == 0) {
+        ent_text_out(c, x->outs, MA_LINK_ENTITY_CONTROL, removed ? "unavailable" : state);
+    }
+}
+
+/* The discovered satellite id changes to id ("" for none). Reported when it changed or force. */
+static void set_found(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const char *id, bool force)
+{
+    const bool changed = strcmp(c->sat_found, id) != 0;
+    copy_field(c->sat_found, sizeof(c->sat_found), id);
+    if (changed || force) {
+        ma_ha_link_out_t *o = emit(outs, MA_LINK_OUT_SATELLITE);
+        o->json = c->sat_found;
+        o->len = strlen(c->sat_found);
+    }
+}
+
+static void on_template(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const char *json, size_t len)
+{
+    static const char *const sat_domain[] = {"assist_satellite"};
+    char res[2 * MA_HA_ENTITY_ID_CAP];
+    if (ma_ha_parse_template_event(json, len, res, sizeof res) != 0) {
+        c->template_errors++;
+        set_found(c, outs, "", true);
+        return;
+    }
+    size_t a = 0;
+    size_t b = strlen(res);
+    while (a < b && (res[a] == ' ' || res[a] == '\n' || res[a] == '\t' || res[a] == '\r')) {
+        a++;
+    }
+    while (b > a && (res[b - 1] == ' ' || res[b - 1] == '\n' || res[b - 1] == '\t' || res[b - 1] == '\r')) {
+        b--;
+    }
+    res[b] = '\0';
+    /* Exactly one id, and a valid assist_satellite one (T-04-19): a list has a comma, which the
+     * entity-id check rejects. */
+    set_found(c, outs, ma_ha_entity_id_valid(res + a, sat_domain, 1) ? res + a : "", true);
+}
+
 static void on_result(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t now, const char *json,
                       size_t len)
 {
@@ -300,6 +391,8 @@ static void on_result(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t no
         c->up_since_ms = now;
         set_status(c, outs, MA_LINK_UP);
         request_agent_list(c, outs, now);   /* after UP: the agents never delay it */
+        c->ent_dirty = c->ent_enabled;      /* flush_entities sends these after the agent list */
+        c->tmpl_dirty = c->device_name[0] != '\0';
         return;
     }
     if (kind == MA_LINK_CMD_AGENT_LIST) {
@@ -311,6 +404,33 @@ static void on_result(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t no
         c->agents_ok = ma_ha_parse_agent_list(json, len, &c->agents) == 0;
         c->agents_wait = false;
         c->agents_id = 0;
+        return;
+    }
+    if (kind == PK_OWN_UNSUB) {
+        p->used = false;
+        return;
+    }
+    if (kind == MA_LINK_CMD_SUBSCRIBE_ENTITIES || kind == MA_LINK_CMD_RENDER_TEMPLATE ||
+        kind == MA_LINK_CMD_CALL_SERVICE || kind == MA_LINK_CMD_ANSWER) {
+        /* Consumed here, never delivered. A subscription stays until it is ended; a call is done
+         * once answered. A failure is counted and nothing about it is logged (T-04-21). */
+        if (kind == MA_LINK_CMD_CALL_SERVICE || kind == MA_LINK_CMD_ANSWER || !c->msg.success) {
+            p->used = false;
+        }
+        if (!c->msg.success) {
+            if (kind == MA_LINK_CMD_RENDER_TEMPLATE) {
+                c->template_errors++;
+                if (c->tmpl_sub_id == c->msg.id) {
+                    c->tmpl_sub_id = 0;
+                }
+                set_found(c, outs, "", false);
+            } else {
+                c->helper_errors++;
+                if (kind == MA_LINK_CMD_SUBSCRIBE_ENTITIES && c->ent_sub_id == c->msg.id) {
+                    c->ent_sub_id = 0;
+                }
+            }
+        }
         return;
     }
     /* A subscription stays until its run ends; a failed result means no events will follow. */
@@ -327,6 +447,21 @@ static void on_event(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const char *
     ma_ha_link_pending_t *p = pending_find(c, c->msg.id);
     if (p == NULL) {
         c->dropped++;
+        return;
+    }
+    if (p->kind == MA_LINK_CMD_SUBSCRIBE_ENTITIES) {
+        if (c->msg.event == MA_HA_EV_ENTITIES) {
+            ent_ctx_t x = {c, outs};
+            if (ma_ha_parse_entities_event(json, len, on_entity, &x) < 0) {
+                c->bad++;
+            }
+        }
+        return;
+    }
+    if (p->kind == MA_LINK_CMD_RENDER_TEMPLATE) {
+        if (c->msg.event == MA_HA_EV_TEMPLATE) {
+            on_template(c, outs, json, len);
+        }
         return;
     }
     bool end = c->msg.event == MA_HA_EV_RUN_END;
@@ -383,6 +518,71 @@ static void on_text(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, const ma_ha_l
     }
 }
 
+/* Once UP, send what the device asked for and has not sent yet: the entity subscription (a changed
+ * control entity first ends the old one), the satellite template and the occupancy state. Runs at
+ * the end of every step, so a set_* call made between steps is applied at the next input. */
+static void send_own(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, ma_ha_link_send_t kind, uint32_t id,
+                     uint32_t arg)
+{
+    (void)c;
+    ma_ha_link_out_t *o = emit(outs, MA_LINK_OUT_SEND_TEXT);
+    o->send_kind = kind;
+    o->id = id;
+    o->arg = arg;
+}
+
+/* End subscription sub_id: its pending entry goes at once (late events are dropped and counted). */
+static void end_sub(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t sub_id)
+{
+    ma_ha_link_pending_t *old = pending_find(c, sub_id);
+    if (old != NULL) {
+        old->used = false;
+    }
+    uint32_t id = 0;
+    if (pending_add(c, (ma_ha_link_cmd_t)PK_OWN_UNSUB, &id) != NULL) {
+        send_own(c, outs, MA_LINK_SEND_UNSUBSCRIBE_ENTITIES, id, sub_id);
+    }
+}
+
+static void flush_entities(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
+{
+    if (c->phase != MA_LINK_PH_UP) {
+        return;
+    }
+    uint32_t id = 0;
+    if (c->ent_enabled && c->ent_dirty) {
+        if (c->ent_sub_id != 0) {
+            end_sub(c, outs, c->ent_sub_id);
+            c->ent_sub_id = 0;
+        }
+        c->question_seen[0] = '\0';
+        if (pending_add(c, MA_LINK_CMD_SUBSCRIBE_ENTITIES, &id) != NULL) {
+            c->ent_sub_id = id;
+            c->ent_dirty = false;
+            send_own(c, outs, MA_LINK_SEND_SUBSCRIBE_ENTITIES, id, 0);
+        }
+    }
+    if (c->tmpl_dirty) {
+        if (c->tmpl_sub_id != 0) {
+            end_sub(c, outs, c->tmpl_sub_id);
+            c->tmpl_sub_id = 0;
+        }
+        if (c->device_name[0] == '\0') {
+            c->tmpl_dirty = false;
+        } else if (pending_add(c, MA_LINK_CMD_RENDER_TEMPLATE, &id) != NULL) {
+            c->tmpl_sub_id = id;
+            c->tmpl_dirty = false;
+            send_own(c, outs, MA_LINK_SEND_RENDER_TEMPLATE, id, 0);
+        }
+    }
+    if (c->occ_entity[0] != '\0' && c->occ_set && (!c->occ_sent_valid || c->occ_sent != c->occ_desired) &&
+        pending_add(c, MA_LINK_CMD_CALL_SERVICE, &id) != NULL) {
+        c->occ_sent = c->occ_desired;
+        c->occ_sent_valid = true;
+        send_own(c, outs, MA_LINK_SEND_OCCUPANCY, id, 0);
+    }
+}
+
 /* ---- the step -------------------------------------------------------------------------- */
 
 void ma_ha_link_core_init(ma_ha_link_core_t *c, uint32_t seed, uint32_t now_ms)
@@ -406,6 +606,7 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
     if (c == NULL || in == NULL) {
         return;
     }
+    c->ent_text_n = 0;
     uint32_t now = in->now_ms;
 
     /* Connected long enough: the next drop starts the backoff over. */
@@ -479,6 +680,7 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
         }
         break;
     }
+    flush_entities(c, outs);
     settle(c, outs, now);
 }
 
@@ -487,8 +689,9 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
 uint32_t ma_ha_link_core_cmd_begin(ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uint32_t sub_id)
 {
     if (c == NULL || c->phase != MA_LINK_PH_UP || kind == MA_LINK_CMD_PIPELINE_LIST ||
-        kind == MA_LINK_CMD_AGENT_LIST) {
-        return 0;
+        kind == MA_LINK_CMD_AGENT_LIST || kind == MA_LINK_CMD_SUBSCRIBE_ENTITIES ||
+        kind == MA_LINK_CMD_RENDER_TEMPLATE || kind == MA_LINK_CMD_CALL_SERVICE) {
+        return 0;   /* the core's own requests */
     }
     if (kind == MA_LINK_CMD_UNSUBSCRIBE) {
         ma_ha_link_pending_t *sub = pending_find(c, sub_id);
@@ -523,7 +726,8 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
         return ma_ha_build_run_stt(out, cap, id, pipe, MA_LINK_RUN_SAMPLE_RATE, MA_LINK_RUN_TIMEOUT_S);
     case MA_LINK_CMD_CONVERSATION:
         /* D-18: the built-in intent engine, whatever engine the pipeline uses. */
-        return ma_ha_build_conversation(out, cap, id, text, c->language, MA_HA_BUILTIN_AGENT, NULL);
+        return ma_ha_build_conversation(out, cap, id, text, c->language, MA_HA_BUILTIN_AGENT, NULL,
+                                        ma_ha_link_core_satellite_id(c));
     case MA_LINK_CMD_CONVERSATION_TO:
         return -1;   /* needs an agent id: ma_ha_link_core_build_conversation_to */
     case MA_LINK_CMD_RUN_TTS:
@@ -534,6 +738,20 @@ int ma_ha_link_core_build(const ma_ha_link_core_t *c, ma_ha_link_cmd_t kind, uin
         return ma_ha_build_pipeline_list(out, cap, id);
     case MA_LINK_CMD_AGENT_LIST:
         return ma_ha_build_agent_list(out, cap, id, c->language);
+    case MA_LINK_CMD_SUBSCRIBE_ENTITIES: {
+        const char *ids[2] = {MA_HA_QUESTION_ENTITY, c->control};
+        const bool with_control = c->control[0] != '\0' && strcmp(c->control, MA_HA_QUESTION_ENTITY) != 0;
+        return ma_ha_build_subscribe_entities(out, cap, id, ids, with_control ? 2 : 1);
+    }
+    case MA_LINK_CMD_RENDER_TEMPLATE:
+        return ma_ha_build_render_template(out, cap, id, c->device_name);
+    case MA_LINK_CMD_CALL_SERVICE:
+        /* The occupancy state that was just sent (occ_sent): the one helper the user named. */
+        return ma_ha_build_call_service(out, cap, id, "input_boolean", c->occ_sent ? "turn_on" : "turn_off",
+                                        c->occ_entity, NULL);
+    case MA_LINK_CMD_ANSWER:
+        return ma_ha_build_call_service(out, cap, id, "input_text", "set_value", MA_HA_ANSWER_ENTITY,
+                                        text != NULL ? text : "");
     }
     return -1;
 }
@@ -545,7 +763,8 @@ int ma_ha_link_core_build_conversation_to(const ma_ha_link_core_t *c, uint32_t i
     if (c == NULL || out == NULL || agent_id == NULL || agent_id[0] == '\0') {
         return -1;
     }
-    return ma_ha_build_conversation(out, cap, id, text, c->language, agent_id, conversation_id_or_null);
+    return ma_ha_build_conversation(out, cap, id, text, c->language, agent_id, conversation_id_or_null,
+                                    ma_ha_link_core_satellite_id(c));
 }
 
 const char *ma_ha_link_core_auto_agent(const ma_ha_link_core_t *c)
@@ -566,4 +785,75 @@ const char *ma_ha_link_core_first_agent(const ma_ha_link_core_t *c)
         return c->agents.agents[0].id;
     }
     return NULL;
+}
+
+/* ---- entities, satellite and occupancy inputs ------------------------------------------------ */
+
+void ma_ha_link_core_set_entities(ma_ha_link_core_t *c, const char *control_or_empty,
+                                  const char *occupancy_or_empty, uint32_t now_ms)
+{
+    static const char *const bool_domain[] = {"input_boolean"};
+    (void)now_ms;
+    if (c == NULL) {
+        return;
+    }
+    char ctl[MA_HA_ENTITY_ID_CAP] = "";
+    char occ[MA_HA_ENTITY_ID_CAP] = "";
+    if (control_or_empty != NULL && strcmp(control_or_empty, MA_HA_QUESTION_ENTITY) != 0 &&
+        ma_ha_entity_id_valid(control_or_empty, NULL, 0)) {
+        copy_field(ctl, sizeof(ctl), control_or_empty);
+    }
+    if (occupancy_or_empty != NULL && ma_ha_entity_id_valid(occupancy_or_empty, bool_domain, 1)) {
+        copy_field(occ, sizeof(occ), occupancy_or_empty);
+    }
+    if (!c->ent_enabled || strcmp(ctl, c->control) != 0) {
+        c->ent_dirty = true;
+    }
+    c->ent_enabled = true;
+    copy_field(c->control, sizeof(c->control), ctl);
+    if (strcmp(occ, c->occ_entity) != 0) {
+        copy_field(c->occ_entity, sizeof(c->occ_entity), occ);
+        c->occ_sent_valid = false;   /* a new helper has never been told */
+    }
+}
+
+void ma_ha_link_core_set_satellite(ma_ha_link_core_t *c, const char *device_name,
+                                   const char *manual_id_or_empty, uint32_t now_ms)
+{
+    static const char *const sat_domain[] = {"assist_satellite"};
+    (void)now_ms;
+    if (c == NULL) {
+        return;
+    }
+    const char *name = ma_ha_sat_name_valid(device_name) ? device_name : "";
+    if (strcmp(name, c->device_name) != 0) {
+        copy_field(c->device_name, sizeof(c->device_name), name);
+        c->sat_found[0] = '\0';   /* found for another name */
+        c->tmpl_dirty = true;
+    }
+    c->sat_manual[0] = '\0';
+    if (manual_id_or_empty != NULL && ma_ha_entity_id_valid(manual_id_or_empty, sat_domain, 1)) {
+        copy_field(c->sat_manual, sizeof(c->sat_manual), manual_id_or_empty);
+    }
+}
+
+void ma_ha_link_core_set_occupancy(ma_ha_link_core_t *c, bool occupied, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (c == NULL) {
+        return;
+    }
+    c->occ_set = true;
+    c->occ_desired = occupied;
+}
+
+const char *ma_ha_link_core_satellite_id(const ma_ha_link_core_t *c)
+{
+    if (c == NULL) {
+        return NULL;
+    }
+    if (c->sat_found[0] != '\0') {
+        return c->sat_found;
+    }
+    return c->sat_manual[0] != '\0' ? c->sat_manual : NULL;
 }

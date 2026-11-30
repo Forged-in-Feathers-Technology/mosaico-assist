@@ -39,6 +39,25 @@ extern "C" {
 #define MA_HA_AGENTS_MAX      8      /* cached conversation agents: a RAM bound (8 x 128 bytes) */
 #define MA_HA_BASE_URL_MAX    200    /* longest base URL ma_ha_url_validate accepts, in chars */
 #define MA_HA_HOST_MAX        (MA_HA_BASE_URL_MAX + 1)
+#define MA_HA_STATE_MAX       256    /* an entity state kept by the entity parser, with the NUL */
+#define MA_HA_SUB_ENTITIES_MAX 8     /* most entity ids one subscribe_entities carries */
+#define MA_HA_SAT_NAME_MAX    32     /* longest device name the satellite template accepts */
+
+/* The two input_text helpers of the question bridge (D-21). The ids are fixed: two devices in one
+ * home would both answer one question (documented, post-v1). */
+#define MA_HA_QUESTION_ENTITY "input_text.mosaico_question"
+#define MA_HA_ANSWER_ENTITY   "input_text.mosaico_answer"
+#define MA_HA_INPUT_TEXT_MAX  255    /* longest value written to a helper, in UTF-8 bytes */
+
+/* Satellite discovery (D-22): the template rendered once per link-up. __NAME__ is replaced by the
+ * device name; the text is the same as SATELLITE_TEMPLATE of spikes/common/ha_guard.py (a test
+ * compares them) so the probe guard and the device cannot drift apart. */
+#define MA_HA_SAT_NAME_SLOT   "__NAME__"
+#define MA_HA_SAT_TEMPLATE \
+    "{% set ns = namespace(ids=[]) %}" \
+    "{% for e in integration_entities('wyoming') %}" \
+    "{% if e.startswith('assist_satellite.') and device_attr(device_id(e), 'name') == '__NAME__' %}" \
+    "{% set ns.ids = ns.ids + [e] %}{% endif %}{% endfor %}{{ ns.ids | join(',') }}"
 
 /* Negative return codes of the parsers. */
 #define MA_HA_ERR_PARSE   (-1)   /* malformed, not an object, missing a required field */
@@ -60,15 +79,35 @@ int ma_ha_build_agent_list(char *out, size_t cap, uint32_t id, const char *langu
 /* start_stage stt, end_stage stt, input {sample_rate} and nothing else, plus timeout. */
 int ma_ha_build_run_stt(char *out, size_t cap, uint32_t id, const char *pipeline_or_null,
                         uint32_t sample_rate, uint32_t timeout_s);
-/* conversation/process. language, agent_id and conversation_id are omitted when NULL or empty.
- * conversation_id carries a chat across turns (D-07). */
+/* conversation/process. language, agent_id, conversation_id and satellite_id are omitted when NULL
+ * or empty. conversation_id carries a chat across turns (D-07). satellite_id attributes the request
+ * to this device's assist_satellite so Home Assistant timers reach it (D-22). */
 int ma_ha_build_conversation(char *out, size_t cap, uint32_t id, const char *text,
                              const char *language_or_null, const char *agent_id_or_null,
-                             const char *conversation_id_or_null);
+                             const char *conversation_id_or_null, const char *satellite_id_or_null);
 /* start_stage tts, end_stage tts, input {text}, plus timeout. */
 int ma_ha_build_run_tts(char *out, size_t cap, uint32_t id, const char *pipeline_or_null,
                         const char *text, uint32_t timeout_s);
 int ma_ha_build_unsubscribe(char *out, size_t cap, uint32_t id, uint32_t subscription_id);
+/*
+ * {"id":N,"type":"call_service","domain":D,"service":S,"target":{"entity_id":E}} plus, when
+ * value_or_null is not NULL, "service_data":{"value":V}. The only calls the device may make are
+ * input_text.set_value on MA_HA_ANSWER_ENTITY (value required, an empty string is a value; a value
+ * over MA_HA_INPUT_TEXT_MAX bytes is cut on a UTF-8 boundary) and input_boolean.turn_on or turn_off
+ * on a valid input_boolean entity id (no value). Anything else builds nothing (-1): this is the one
+ * place that bounds what the device can write to Home Assistant (T-04-20, PRES-02).
+ */
+int ma_ha_build_call_service(char *out, size_t cap, uint32_t id, const char *domain, const char *service,
+                             const char *entity_id, const char *value_or_null);
+/* {"id":N,"type":"subscribe_entities","entity_ids":[...]}: 1 to MA_HA_SUB_ENTITIES_MAX valid entity
+ * ids, else -1. */
+int ma_ha_build_subscribe_entities(char *out, size_t cap, uint32_t id, const char *const *entity_ids,
+                                   size_t n);
+/* Is name a device name the satellite template accepts: ^[A-Za-z0-9 _-]{1,32}$ */
+bool ma_ha_sat_name_valid(const char *name);
+/* {"id":N,"type":"render_template","template":T,"timeout":5} with MA_HA_SAT_TEMPLATE and the name
+ * substituted. A name outside ^[A-Za-z0-9 _-]{1,32}$ builds nothing (-1). */
+int ma_ha_build_render_template(char *out, size_t cap, uint32_t id, const char *device_name);
 int ma_ha_build_ping(char *out, size_t cap, uint32_t id);
 
 /* ---- parser ---------------------------------------------------------------------------- */
@@ -95,6 +134,8 @@ typedef enum {
     MA_HA_EV_RUN_END,
     MA_HA_EV_ERROR,
     MA_HA_EV_OTHER,
+    MA_HA_EV_ENTITIES,       /* subscribe_entities event: no "type", an object a or c or an array r */
+    MA_HA_EV_TEMPLATE,       /* render_template event: no "type", a result or an error */
 } ma_ha_event_kind_t;
 
 typedef struct {
@@ -183,6 +224,32 @@ typedef struct {
  * entry sets truncated instead of overwriting; the first usable agent is always at index 0.
  */
 int ma_ha_parse_agent_list(const char *json, size_t len, ma_ha_agent_list_t *out);
+
+/* ---- entity and template events (D-20, D-21, D-22) --------------------------------------- */
+
+/* One entity state from a subscribe_entities event. initial: from the snapshot ("a"); removed: from
+ * "r" (state is ""). Both strings live only during the call; the state is cut on a UTF-8 boundary
+ * to MA_HA_STATE_MAX - 1 bytes. */
+typedef void (*ma_ha_entity_cb_t)(void *ctx, const char *entity_id, const char *state, bool initial,
+                                  bool removed);
+
+/*
+ * Parse one subscribe_entities event message (the whole WebSocket message). Calls cb for every
+ * snapshot entry ("a": {entity: {"s": state}}), every change that carries a new state ("c":
+ * {entity: {"+": {"s": state}}}) and every removal ("r": [entity...]); an attribute-only change and
+ * the "-" key are ignored (the live shape of plan 04-01). An entity id that does not fit
+ * MA_HA_ENTITY_ID_CAP is skipped. Returns the number of cb calls (0 or more), or a negative
+ * MA_HA_ERR_*.
+ */
+int ma_ha_parse_entities_event(const char *json, size_t len, ma_ha_entity_cb_t cb, void *ctx);
+
+/*
+ * Parse one render_template event message (the whole WebSocket message): copies event.result into
+ * result (cap bytes with the NUL). Returns 0; MA_HA_ERR_FIELD when it does not fit (never cut: a
+ * cut id list could read as one id); MA_HA_ERR_FAILED for a template error event; MA_HA_ERR_PARSE
+ * for anything else (including a result that is not a string).
+ */
+int ma_ha_parse_template_event(const char *json, size_t len, char *result, size_t cap);
 
 /* ---- audio frames ---------------------------------------------------------------------- */
 
