@@ -95,9 +95,13 @@ static void timers_view(uint32_t now_ms, ma_face_timers_t *out)
     }
 }
 
+static ma_face_stage_t s_stage = MA_FACE_STAGE_ACTIVE; /* the stage rendered so far */
+static bool s_dark;                                      /* the face is covered or paused (OFF done, DOT_ONLY) */
+
+/* No chip while the face is dark: Dot-only shows only the dot, and Off has the panel switched off. */
 static bool chip_allowed(void)
 {
-    return true; /* the stage rule (no chip while the face is dark) is added with the sleep stages */
+    return s_stage != MA_FACE_STAGE_DOT_ONLY && !(s_stage == MA_FACE_STAGE_OFF && s_dark);
 }
 
 static void chip_refresh(uint32_t now_ms)
@@ -263,6 +267,219 @@ bool ma_face_overlay_card_is_open(void)
     return s_card_flag;
 }
 
+/* ---- the camera dot (D-16, PRES-03) ---- */
+
+#define DOT_X 456
+#define DOT_SIZE 16
+#define DOT_FADE_MS 160
+#define COLOR_DOT 0xFF6B6B
+
+static lv_obj_t *s_dot;
+static bool s_dot_want;          /* the stream is open: shown, or fading in */
+static int32_t s_dot_opa;
+static uint32_t s_dot_lit_ms;    /* time the dot has been lit since boot: drives the burn-in shift */
+static uint32_t s_dot_last_ms;
+static uint32_t s_dot_minutes = UINT32_MAX;
+
+static void dot_opa_exec(void *var, int32_t o)
+{
+    (void)var;
+    s_dot_opa = o;
+    lv_obj_set_style_bg_opa(s_dot, (lv_opa_t)o, 0);
+}
+
+static void dot_fade_done(lv_anim_t *a)
+{
+    (void)a;
+    if (s_dot_opa == 0) {
+        lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void ma_face_overlay_set_dot(bool stream_open)
+{
+    if (!s_built) {
+        return;
+    }
+    const bool want = ma_face_dot_visible(stream_open); /* exactly the stream, never the presence setting */
+    if (want == s_dot_want) {
+        return;
+    }
+    s_dot_want = want;
+    lv_anim_delete(&s_dot_opa, dot_opa_exec);
+    if (want) {
+        lv_obj_remove_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_dot); /* above anything that was put on the top layer after it */
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_dot_opa);
+    lv_anim_set_exec_cb(&a, dot_opa_exec);
+    lv_anim_set_values(&a, s_dot_opa, want ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_anim_set_duration(&a, DOT_FADE_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_completed_cb(&a, dot_fade_done);
+    lv_anim_start(&a);
+}
+
+/* Burn-in: the centre follows ma_face_dot_y(minutes lit), a new row every 10 minutes lit. */
+static void dot_tick(uint32_t now_ms)
+{
+    if (s_dot_want) {
+        s_dot_lit_ms += now_ms - s_dot_last_ms;
+    }
+    s_dot_last_ms = now_ms;
+    const uint32_t minutes = s_dot_lit_ms / 60000u;
+    if (minutes != s_dot_minutes) {
+        s_dot_minutes = minutes;
+        lv_obj_set_pos(s_dot, DOT_X, ma_face_dot_y(minutes) - DOT_SIZE / 2);
+    }
+}
+
+/* ---- sleep stages (D-18) ---- */
+
+#define DIM_PCT 20
+#define RAMP_SLOW_MS 1000
+#define RAMP_WAKE_MS 300
+
+static lv_obj_t *s_cover;        /* full-screen black on the top layer, below the chip and the dot: Dot-only */
+static int32_t s_bright;         /* the brightness this module has driven, percent */
+static int32_t s_bright_sent = -1;
+static int32_t s_saved = 100;    /* the saved brightness, read from the display service on leaving ACTIVE */
+
+static void bright_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_bright = v;
+    if (v != s_bright_sent) { /* a panel command only when the whole percent changed */
+        s_bright_sent = v;
+        (void)display_service_set_brightness((uint8_t)v);
+    }
+}
+
+static void cover_show(bool shown)
+{
+    if (shown) {
+        lv_obj_remove_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void ramp_finished(void)
+{
+    if (s_stage == MA_FACE_STAGE_OFF) {
+        /* the fade to 0 is done: cover the face, switch the panel off, and let the caller pause the eyes */
+        cover_show(true);
+        s_dark = true;
+        esp_err_t err = display_service_set_panel_enabled(false);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "panel off: %s", esp_err_to_name(err)); /* stays lit at 0%, still dark */
+        }
+        chip_refresh(lv_tick_get());
+    }
+}
+
+static void ramp_done_cb(lv_anim_t *a)
+{
+    (void)a;
+    ramp_finished();
+}
+
+/* One lv_anim drives the percent; nothing else is touched during the ramp. */
+static void ramp_to(int32_t to, uint32_t ms, lv_anim_path_cb_t path)
+{
+    lv_anim_delete(&s_bright, bright_exec);
+    if (s_bright == to) {
+        bright_exec(&s_bright, to);
+        ramp_finished();
+        return;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_bright);
+    lv_anim_set_exec_cb(&a, bright_exec);
+    lv_anim_set_values(&a, s_bright, to);
+    lv_anim_set_duration(&a, ms);
+    lv_anim_set_path_cb(&a, path);
+    lv_anim_set_completed_cb(&a, ramp_done_cb);
+    lv_anim_start(&a);
+}
+
+/* The panel must scan again before anything is shown on it: enable it at 0% (the ramp raises it). */
+static void panel_on_at_zero(void)
+{
+    if (!display_service_panel_enabled()) {
+        s_bright_sent = -1;
+        bright_exec(&s_bright, 0);
+        esp_err_t err = display_service_set_panel_enabled(true);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "panel on: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+void ma_face_overlay_set_stage(ma_face_stage_t s)
+{
+    if (!s_built || s == s_stage) {
+        return;
+    }
+    const ma_face_stage_t from = s_stage;
+    if (from == MA_FACE_STAGE_ACTIVE && lv_anim_get(&s_bright, bright_exec) == NULL) {
+        /* the brightness the user set, read once as the stage leaves ACTIVE (not while a wake ramp still runs) */
+        uint8_t b = 0;
+        if (display_service_get_brightness(&b) == ESP_OK) {
+            s_saved = b;
+        }
+        s_bright = s_saved;
+        s_bright_sent = s_saved;
+    }
+    int32_t dim = s_saved * DIM_PCT / 100;
+    if (dim < 1 && s_saved > 0) {
+        dim = 1;
+    }
+    s_stage = s;
+    switch (s) {
+    case MA_FACE_STAGE_ACTIVE:
+        panel_on_at_zero();
+        cover_show(false);
+        s_dark = false;
+        chip_refresh(lv_tick_get());
+        ramp_to(s_saved, RAMP_WAKE_MS, lv_anim_path_ease_out);
+        break;
+    case MA_FACE_STAGE_DIM:
+        panel_on_at_zero();
+        cover_show(false);
+        s_dark = false;
+        chip_refresh(lv_tick_get());
+        ramp_to(dim, RAMP_SLOW_MS, lv_anim_path_ease_in_out);
+        break;
+    case MA_FACE_STAGE_OFF:
+        card_close();
+        ramp_to(0, RAMP_SLOW_MS, lv_anim_path_ease_in_out); /* the cover, the panel and the pause follow the fade */
+        break;
+    case MA_FACE_STAGE_DOT_ONLY:
+    default:
+        card_close();
+        panel_on_at_zero();
+        cover_show(true); /* every face object is hidden at once; the dot above it stays lit */
+        s_dark = true;
+        chip_refresh(lv_tick_get());
+        ramp_to(dim, RAMP_SLOW_MS, lv_anim_path_ease_in_out);
+        break;
+    }
+}
+
+ma_face_stage_t ma_face_overlay_stage(void)
+{
+    return s_stage;
+}
+
+bool ma_face_overlay_stage_pauses_face(void)
+{
+    return s_dark;
+}
+
 /* ---- the 1 s timer ---- */
 
 static void second_cb(lv_timer_t *t)
@@ -277,6 +494,7 @@ static void second_cb(lv_timer_t *t)
 
 void ma_face_overlay_tick(uint32_t now_ms)
 {
+    dot_tick(now_ms);
     if (s_card != NULL && (int32_t)(now_ms - s_card_deadline_ms) >= 0) {
         card_close(); /* 5,000 ms without a touch (a touch closes it at once) */
     }
@@ -337,6 +555,41 @@ static lv_obj_t *make_chip(lv_obj_t *top)
     return c;
 }
 
+static lv_obj_t *make_cover(lv_obj_t *top)
+{
+    lv_obj_t *c = lv_obj_create(top);
+    if (c == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_style_all(c);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(c, SCREEN_W, SCREEN_W);
+    lv_obj_set_pos(c, 0, 0);
+    lv_obj_set_style_bg_color(c, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    return c;
+}
+
+static lv_obj_t *make_dot(lv_obj_t *top)
+{
+    lv_obj_t *d = lv_obj_create(top);
+    if (d == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_style_all(d);
+    lv_obj_remove_flag(d, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(d, DOT_SIZE, DOT_SIZE);
+    lv_obj_set_pos(d, DOT_X, ma_face_dot_y(0) - DOT_SIZE / 2);
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(d, lv_color_hex(COLOR_DOT), 0);
+    lv_obj_set_style_bg_opa(d, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(d, 0, 0);
+    lv_obj_set_style_shadow_width(d, 0, 0);
+    lv_obj_add_flag(d, LV_OBJ_FLAG_HIDDEN);
+    return d;
+}
+
 bool ma_face_overlay_build(lv_display_t *disp)
 {
     ma_mem_mark("overlay.pre");
@@ -345,20 +598,31 @@ bool ma_face_overlay_build(lv_display_t *disp)
         ok = true;
     } else if (disp != NULL) {
         lv_obj_t *top = lv_display_get_layer_top(disp);
-        s_chip = (top != NULL) ? make_chip(top) : NULL;
-        if (s_chip != NULL) {
+        /* z-order, bottom to top: cover, chip, dot (the card is added above the chip on open) */
+        s_cover = (top != NULL) ? make_cover(top) : NULL;
+        s_chip = (s_cover != NULL) ? make_chip(top) : NULL;
+        s_dot = (s_chip != NULL) ? make_dot(top) : NULL;
+        if (s_dot != NULL && lv_timer_create(second_cb, 1000, NULL) != NULL) {
             s_disp = disp;
             s_chip_want = false;
             s_chip_opa = 0;
             s_chip_text[0] = '\0';
+            s_dot_want = false;
+            s_dot_opa = 0;
             memset(&s_timers, 0, sizeof(s_timers));
-            if (lv_timer_create(second_cb, 1000, NULL) != NULL) {
-                s_built = true;
-                ok = true;
-            } else {
-                lv_obj_delete(s_chip);
-                s_chip = NULL;
+            s_built = true;
+            ok = true;
+        } else {
+            if (s_dot != NULL) {
+                lv_obj_delete(s_dot);
             }
+            if (s_chip != NULL) {
+                lv_obj_delete(s_chip);
+            }
+            if (s_cover != NULL) {
+                lv_obj_delete(s_cover);
+            }
+            s_dot = s_chip = s_cover = NULL;
         }
     }
     if (!ok) {

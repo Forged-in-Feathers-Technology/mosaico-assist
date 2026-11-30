@@ -103,6 +103,10 @@ static int s_pend_muted = -1;  /* set by ma_face_set_muted, -1 = none */
 static ma_face_timers_t s_timers_shared; /* newest timer snapshot (plan 04-12), guarded by s_mutex */
 static bool s_timers_dirty;
 static bool s_pend_close_card;           /* ma_face_close_card, guarded by s_mutex */
+static int s_pend_dot = -1;              /* ma_face_set_camera_dot: -1 none, 0 closed, 1 open */
+static int s_pend_stage = -1;            /* ma_face_set_stage: -1 none, else ma_face_stage_t */
+static bool s_pend_look;                 /* ma_face_look_up */
+static volatile ma_face_stage_t s_stage_pub = MA_FACE_STAGE_ACTIVE;
 
 /* touch events: single producer (the display_service touch observer), single consumer (the tick) */
 static ma_touch_rec_t s_rec;
@@ -132,6 +136,7 @@ static ma_face_timers_t s_timers_cur; /* the snapshot the tick last took (ring l
 static bool s_line_ring;  /* the state line holds the ring name (32 px) */
 static bool s_hint_ring;  /* the hint label holds the ring hint (24 px, y 340) */
 static ma_face_stage_t s_stage = MA_FACE_STAGE_ACTIVE; /* the stage rendered so far */
+static bool s_face_paused;    /* the eyes are paused for a dark stage */
 static ma_face_state_t s_state = MA_FACE_DISCONNECTED;
 static bool s_state_valid;
 static uint32_t s_error_until_ms;
@@ -253,16 +258,66 @@ bool ma_face_card_open(void)
     return ma_face_overlay_card_is_open();
 }
 
+void ma_face_set_camera_dot(bool stream_open)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_dot = stream_open ? 1 : 0;
+    xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_stage(ma_face_stage_t s)
+{
+    if (s_mutex == NULL || (unsigned)s > (unsigned)MA_FACE_STAGE_DOT_ONLY ||
+        xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_stage = (int)s;
+    xSemaphoreGive(s_mutex);
+}
+
+ma_face_stage_t ma_face_stage(void)
+{
+    return s_stage_pub;
+}
+
+void ma_face_look_up(void)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_look = true;
+    xSemaphoreGive(s_mutex);
+}
+
+/* One-shot requests from other tasks, taken together with the timer snapshot. */
+typedef struct {
+    bool close_card;
+    int dot;   /* -1 none */
+    int stage; /* -1 none */
+    bool look;
+} pend_t;
+
 /* LVGL task: the newest timer snapshot, once per change. */
-static bool take_timers(ma_face_timers_t *out, bool *close_card)
+static bool take_timers(ma_face_timers_t *out, pend_t *p)
 {
     bool had = false;
-    *close_card = false;
+    p->close_card = false;
+    p->dot = -1;
+    p->stage = -1;
+    p->look = false;
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
         return false;
     }
-    *close_card = s_pend_close_card;
+    p->close_card = s_pend_close_card;
+    p->dot = s_pend_dot;
+    p->stage = s_pend_stage;
+    p->look = s_pend_look;
     s_pend_close_card = false;
+    s_pend_dot = -1;
+    s_pend_stage = -1;
+    s_pend_look = false;
     if (s_timers_dirty) {
         *out = s_timers_shared;
         s_timers_dirty = false;
@@ -1029,6 +1084,9 @@ static void homie_sync(const apply_t *a, ma_face_state_t st, uint32_t now)
     if (want && st == MA_FACE_IDLE) {
         want = s_cap_visible && !s_cap_cancelled;
     }
+    if (s_face_paused) {
+        want = false; /* Off and Dot-only: nothing of the face draws or moves */
+    }
     ma_face_homie_mode_t mode = MA_FACE_HOMIE_IDLE_HOLD;
     if (st == MA_FACE_THINKING || st == MA_FACE_THINKING_AGENT) {
         mode = MA_FACE_HOMIE_THINKING;
@@ -1193,13 +1251,27 @@ static void tick_cb(lv_timer_t *t)
     if (pend_muted >= 0) {
         ma_face_strip_set_muted(pend_muted != 0);
     }
-    bool close_card;
-    if (take_timers(&s_timers_cur, &close_card)) {
+    pend_t pend;
+    if (take_timers(&s_timers_cur, &pend)) {
         ma_face_overlay_set_timers(&s_timers_cur, now);
         timers_changed = true;
     }
-    if (close_card) {
+    if (pend.close_card) {
         ma_face_overlay_card_set(false, now);
+    }
+    if (pend.dot >= 0) {
+        ma_face_overlay_set_dot(pend.dot != 0);
+    }
+    if (pend.stage >= 0) {
+        ma_face_overlay_set_stage((ma_face_stage_t)pend.stage);
+        s_stage = ma_face_overlay_stage();
+        s_stage_pub = s_stage;
+    }
+    /* Off (once its fade is done) and Dot-only pause the eyes; Homie is sent away by homie_sync below */
+    const bool dark = ma_face_overlay_stage_pauses_face();
+    if (dark != s_face_paused) {
+        s_face_paused = dark;
+        ma_face_anim_pause(dark, now);
     }
     process_touch(now);
     if (changed) {
@@ -1243,6 +1315,9 @@ static void tick_cb(lv_timer_t *t)
         decor_update(&s_cur, st);
     }
     homie_sync(&s_cur, st, now);
+    if (pend.look && !s_homie_on && !s_face_paused && st == MA_FACE_IDLE) {
+        (void)ma_face_anim_look_up(); /* never with Homie, a turn, a ring or a dark screen; no sound, no caption */
+    }
     ma_face_homie_tick(now);
     if (s_blink_after && s_state == MA_FACE_IDLE) {
         s_blink_after = false;
