@@ -567,7 +567,11 @@ static void listener_task(void *arg)
         }
         const ma_wyo_admit_t verdict = ma_wyo_admit(live_count(), ma_wyo_peer_allowed(peer, local_ip()));
         if (verdict != MA_WYO_ADMIT_OK) {
-            BUMP(verdict == MA_WYO_ADMIT_PEER ? s_cnt.refused_peer : s_cnt.refused_full);
+            if (verdict == MA_WYO_ADMIT_PEER) {
+                BUMP(s_cnt.refused_peer);
+            } else {
+                BUMP(s_cnt.refused_full);
+            }
             close(fd);
             if (++refusals % 10 == 0) {
                 log_counters();
