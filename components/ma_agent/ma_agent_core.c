@@ -5,7 +5,9 @@
 
 /* The voice channel may use these capability groups and no others (D-14, SAFE-04). */
 #define HA_TOOLS_GROUP "cap_ha_tools"
-static const char *const k_voice_groups[] = {HA_TOOLS_GROUP, "cap_web_search"};
+/* D-12 (plan 04-17): cap_screen is the one native screen capability added to the voice channel; its spec has
+ * no style, position or code field, so it opens neither Lua nor skills nor free drawing. */
+static const char *const k_voice_groups[] = {HA_TOOLS_GROUP, "cap_web_search", MA_SCREEN_GROUP_ID};
 
 #define VOICE_PROMPT \
     "This is a spoken request through a voice assistant. Answer it directly in one to three short " \

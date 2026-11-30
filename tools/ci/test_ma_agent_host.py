@@ -136,14 +136,45 @@ class VoiceRequestTracer(HostCase):
             with self.subTest(args=args):
                 self.assertEqual(self.one("ready " + args), [want])
 
-    def test_the_voice_channel_allows_only_the_ha_tools_and_web_search(self):
-        for group in ("cap_ha_tools", "cap_web_search"):
+    def test_the_voice_channel_allows_only_the_ha_tools_web_search_and_the_screen(self):
+        for group in ("cap_ha_tools", "cap_web_search", "cap_screen"):
             self.assertEqual(self.one("auth voice 1 " + group), ["allow"], group)
         for group in ("cap_agent_mgr", "cap_files", "cap_system", "cap_scheduler", "cap_session_mgr", "cap_lua",
                       "cap_skill", "cap_skill_manage", "cap_mcp_client", "cap_im_ai_create", "cap_http_request",
                       "cap_something_new", "-"):
             self.assertEqual(self.one("auth voice 1 " + group), ["deny"], group)
         self.assertEqual(self.one("auth - 1 cap_files"), ["deny"])         # a voice request id on no channel
+
+    def test_voice_allows_cap_screen(self):
+        # D-12 (plan 04-17): the voice channel may draw an agent screen, on the channel or by request id alone
+        self.assertEqual(self.one("auth voice 1 cap_screen"), ["allow"])
+        self.assertEqual(self.one("auth - 1 cap_screen"), ["allow"])
+        self.assertEqual(self.one("auth voice 0 cap_screen"), ["allow"])
+        self.assertEqual(self.one("auth web 0 cap_screen"), ["allow"])      # web chat keeps it too
+        # the capability is a separate group: a near miss on voice is still denied
+        for group in ("cap_screens", "cap_screen_x", "screen_show", "cap_display", "cap_lua_display"):
+            self.assertEqual(self.one("auth voice 1 " + group), ["deny"], group)
+
+    def test_the_voice_allow_list_has_exactly_three_entries_and_cap_screen_comes_from_the_define(self):
+        code = code_of(AGENT / "ma_agent_core.c")
+        m = re.search(r"k_voice_groups\[\]\s*=\s*\{([^}]*)\}", code)
+        self.assertIsNotNone(m)
+        entries = [e.strip() for e in m.group(1).split(",") if e.strip()]
+        self.assertEqual(entries, ["HA_TOOLS_GROUP", '"cap_web_search"', "MA_SCREEN_GROUP_ID"])
+        header = code_of(AGENT / "include" / "ma_agent_core.h")
+        self.assertEqual(len(re.findall(r'#define\s+MA_SCREEN_GROUP_ID\s+"cap_screen"', header)), 1)
+        self.assertEqual(code.count('"cap_screen"'), 0)                     # one literal, in the header only
+
+    def test_the_hub_fills_the_screen_slot_only_for_a_shown_or_held_request_and_drops_a_late_one(self):
+        # plan 04-17: the turn-owned timing itself (held until the answer plays, box at playback end, press
+        # dismisses) is the arbiter's, host tested in test_ma_screen_host; this pins how the hub feeds it.
+        code = code_of(ROOT / "components" / "ma_voice" / "ma_voice_sat.c")
+        body = body_of(code, "ma_voice_sat_screen_request")
+        self.assertIn("ma_arb_screen_request(&s_arb, s_rq_owner, s_rq_spec.seconds", body)
+        fill = body.index("s_screen_spec = s_rq_spec")
+        self.assertLess(body.index("!= MA_ARB_SCREEN_BUSY"), fill)          # a BUSY verdict never fills the slot
+        self.assertLess(body.index("RQ_ABANDONED"), body.index("ma_arb_screen_request"))   # a late one returns first
+        self.assertIn("ma_voice_sat_turn_playback", code_of(ROOT / "components" / "ma_voice" / "ma_voice_service.c"))
 
     def test_off_the_voice_channel_everything_but_the_ha_tools_keeps_its_upstream_behaviour(self):
         self.assertEqual(self.one("auth web 0 cap_ha_tools"), ["deny"])
