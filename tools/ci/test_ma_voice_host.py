@@ -917,6 +917,13 @@ class GoldenRouting(VoiceBase):
             self.assertEqual((v["tools"], v["first"], v["last"]), (e["view"]["tools"], e["view"]["first"], e["view"]["last"]))
         return r, post
 
+    def test_press_turns_of_the_corpus_are_origin_press_and_never_answer(self):
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                r = self.play(case)
+                self.assertEqual(r.where("SEND_ANSWER"), [])
+                self.assertTrue(all(r.view(a)["origin"] == "press" and not r.view(a)["prompt"] for a in r.where("VIEW")))
+
     def test_every_golden_case(self):
         for case in self.cases():
             with self.subTest(case["name"]):
@@ -1080,6 +1087,81 @@ class QuestionEnds(VoiceBase):
                 self.assertEqual(r.kinds()[-2:], ["SEND_ANSWER()", "VIEW(idle)"])
                 if name in ("tts run error", "prompt reply timeout", "prompt playback failed", "hub busy"):
                     self.assertEqual(r.where("OPEN_CAPTURE"), [])  # the mic never opened for a prompt that failed
+
+QUESTION_SCRIPTS = {
+    "answered": Q_ANSWERED,
+    "silent": Q_SILENT,
+    "muted": "link 1 0\nmute 1 5\n" + Q_PROMPT_DONE.split("\n", 1)[1],
+    "tap during the prompt": Q_PLAYING + "tap 1000\n",
+    "press during the prompt": Q_PLAYING + "press 1000\n",
+    "press before the prompt url": Q_ASK + "press 100\n",
+    "press while listening": Q_LISTENING + "press 2800\n",
+    "tap while listening": Q_LISTENING + "tap 2800\n",
+    "mute while listening": Q_LISTENING + "mute 1 2800\n",
+    "tts run error": Q_ASK + "event RUN_ERROR 100 -\n",
+    "prompt tts reply timeout": Q_ASK + "tick 20000\n",
+    "prompt playback failure": Q_PLAYING + "event PLAYBACK_FAILED 500\n",
+    "link loss while listening": Q_LISTENING + "link 0 3000\n",
+    "link loss during the prompt": Q_PLAYING + "link 0 1000\n",
+    "run start timeout": Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\ntick 7500\n",
+    "listening cap then no transcript": Q_LISTENING + "tick 22700\ntick 42700\n",
+    "no transcript run end": Q_LISTENING + "event VAD_END 3000\nevent RUN_END 3100\n",
+    "no transcript reply timeout": Q_LISTENING + "event VAD_END 3000\ntick 23000\n",
+    "hub busy": Q_PROMPT_DONE + "event BUSY 2450\n",
+}
+
+
+class QuestionInvariant(VoiceBase):
+    def test_question_one_answer_invariant(self):
+        for name, script in QUESTION_SCRIPTS.items():
+            with self.subTest(name):
+                r = self.run_script(script + "inturn\n")
+                answers = r.where("SEND_ANSWER")
+                self.assertEqual(len(answers), 1, "exactly one answer")
+                kinds = r.kinds()
+                # the answer is the last action before the idle view that ends the turn
+                self.assertEqual(kinds[-1], "VIEW(idle)")
+                self.assertEqual(kinds[-2].split("(")[0], "SEND_ANSWER")
+                for kind in ROUTING_KINDS:
+                    self.assertEqual(r.where(kind), [], kind)
+                self.assertEqual(len(r.where("SEND_RUN_TTS")), 1, "only the prompt is ever spoken")
+                self.assertEqual(len(r.malat), 1)
+                start = next(i for i, a in enumerate(r.acts) if a[2] == "SEND_RUN_TTS")
+                views = [r.view(a) for a in r.acts[start - 1:] if a[2] == "VIEW"]  # the view that opens the turn
+                self.assertTrue(all(v["origin"] == "question" for v in views))
+                self.assertEqual(r.inturn[-1], 0)
+                # nothing but the answered path carries a transcript
+                if name != "answered":
+                    self.assertEqual(answers[0][3], '""')
+
+    def test_the_mic_never_opens_before_the_prompt_is_done_or_when_muted(self):
+        for name, script in QUESTION_SCRIPTS.items():
+            with self.subTest(name):
+                r = self.run_script(script)
+                for a in r.where("OPEN_CAPTURE"):
+                    self.assertGreaterEqual(a[0], 2400, "capture before the prompt's PLAYBACK_DONE")
+                if name in ("muted", "tts run error", "prompt tts reply timeout", "prompt playback failure",
+                            "press before the prompt url", "tap during the prompt", "press during the prompt",
+                            "link loss during the prompt"):
+                    self.assertEqual(r.where("OPEN_CAPTURE"), [])
+                    self.assertEqual(r.cnt["opens"], 0)
+
+    def test_in_turn_is_false_again_right_after_a_failed_question_and_after_the_error_hold(self):
+        r = self.run_script(Q_ASK + "event RUN_ERROR 100 -\ninturn\ntick 5100\ninturn\n")
+        self.assertEqual(r.inturn, [0, 1, 0, 0])  # before ask, after ask, after the failure, after 5 s
+        self.assertEqual(r.view(r.where("VIEW")[-1])["err"], "pipeline_error")
+
+    def test_press_turns_are_origin_press_and_never_send_an_answer(self):
+        r = self.run_script(HAPPY + "inturn\n")
+        self.assertEqual(r.where("SEND_ANSWER"), [])
+        self.assertTrue(all(r.view(a)["origin"] == "press" and not r.view(a)["prompt"] for a in r.where("VIEW")))
+        self.assertEqual(r.inturn, [0])
+
+    def test_after_a_question_the_next_views_belong_to_no_question(self):
+        r = self.run_script(Q_ANSWERED + "mute 1 4000\npress 4100\n")
+        views = [r.view(a) for a in r.acts if a[0] >= 4000 and a[2] == "VIEW"]
+        self.assertTrue(views and all(v["origin"] == "press" for v in views))
+        self.assertEqual(len(r.where("SEND_ANSWER")), 1)
 
 
 class SourceRules(unittest.TestCase):
