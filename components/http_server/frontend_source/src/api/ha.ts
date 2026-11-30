@@ -10,6 +10,23 @@ export type HaBrain = 'auto' | 'claw' | 'ha' | 'off';
 
 export type HaAgent = { id: string; name: string };
 
+/* Presence (plan 04-06 wire values): off, always on, or on only while Home Assistant says so. */
+export type HaPresenceMode = 'off' | 'on' | 'ha';
+
+/* What the device reports about the camera; read-only. */
+export type HaPresenceState = 'off' | 'wait' | 'clear' | 'occupied' | 'nocam' | 'error';
+
+export type HaSatelliteState = 'off' | 'waiting' | 'added';
+
+/* Allowed values, the same sets the device accepts (ma_ha_cfg.h). 0 means never. */
+export const PRESENCE_CLEAR_S = [30, 60, 120, 300, 600] as const;
+export const SCREEN_DIM_S = [30, 60, 120, 300, 600, 0] as const;
+export const SCREEN_OFF_S = [300, 600, 1800, 3600, 0] as const;
+export const PRESENCE_CLEAR_DEFAULT_S = 120;
+export const SCREEN_DIM_DEFAULT_S = 120;
+export const SCREEN_OFF_DEFAULT_S = 600;
+export const PRESENCE_OCC_DEFAULT = 'input_boolean.mosaico_occupied';
+
 /* Two saved addresses and one token bound to both. `active` is the address the device uses. */
 export type HaSettings = {
   url_local: string;
@@ -27,6 +44,19 @@ export type HaSettings = {
   /* Presence and provider of the LLM key only; the key itself is never served. */
   llm_key_set: boolean;
   llm_provider: string;
+  presence_mode: HaPresenceMode;
+  presence_clear_s: number;
+  presence_occupied_entity: string;
+  presence_control_entity: string;
+  /* Typed for the wire only: the pause strategy is never shown, edited or sent by the page. */
+  presence_pause?: 'stop' | 'hold';
+  presence_state: HaPresenceState;
+  screen_dim_s: number;
+  screen_off_s: number;
+  satellite_state: HaSatelliteState;
+  satellite_entity: string;
+  /* The assist_satellite entity the device found by itself; empty when none yet. */
+  satellite_discovered: string;
 };
 
 export type HaPatch = {
@@ -42,6 +72,13 @@ export type HaPatch = {
   allow_alarm?: boolean;
   allow_covers?: boolean;
   allow_scripts?: boolean;
+  presence_mode?: HaPresenceMode;
+  presence_clear_s?: number;
+  presence_occupied_entity?: string;
+  presence_control_entity?: string;
+  screen_dim_s?: number;
+  screen_off_s?: number;
+  satellite_entity?: string;
 };
 
 export type HaPipeline = { id: string; name: string };
@@ -64,6 +101,25 @@ export type HaTestResult = {
 
 function brainOf(value: unknown): HaBrain {
   return value === 'claw' || value === 'ha' || value === 'off' ? value : 'auto';
+}
+
+function presenceModeOf(value: unknown): HaPresenceMode {
+  return value === 'on' || value === 'ha' ? value : 'off';
+}
+
+function presenceStateOf(value: unknown): HaPresenceState {
+  return value === 'wait' || value === 'clear' || value === 'occupied' || value === 'nocam' || value === 'error'
+    ? value
+    : 'off';
+}
+
+function satelliteStateOf(value: unknown): HaSatelliteState {
+  return value === 'waiting' || value === 'added' ? value : 'off';
+}
+
+/* A number from the device when it is one of the allowed values, else the default. */
+function pick(value: unknown, allowed: readonly number[], fallback: number): number {
+  return typeof value === 'number' && allowed.includes(value) ? value : fallback;
 }
 
 async function errorFrom(response: Response, fallback: string): Promise<Error> {
@@ -105,6 +161,20 @@ export async function fetchHa(): Promise<HaSettings> {
     allow_scripts: data.allow_scripts === true,
     llm_key_set: data.llm_key_set === true,
     llm_provider: typeof data.llm_provider === 'string' ? data.llm_provider : '',
+    presence_mode: presenceModeOf(data.presence_mode),
+    presence_clear_s: pick(data.presence_clear_s, PRESENCE_CLEAR_S, PRESENCE_CLEAR_DEFAULT_S),
+    presence_occupied_entity:
+      typeof data.presence_occupied_entity === 'string' ? data.presence_occupied_entity : '',
+    presence_control_entity:
+      typeof data.presence_control_entity === 'string' ? data.presence_control_entity : '',
+    presence_pause: data.presence_pause === 'hold' ? 'hold' : 'stop',
+    presence_state: presenceStateOf(data.presence_state),
+    screen_dim_s: pick(data.screen_dim_s, SCREEN_DIM_S, SCREEN_DIM_DEFAULT_S),
+    screen_off_s: pick(data.screen_off_s, SCREEN_OFF_S, SCREEN_OFF_DEFAULT_S),
+    satellite_state: satelliteStateOf(data.satellite_state),
+    satellite_entity: typeof data.satellite_entity === 'string' ? data.satellite_entity : '',
+    satellite_discovered:
+      typeof data.satellite_discovered === 'string' ? data.satellite_discovered : '',
   };
 }
 

@@ -1,6 +1,13 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import {
+  PRESENCE_CLEAR_DEFAULT_S,
+  PRESENCE_CLEAR_S,
+  PRESENCE_OCC_DEFAULT,
+  SCREEN_DIM_DEFAULT_S,
+  SCREEN_DIM_S,
+  SCREEN_OFF_DEFAULT_S,
+  SCREEN_OFF_S,
   fetchHa,
   fetchHaTest,
   saveHa,
@@ -9,6 +16,8 @@ import {
   type HaBrain,
   type HaPatch,
   type HaPipeline,
+  type HaPresenceMode,
+  type HaPresenceState,
   type HaSensitivity,
   type HaSlot,
   type HaSettings,
@@ -22,6 +31,7 @@ import { Button } from '../components/ui/Button';
 import { SavePanel } from '../components/ui/SavePanel';
 import { Banner } from '../components/ui/Banner';
 import { Switch } from '../components/ui/Switch';
+import { Modal } from '../components/ui/Modal';
 import { t } from '../i18n';
 import type { Dict } from '../i18n/en';
 import { useDirtyTracker } from '../state/dirty';
@@ -40,6 +50,13 @@ type HaForm = {
   allow_alarm: boolean;
   allow_covers: boolean;
   allow_scripts: boolean;
+  presence_mode: HaPresenceMode;
+  presence_clear_s: number;
+  presence_occupied_entity: string;
+  presence_control_entity: string;
+  screen_dim_s: number;
+  screen_off_s: number;
+  satellite_entity: string;
 };
 
 const POLL_MS = 500;
@@ -91,6 +108,60 @@ function sameOrigin(a: string, b: string): boolean {
   }
 }
 
+/* Presence status chip: the device-reported state to its copy key. */
+const PRESENCE_STATUS_KEYS: Record<HaPresenceState, keyof Dict> = {
+  off: 'haPresenceStOff',
+  clear: 'haPresenceStClear',
+  occupied: 'haPresenceStOcc',
+  wait: 'haPresenceStWait',
+  nocam: 'haPresenceStNoCam',
+  error: 'haPresenceStErr',
+};
+
+const PRESENCE_CLEAR_KEYS: Record<number, keyof Dict> = {
+  30: 'haPresenceClear30',
+  60: 'haPresenceClear60',
+  120: 'haPresenceClear120',
+  300: 'haPresenceClear300',
+  600: 'haPresenceClear600',
+};
+
+/* Screen times in seconds to their copy; 0 is never. */
+const SCREEN_TIME_KEYS: Record<number, keyof Dict> = {
+  0: 'haScreenNever',
+  30: 'haScreenSec30',
+  60: 'haScreenMin1',
+  120: 'haScreenMin2',
+  300: 'haScreenMin5',
+  600: 'haScreenMin10',
+  1800: 'haScreenMin30',
+  3600: 'haScreenHour1',
+};
+
+/* The device's entity-id rule (ma_ha_entity_id_valid): lowercase domain, a dot, an object id,
+ * under 128 characters. An empty field is allowed: it means "not set". */
+const ENTITY_RE = /^[a-z_]+\.[a-z0-9_]+$/;
+const OCC_DOMAINS = ['input_boolean'];
+const CTL_DOMAINS = ['input_boolean', 'switch'];
+const SAT_DOMAINS = ['assist_satellite'];
+
+function entityBad(raw: string, domains: string[]): boolean {
+  const id = raw.trim();
+  if (id === '') return false;
+  if (id.length >= 128 || !ENTITY_RE.test(id)) return true;
+  return !domains.includes(id.slice(0, id.indexOf('.')));
+}
+
+/* Off must be later than Dim unless either is never (D-18, ma_ha_screen_times_ok). */
+function offAllowed(dim: number, off: number): boolean {
+  return dim === 0 || off === 0 || off > dim;
+}
+
+/* The next later Off option after a Dim change, or never (0). */
+function nextOff(dim: number): number {
+  return SCREEN_OFF_S.find((v) => v !== 0 && v > dim) ?? 0;
+}
+
 type TestBanner = { kind: 'success' | 'warning' | 'error'; message: string };
 
 const BLANK: HaSettings = {
@@ -108,6 +179,16 @@ const BLANK: HaSettings = {
   allow_scripts: false,
   llm_key_set: false,
   llm_provider: '',
+  presence_mode: 'off',
+  presence_clear_s: PRESENCE_CLEAR_DEFAULT_S,
+  presence_occupied_entity: PRESENCE_OCC_DEFAULT,
+  presence_control_entity: '',
+  presence_state: 'off',
+  screen_dim_s: SCREEN_DIM_DEFAULT_S,
+  screen_off_s: SCREEN_OFF_DEFAULT_S,
+  satellite_state: 'off',
+  satellite_entity: '',
+  satellite_discovered: '',
 };
 
 /* The brain select holds one string: a plain brain name, or ha:<agent id> for a listed agent. */
@@ -128,12 +209,23 @@ export const HaPage: Component = () => {
     allow_alarm: false,
     allow_covers: false,
     allow_scripts: false,
+    presence_mode: 'off',
+    presence_clear_s: PRESENCE_CLEAR_DEFAULT_S,
+    presence_occupied_entity: PRESENCE_OCC_DEFAULT,
+    presence_control_entity: '',
+    screen_dim_s: SCREEN_DIM_DEFAULT_S,
+    screen_off_s: SCREEN_OFF_DEFAULT_S,
+    satellite_entity: '',
   });
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   // Which address Test connection tests: the one last edited or selected.
   const [testTarget, setTestTarget] = createSignal<HaSlot>('local');
+
+  // Mode picked in the select while still Off, waiting for the consent dialog (D-19).
+  const [consentOpen, setConsentOpen] = createSignal(false);
+  const [pendingMode, setPendingMode] = createSignal<HaPresenceMode>('on');
 
   const applyBase = (settings: HaSettings) => {
     setBase(settings);
@@ -151,7 +243,15 @@ export const HaPage: Component = () => {
       allow_alarm: settings.allow_alarm,
       allow_covers: settings.allow_covers,
       allow_scripts: settings.allow_scripts,
+      presence_mode: settings.presence_mode,
+      presence_clear_s: settings.presence_clear_s,
+      presence_occupied_entity: settings.presence_occupied_entity,
+      presence_control_entity: settings.presence_control_entity,
+      screen_dim_s: settings.screen_dim_s,
+      screen_off_s: settings.screen_off_s,
+      satellite_entity: settings.satellite_entity,
     });
+    setConsentOpen(false);
   };
 
   const load = async () => {
@@ -182,6 +282,24 @@ export const HaPage: Component = () => {
     form.pipeline !== base().pipeline ||
     form.sensitivity !== base().sensitivity;
 
+  // Fields shown only in some modes count only while shown, so Save never silently drops a change.
+  const presOn = () => form.presence_mode !== 'off';
+  const presHa = () => form.presence_mode === 'ha';
+  const presenceDirty = () =>
+    form.presence_mode !== base().presence_mode ||
+    (presOn() &&
+      (form.presence_clear_s !== base().presence_clear_s ||
+        form.presence_occupied_entity.trim() !== base().presence_occupied_entity)) ||
+    (presHa() && form.presence_control_entity.trim() !== base().presence_control_entity);
+  const screenDirty = () =>
+    form.screen_dim_s !== base().screen_dim_s || form.screen_off_s !== base().screen_off_s;
+  const satDirty = () => form.satellite_entity.trim() !== base().satellite_entity;
+  // A visible field with a bad entity id blocks Save until fixed.
+  const occBad = () => presOn() && entityBad(form.presence_occupied_entity, OCC_DOMAINS);
+  const ctlBad = () => presHa() && entityBad(form.presence_control_entity, CTL_DOMAINS);
+  const satBad = () => entityBad(form.satellite_entity, SAT_DOMAINS);
+  const anyEntityBad = () => occBad() || ctlBad() || satBad();
+
   const dirty = createMemo(
     () =>
       form.url_local !== base().url_local ||
@@ -194,7 +312,10 @@ export const HaPage: Component = () => {
       form.allow_locks !== base().allow_locks ||
       form.allow_alarm !== base().allow_alarm ||
       form.allow_covers !== base().allow_covers ||
-      form.allow_scripts !== base().allow_scripts,
+      form.allow_scripts !== base().allow_scripts ||
+      presenceDirty() ||
+      screenDirty() ||
+      satDirty(),
   );
   useDirtyTracker('ha', dirty);
 
@@ -235,6 +356,20 @@ export const HaPage: Component = () => {
     if (form.allow_alarm !== base().allow_alarm) patch.allow_alarm = form.allow_alarm;
     if (form.allow_covers !== base().allow_covers) patch.allow_covers = form.allow_covers;
     if (form.allow_scripts !== base().allow_scripts) patch.allow_scripts = form.allow_scripts;
+    if (anyEntityBad()) return;
+    if (form.presence_mode !== base().presence_mode) patch.presence_mode = form.presence_mode;
+    if (presOn() && form.presence_clear_s !== base().presence_clear_s) {
+      patch.presence_clear_s = form.presence_clear_s;
+    }
+    if (presOn() && form.presence_occupied_entity.trim() !== base().presence_occupied_entity) {
+      patch.presence_occupied_entity = form.presence_occupied_entity.trim();
+    }
+    if (presHa() && form.presence_control_entity.trim() !== base().presence_control_entity) {
+      patch.presence_control_entity = form.presence_control_entity.trim();
+    }
+    if (form.screen_dim_s !== base().screen_dim_s) patch.screen_dim_s = form.screen_dim_s;
+    if (form.screen_off_s !== base().screen_off_s) patch.screen_off_s = form.screen_off_s;
+    if (satDirty()) patch.satellite_entity = form.satellite_entity.trim();
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
     setError(null);
@@ -410,6 +545,59 @@ export const HaPage: Component = () => {
     }
     setForm('brain', value === 'claw' || value === 'off' ? value : 'auto');
   };
+
+  /* Presence mode (D-19): leaving Off always asks first. Cancel keeps the select on its value. */
+  const handlePresenceMode = (select: HTMLSelectElement) => {
+    const next: HaPresenceMode =
+      select.value === 'on' || select.value === 'ha' ? select.value : 'off';
+    if (form.presence_mode === 'off' && next !== 'off') {
+      select.value = form.presence_mode; // stays Off until the user agrees
+      setPendingMode(next);
+      setConsentOpen(true);
+      return;
+    }
+    setForm('presence_mode', next);
+  };
+  const consentYes = () => {
+    setForm('presence_mode', pendingMode());
+    setConsentOpen(false);
+  };
+  const presenceHint = () => {
+    switch (form.presence_mode) {
+      case 'on':
+        return t('haPresenceOnHint') as string;
+      case 'ha':
+        return t('haPresenceHaHint') as string;
+      default:
+        return t('haPresenceOffHint') as string;
+    }
+  };
+  const noCtlWarn = () => !loading() && presHa() && form.presence_control_entity.trim() === '';
+  const entityErr = (bad: boolean) => (bad ? (t('haPresenceEntityBad') as string) : undefined);
+
+  /* Screen times (D-18): changing Dim past Off moves Off to the next later option. */
+  const handleDim = (value: string) => {
+    const dim = Number(value);
+    setForm('screen_dim_s', dim);
+    if (!offAllowed(dim, form.screen_off_s)) setForm('screen_off_s', nextOff(dim));
+  };
+  const timeLabel = (map: Record<number, keyof Dict>, v: number) =>
+    t(map[v] ?? 'haScreenNever') as string;
+
+  const satStatusKey = (): keyof Dict => {
+    switch (base().satellite_state) {
+      case 'added':
+        return 'haSatAdded';
+      case 'waiting':
+        return 'haSatWaiting';
+      default:
+        return 'haSatOff';
+    }
+  };
+  const satEntityHint = () =>
+    base().satellite_discovered !== ''
+      ? fill(t('haSatFound') as string, { id: base().satellite_discovered })
+      : (t('haSatEntityHint') as string);
 
   const notConfigured = () =>
     !loading() && base().url_local === '' && base().url_remote === '' && !base().token_set;
@@ -667,7 +855,141 @@ export const HaPage: Component = () => {
             </Show>
           </div>
         </StaticConfigBlock>
+        <StaticConfigBlock title={t('haPresenceBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <SelectInput
+              label={t('haPresenceMode')}
+              hint={presenceHint()}
+              value={form.presence_mode}
+              disabled={loading()}
+              onChange={(event) => handlePresenceMode(event.currentTarget)}
+            >
+              <option value="off">{t('haPresenceOff')}</option>
+              <option value="on">{t('haPresenceOn')}</option>
+              <option value="ha">{t('haPresenceHa')}</option>
+            </SelectInput>
+            <Show when={presOn()}>
+              <Banner kind="info" message={t('haPresencePrivacy') as string} />
+              <SelectInput
+                label={t('haPresenceClear')}
+                hint={t('haPresenceClearHint')}
+                value={String(form.presence_clear_s)}
+                disabled={loading()}
+                onChange={(event) => setForm('presence_clear_s', Number(event.currentTarget.value))}
+              >
+                <For each={PRESENCE_CLEAR_S}>
+                  {(v) => <option value={String(v)}>{timeLabel(PRESENCE_CLEAR_KEYS, v)}</option>}
+                </For>
+              </SelectInput>
+              <TextInput
+                label={t('haPresenceOccEntity')}
+                hint={t('haPresenceOccHint')}
+                error={entityErr(occBad())}
+                placeholder={PRESENCE_OCC_DEFAULT}
+                inputClass="overflow-x-auto text-ellipsis"
+                value={form.presence_occupied_entity}
+                disabled={loading()}
+                onInput={(event) => setForm('presence_occupied_entity', event.currentTarget.value)}
+              />
+            </Show>
+            <Show when={presHa()}>
+              <TextInput
+                label={t('haPresenceCtlEntity')}
+                hint={t('haPresenceCtlHint')}
+                error={entityErr(ctlBad())}
+                placeholder="input_boolean.mosaico_camera"
+                inputClass="overflow-x-auto text-ellipsis"
+                value={form.presence_control_entity}
+                disabled={loading()}
+                onInput={(event) => setForm('presence_control_entity', event.currentTarget.value)}
+              />
+              <Show when={noCtlWarn()}>
+                <Banner kind="warning" message={t('haPresenceNoCtl') as string} />
+              </Show>
+            </Show>
+            <Show when={!loading()}>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[0.8rem] font-medium text-[var(--color-text-secondary)]">
+                  {t('haPresenceStatus')}
+                </span>
+                <span class="rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] px-2 py-0.5 text-[0.8rem] text-[var(--color-text-primary)]">
+                  {t(PRESENCE_STATUS_KEYS[base().presence_state] ?? 'haPresenceStOff')}
+                </span>
+              </div>
+            </Show>
+          </div>
+        </StaticConfigBlock>
+        <StaticConfigBlock title={t('haScreenBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <SelectInput
+              label={t('haScreenDim')}
+              hint={t('haScreenDimHint')}
+              value={String(form.screen_dim_s)}
+              disabled={loading()}
+              onChange={(event) => handleDim(event.currentTarget.value)}
+            >
+              <For each={SCREEN_DIM_S}>
+                {(v) => <option value={String(v)}>{timeLabel(SCREEN_TIME_KEYS, v)}</option>}
+              </For>
+            </SelectInput>
+            <SelectInput
+              label={t('haScreenOff')}
+              hint={t('haScreenOffHint')}
+              value={String(form.screen_off_s)}
+              disabled={loading()}
+              onChange={(event) => setForm('screen_off_s', Number(event.currentTarget.value))}
+            >
+              <For each={SCREEN_OFF_S}>
+                {(v) => (
+                  <option value={String(v)} disabled={!offAllowed(form.screen_dim_s, v)}>
+                    {timeLabel(SCREEN_TIME_KEYS, v)}
+                  </option>
+                )}
+              </For>
+            </SelectInput>
+          </div>
+        </StaticConfigBlock>
+        <StaticConfigBlock title={t('haSatBlock') as string}>
+          <div class="grid gap-3 pt-2">
+            <Show when={!loading()}>
+              <p class="m-0 text-[0.85rem] font-medium text-[var(--color-text-primary)]">
+                {t(satStatusKey())}
+              </p>
+            </Show>
+            <p class="m-0 text-[0.8rem] text-[var(--color-text-secondary)]">{t('haSatHint')}</p>
+            <TextInput
+              label={t('haSatEntity')}
+              hint={satEntityHint()}
+              error={entityErr(satBad())}
+              placeholder="assist_satellite.mosaico"
+              inputClass="overflow-x-auto text-ellipsis"
+              value={form.satellite_entity}
+              disabled={loading()}
+              onInput={(event) => setForm('satellite_entity', event.currentTarget.value)}
+            />
+          </div>
+        </StaticConfigBlock>
       </div>
+      <Modal
+        open={consentOpen()}
+        onClose={() => setConsentOpen(false)}
+        title={t('haPresenceModalTitle')}
+        widthClass="w-full max-w-md"
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setConsentOpen(false)}>
+              {t('haPresenceModalCancel')}
+            </Button>
+            <Button variant="primary" onClick={consentYes}>
+              {t('haPresenceModalOk')}
+            </Button>
+          </>
+        }
+      >
+        <p class="m-0 px-5 pb-4 text-[0.85rem] leading-relaxed text-[var(--color-text-secondary)]">
+          {t('haPresenceModalBody')}
+        </p>
+      </Modal>
       <SavePanel
         dirty={dirty()}
         saving={saving()}
@@ -675,6 +997,8 @@ export const HaPage: Component = () => {
         onDiscard={discard}
         note={connectionDirty() ? (t('haSaveNote') as string) : undefined}
         saveLabel={t('haSaveBtn') as string}
+        discardLabel={t('haDiscardBtn') as string}
+        saveDisabled={anyEntityBad()}
       />
     </TabShell>
   );
