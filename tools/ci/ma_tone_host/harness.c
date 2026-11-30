@@ -4,7 +4,7 @@
  *   harness samples ID RATE        prints ma_tone_samples
  *   harness render ID RATE CAP     renders into a CAP-sample buffer between canaries and prints
  *                                  "ret=<n> canary=<ok|broken>" then the n samples, space separated
- * ID is 0 listen, 1 end, 2 error. Test data only.
+ * ID is 0 listen, 1 end, 2 error, 3 timer. Test data only.
  */
 #include <stdio.h>
 #include <stdlib.h>

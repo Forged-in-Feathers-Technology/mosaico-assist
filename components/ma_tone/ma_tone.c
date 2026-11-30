@@ -17,6 +17,8 @@ typedef struct {
 static const note_t k_listen[] = {{523, 70, 0}, {784, 90, 0}};
 static const note_t k_end[] = {{784, 60, 0}, {523, 80, 0}};
 static const note_t k_error[] = {{330, 240, 1}};
+/* hz 0 is a silent gap */
+static const note_t k_timer[] = {{880, 120, 0}, {0, 80, 0}, {880, 120, 0}, {0, 80, 0}, {880, 120, 0}};
 
 static const note_t *notes_for(ma_tone_id_t id, size_t *count)
 {
@@ -30,6 +32,9 @@ static const note_t *notes_for(ma_tone_id_t id, size_t *count)
     case MA_TONE_ERROR:
         *count = sizeof k_error / sizeof k_error[0];
         return k_error;
+    case MA_TONE_TIMER:
+        *count = sizeof k_timer / sizeof k_timer[0];
+        return k_timer;
     }
     *count = 0;
     return NULL;
@@ -62,6 +67,12 @@ static int16_t to_s16(float v)
 static void render_note(int16_t *out, const note_t *nt, uint32_t rate)
 {
     const size_t n = note_samples(nt, rate);
+    if (nt->hz == 0) {
+        for (size_t i = 0; i < n; i++) {
+            out[i] = 0;
+        }
+        return;
+    }
     const float attack = (float)((uint64_t)ATTACK_MS * rate / 1000u);
     const float release = (float)((uint64_t)RELEASE_MS * rate / 1000u);
     for (size_t i = 0; i < n; i++) {
