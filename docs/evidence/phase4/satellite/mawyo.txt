@@ -1,0 +1,14 @@
+# MAWYO lines, plan 04-16 bench (scrubbed). legH = bundle p4-17-cap; bench2 = bundle p4-16-fix.
+## legH
+I (7610) ma_wyoming: mdns ready=1 err=0
+I (7651) ma_wyoming: advertise err=0
+## bench2
+I (7605) ma_wyoming: mdns ready=1 err=0
+I (7642) ma_wyoming: advertise err=0
+I (65956) ma_wyoming: MAWYO accepts=4 refused_peer=0 refused_full=0 conns=4 announces=0 dropped_samples=0 dropped_announcements=0 timers=0 unknown=0
+I (125956) ma_wyoming: MAWYO accepts=6 refused_peer=0 refused_full=0 conns=6 announces=0 dropped_samples=0 dropped_announcements=0 timers=2 unknown=0
+I (185894) ma_wyoming: MAWYO accepts=8 refused_peer=0 refused_full=0 conns=8 announces=0 dropped_samples=0 dropped_announcements=0 timers=3 unknown=0
+I (245980) ma_wyoming: MAWYO accepts=10 refused_peer=0 refused_full=0 conns=10 announces=0 dropped_samples=0 dropped_announcements=0 timers=3 unknown=0
+I (305971) ma_wyoming: MAWYO accepts=12 refused_peer=0 refused_full=0 conns=12 announces=0 dropped_samples=0 dropped_announcements=0 timers=3 unknown=0
+I (7587) ma_wyoming: mdns ready=1 err=0
+I (7621) ma_wyoming: advertise err=0
