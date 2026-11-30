@@ -104,5 +104,70 @@ class SourceCases(unittest.TestCase):
         self.assertNotIn("PASS", out)
 
 
+import test_check_no_audio_egress as aud  # noqa: E402  (synthetic capture builders)
+
+
+def capture_run(packets, extra=(), quiet=None):
+    """Judge a synthetic capture. Returns (exit code, stdout, json report)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cap, out = os.path.join(tmp, "cap.pcap"), os.path.join(tmp, "report.json")
+        with open(cap, "wb") as handle:
+            handle.write(aud.pcap_file(packets))
+        argv = [cap, "--device-ip", aud.DEV, "--json-out", out] + list(extra)
+        if quiet is not None:
+            qpath = os.path.join(tmp, "quiet.txt")
+            with open(qpath, "w", encoding="utf-8") as handle:
+                handle.write(quiet)
+            argv += ["--quiet-turns", qpath]
+        code, stdout, _ = run(argv)
+        report = None
+        if os.path.exists(out):
+            with open(out, encoding="utf-8") as handle:
+                report = json.load(handle)
+        return code, stdout, report
+
+
+def presence_packets(with_ha=True, burst_at=None):
+    """Five minutes of presence traffic: the HA WebSocket with small text frames, plus DNS."""
+    packets = list(aud.span())
+    if with_ha:
+        packets += aud.ws_session(aud.idle_frames(300))
+    packets.append((aud.BASE + 5, aud.udp_ip(aud.DEV, "192.0.2.1", 5353, 53, b"\x00" * 40)))
+    if burst_at is not None:
+        # One 20 KB upstream burst inside a single second, to an HTTPS host
+        more, _ = aud.upstream("tcp", "198.51.100.7", 41000, 443, aud.BASE + burst_at, 1, 20000,
+                               chunk=4000)
+        packets += [(aud.BASE + burst_at - 0.1,
+                     aud.tcp_ip(aud.DEV, "198.51.100.7", 41000, 443, 1999, flags=0x02))] + more
+    return packets
+
+
+HA_FLAGS = ["--require-ha-flow"]
+
+
+class CaptureCases(unittest.TestCase):
+    def test_presence_traffic_with_the_ha_flow_passes(self):
+        code, out, report = capture_run(presence_packets(), HA_FLAGS)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertIn("ha-ws", [f["class"] for f in report["flows"]])
+        self.assertNotRegex(json.dumps(report), r"([0-9]{1,3}\.){3}[0-9]{1,3}")
+
+    def test_one_20kb_burst_fails_and_names_the_flow_class(self):
+        code, out, report = capture_run(presence_packets(burst_at=100), HA_FLAGS)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(report["reasons"], ["upstream-burst:unclassified"])
+
+    def test_capture_without_the_ha_flow_is_incomplete(self):
+        code, out, report = capture_run(presence_packets(with_ha=False), HA_FLAGS)
+        self.assertEqual(code, 3, out)
+        self.assertEqual(report["reasons"], ["no-ha-ws-flow"])
+
+    def test_burst_inside_a_marked_voice_turn_is_not_counted(self):
+        code, out, report = capture_run(presence_packets(burst_at=100), HA_FLAGS, quiet="# turn\n98 104\n")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["quiet_windows"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

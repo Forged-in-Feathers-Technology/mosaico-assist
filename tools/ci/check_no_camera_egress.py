@@ -32,9 +32,31 @@
 
   check_no_camera_egress.py --source [--root DIR]
 
+capture leg (SC4, RESEARCH Validation Architecture)
+
+  The user captures the device's traffic while presence runs (and, with --quiet-turns, marks the
+  voice turns, which legitimately send audio). The reader, flow table and HA-flow requirement
+  are those of check_no_audio_egress.py. Per device-originated flow, upstream payload bytes are
+  counted per whole second; a second that holds more than 4,096 bytes on any flow (a raw or JPEG
+  frame is tens of KB, the presence traffic is a few small WebSocket text frames) fails the
+  verdict with reason upstream-burst:<flow class>. Seconds that overlap a window of the
+  --quiet-turns file (one `start_s end_s` per line, `#` comments; values under 1e9 count from the
+  first packet, larger values are epoch seconds) are not counted. With --require-ha-flow a
+  capture with no device flow of class ha-ws is INCOMPLETE (no-ha-ws-flow), as is a capture
+  shorter than --min-seconds (120). A FAIL outranks INCOMPLETE. The report holds no address.
+
+  check_no_camera_egress.py CAPTURE --device-ip ADDR [--ha-port 8123] [--min-seconds 120]
+                            [--require-ha-flow] [--quiet-turns FILE] [--json-out FILE]
+
+  Exit codes: 0 PASS, 1 FAIL, 2 the file cannot be read or is not a usable capture,
+  3 INCOMPLETE, 64 bad command line.
+
 Standard library only.
 """
 import argparse
+import ipaddress
+import json
+import math
 import os
 import re
 import sys
@@ -42,9 +64,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import check_no_audio_egress as ea  # noqa: E402  (pcap reader, flow table, classes)
 import check_token_callers as ctc  # noqa: E402  (its C comment and literal stripper)
 
 EXIT_PASS, EXIT_FAIL, EXIT_INCOMPLETE_TREE, EXIT_USAGE = 0, 1, 2, 64
+EXIT_BAD, EXIT_INCOMPLETE = 2, 3
+
+# SC4 capture leg: upstream payload bytes per second per flow that count as a camera frame.
+# A planner threshold (assumption frame-bin).
+FRAME_BYTES_PER_S = 4096
 
 PRESENCE_DIR = "components/ma_presence"
 AGENT_DIRS = ("components/ma_agent", "components/ma_ha_tools")
@@ -220,6 +248,106 @@ def run_source(root):
     return EXIT_PASS
 
 
+# ---------------------------------------------------------------------------------------
+# Capture leg
+
+def parse_quiet(text):
+    """[(start, end)] from `start_s end_s` lines. Raises ValueError on a line that is not two
+    numbers with end >= start."""
+    windows = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        try:
+            start, end = float(parts[0]), float(parts[1])
+            if len(parts) != 2 or not (math.isfinite(start) and math.isfinite(end)) or end < start:
+                raise ValueError
+        except (ValueError, IndexError):
+            raise ValueError("quiet-turns line %d is not `start_s end_s`" % number)
+        windows.append((start, end))
+    return windows
+
+
+def analyse_capture(handle, device_ip, ha_port, min_seconds, require_ha_flow=False, quiet=()):
+    state = ea.Analysis(device_ip, ha_port)
+    for ts, link, data in ea.iter_packets(handle):
+        state.feed(ts, link, data)
+    origin = state.t_first or 0.0
+    windows = [(a, b) if a >= 1e9 else (origin + a, origin + b) for a, b in quiet]
+
+    def quiet_second(second):
+        return any(second + 1 > a and second <= b for a, b in windows)
+
+    fail, incomplete, flows = set(), set(), []
+    for flow in state.order:
+        cls = ea.classify(flow, ha_port)
+        counted = {s: n for s, n in flow.bins.items() if not quiet_second(s)}
+        peak = max(counted.values()) if counted else 0
+        burst = peak > FRAME_BYTES_PER_S
+        flows.append({"class": cls, "transport": "tcp" if flow.proto == ea.TCP else "udp",
+                      "bytes_up": flow.bytes_up, "bytes_up_counted": sum(counted.values()),
+                      "peak_bytes_per_s_up": peak, "burst": burst})
+        if burst:
+            fail.add("upstream-burst:%s" % cls)
+    duration = state.duration()
+    if duration < min_seconds:
+        incomplete.add("capture-too-short")
+    if require_ha_flow and not any(f["class"] == "ha-ws" for f in flows):
+        incomplete.add("no-ha-ws-flow")
+    verdict = "FAIL" if fail else ("INCOMPLETE" if incomplete else "PASS")
+    return {"verdict": verdict, "reasons": sorted(fail | incomplete),
+            "limit_bytes_per_s": FRAME_BYTES_PER_S, "duration_s": round(duration, 3),
+            "quiet_windows": len(windows), "ipv6_packets_not_inspected": state.ipv6,
+            "flows": flows}
+
+
+def format_console(report):
+    out = ["verdict: %s" % report["verdict"],
+           "capture length: %.1f s, %d flows, %d quiet windows"
+           % (report["duration_s"], len(report["flows"]), report["quiet_windows"])]
+    out += ["reason: %s" % r for r in report["reasons"]]
+    for f in report["flows"]:
+        out.append("%-15s %s up %d B (counted %d), peak %d B/s%s" % (
+            f["class"], f["transport"], f["bytes_up"], f["bytes_up_counted"],
+            f["peak_bytes_per_s_up"], "  BURST" if f["burst"] else ""))
+    return "\n".join(out) + "\n"
+
+
+EXIT_FOR = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCOMPLETE": EXIT_INCOMPLETE}
+
+
+def run_capture(args, ap):
+    try:
+        ipaddress.IPv4Address(args.device_ip)
+    except ValueError:
+        ap.error("--device-ip is not an IPv4 address")
+    if not 0 < args.ha_port < 65536:
+        ap.error("--ha-port must be 1-65535")
+    try:
+        quiet = []
+        if args.quiet_turns:
+            with open(args.quiet_turns, "r", encoding="utf-8") as handle:
+                quiet = parse_quiet(handle.read())
+        with open(args.capture, "rb") as handle:
+            report = analyse_capture(handle, args.device_ip, args.ha_port, args.min_seconds,
+                                     args.require_ha_flow, quiet)
+    except (OSError, ValueError, ea.CaptureError) as exc:
+        sys.stderr.write("check_no_camera_egress: %s\n" % (getattr(exc, "strerror", None) or exc))
+        return EXIT_BAD
+    if args.json_out:
+        try:
+            with open(args.json_out, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        except OSError as exc:
+            sys.stderr.write("check_no_camera_egress: cannot write %s: %s\n"
+                             % (args.json_out, exc.strerror))
+            return EXIT_BAD
+    sys.stdout.write(format_console(report))
+    return EXIT_FOR[report["verdict"]]
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -230,13 +358,27 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     ap = _Parser(prog="check_no_camera_egress.py",
                  description="Judge that no camera frame can leave the device.")
+    ap.add_argument("capture", nargs="?", help="classic pcap or pcapng file (capture leg)")
     ap.add_argument("--source", action="store_true", help="static source leg")
     ap.add_argument("--root", metavar="DIR", default=str(HERE.parent.parent),
-                    help="tree to judge (default: the repository this script lives in)")
+                    help="tree to judge with --source (default: this repository)")
+    ap.add_argument("--device-ip", metavar="ADDR", help="the device's IPv4 address (not reported)")
+    ap.add_argument("--ha-port", type=int, default=8123, help="Home Assistant port (8123)")
+    ap.add_argument("--min-seconds", type=float, default=120.0,
+                    help="shortest capture that can pass (120)")
+    ap.add_argument("--require-ha-flow", action="store_true",
+                    help="require at least one device flow of class ha-ws on --ha-port")
+    ap.add_argument("--quiet-turns", metavar="FILE",
+                    help="`start_s end_s` lines: voice turns whose upstream is not counted")
+    ap.add_argument("--json-out", metavar="FILE", help="also write the JSON report to FILE")
     args = ap.parse_args(argv)
-    if not args.source:
-        ap.error("choose --source")
-    return run_source(args.root)
+    if args.source:
+        if args.capture:
+            ap.error("--source takes no capture file")
+        return run_source(args.root)
+    if not args.capture or not args.device_ip:
+        ap.error("give --source, or a CAPTURE file with --device-ip")
+    return run_capture(args, ap)
 
 
 if __name__ == "__main__":
