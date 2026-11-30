@@ -137,3 +137,70 @@ void ma_mem_replay(void)
         ESP_LOGW(TAG, "replay timer not started: %s", esp_err_to_name(err));
     }
 }
+
+#if defined(CONFIG_MA_SOAK_MARKS) && CONFIG_MA_SOAK_MARKS
+
+#ifndef CONFIG_MA_SOAK_PERIOD_S
+#define CONFIG_MA_SOAK_PERIOD_S 60
+#endif
+
+static esp_timer_handle_t s_soak_timer;
+static uint32_t s_soak_n;                 /* touched only by the timer callback */
+static char s_soak_label[16];             /* "soak." and up to ten digits */
+
+static void soak_cb(void *arg)
+{
+    (void)arg;
+    /* Built by hand: no printf family call, so the callback allocates nothing. */
+    char digits[10];
+    size_t d = 0;
+    uint32_t n = s_soak_n++;
+    do {
+        digits[d++] = (char)('0' + n % 10);
+        n /= 10;
+    } while (n != 0 && d < sizeof(digits));
+    size_t at = 0;
+    for (const char *p = "soak."; *p != '\0'; p++) {
+        s_soak_label[at++] = *p;
+    }
+    while (d > 0) {
+        s_soak_label[at++] = digits[--d];
+    }
+    s_soak_label[at] = '\0';
+    ma_mem_mark(s_soak_label);
+}
+
+void ma_mem_soak_start(void)
+{
+    if (s_soak_timer != NULL) {
+        return;
+    }
+    const esp_timer_create_args_t args = {
+        .callback = soak_cb,
+        .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "ma_mem_soak",
+        .skip_unhandled_events = true,
+    };
+    esp_timer_handle_t timer = NULL;
+    esp_err_t err = esp_timer_create(&args, &timer);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "soak timer not created: %s", esp_err_to_name(err));
+        return;
+    }
+    err = esp_timer_start_periodic(timer, (uint64_t)CONFIG_MA_SOAK_PERIOD_S * 1000000ULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "soak timer not started: %s", esp_err_to_name(err));
+        esp_timer_delete(timer);
+        return;
+    }
+    s_soak_timer = timer;
+}
+
+#else
+
+void ma_mem_soak_start(void)
+{
+}
+
+#endif
