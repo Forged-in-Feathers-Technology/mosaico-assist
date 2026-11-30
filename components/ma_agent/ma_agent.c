@@ -224,6 +224,12 @@ static void log_event(uint32_t req, uint32_t turn, const char *event, int code, 
              ms);
 }
 
+uint32_t ma_agent_voice_turn_of(uint32_t request_id)
+{
+    const uint32_t req = s_cur_req;
+    return (request_id != 0 && req == request_id) ? s_cur_turn : 0;
+}
+
 static void publish_current(void)
 {
     s_cur_turn = s_core.turn_id;

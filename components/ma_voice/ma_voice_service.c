@@ -66,6 +66,7 @@ typedef enum {
     IN_CFG,           /* the cfg changed: re-read the screen times */
     IN_PRES,          /* val = ma_voice_sat_pres_t, flag = camera stream open */
     IN_QUESTION,      /* slot->text is a prompt from HA's question helper (plan 04-15) */
+    IN_SCREEN,        /* the agent's screen request waits in the hub's request slot (plan 04-17) */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -170,6 +171,12 @@ static bool post(const in_t *in, TickType_t wait)
         return false;
     }
     return true;
+}
+
+bool ma_voice_post_screen_request(void)
+{
+    in_t in = {.kind = IN_SCREEN};
+    return post(&in, 0);
 }
 
 void ma_voice_post_tap(void)
@@ -1115,6 +1122,9 @@ static void handle(const in_t *in)
         break;
     case IN_PRES:
         ma_voice_sat_presence((ma_voice_sat_pres_t)in->val, in->flag, now);
+        break;
+    case IN_SCREEN:
+        ma_voice_sat_screen_request(now);
         break;
     case IN_QUESTION:
         if (in->slot != NULL) {

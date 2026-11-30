@@ -15,6 +15,8 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "ma_face.h"
 #include "ma_ha_cfg.h"
 #include "ma_memprobe.h"
@@ -87,8 +89,21 @@ static bool s_sink_set;
 static void (*s_turn_hook)(bool in_turn, void *ctx);
 static void *s_turn_hook_ctx;
 
-/* The agent screen slot (plan 04-17 fills it on a SHOWN or HELD verdict); handed to the sink on show. */
+/* The agent screen slot (ma_voice_sat_screen_request fills it on a SHOWN or HELD verdict); handed to the sink on show. */
 static ma_screen_spec_t s_screen_spec;
+
+/* The agent's screen request (plan 04-17): one at a time, handed from the ESP-Claw core task to the service
+ * task. States: IDLE -> PENDING (copied, posted) -> HANDLING (the service task runs the arbiter) -> DONE
+ * (verdict ready). A waiter that times out in PENDING makes it ABANDONED: the hub then drops the request
+ * when it arrives (it hides nothing and shows nothing). */
+typedef enum { RQ_IDLE = 0, RQ_PENDING, RQ_HANDLING, RQ_DONE, RQ_ABANDONED } rq_state_t;
+static SemaphoreHandle_t s_rq_lock;
+static SemaphoreHandle_t s_rq_done;
+static rq_state_t s_rq_state;
+static bool s_rq_gone; /* the waiter gave up while HANDLING */
+static ma_screen_spec_t s_rq_spec;
+static uint32_t s_rq_owner;
+static ma_arb_verdict_t s_rq_verdict;
 
 static bool s_timers_dirty;
 static uint32_t s_timers_push_ms;
@@ -529,6 +544,95 @@ static void settle(uint32_t now)
     }
 }
 
+/* ---- the agent screen request (plan 04-17, UI-04) ---- */
+
+/* Service task: run the copied request through the arbiter. Only a SHOWN or HELD verdict fills the hub's
+ * screen slot, which the sink's show receives when the arbiter emits SHOW_SCREEN. */
+void ma_voice_sat_screen_request(uint32_t now)
+{
+    if (!s_ready || s_rq_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+    if (s_rq_state != RQ_PENDING) {
+        if (s_rq_state == RQ_ABANDONED) {
+            s_rq_state = RQ_IDLE; /* the waiter answered busy long ago: a late request shows nothing */
+        }
+        xSemaphoreGive(s_rq_lock);
+        return;
+    }
+    s_rq_state = RQ_HANDLING;
+    xSemaphoreGive(s_rq_lock);
+
+    uint32_t seq = 0;
+    const ma_arb_verdict_t v = ma_arb_screen_request(&s_arb, s_rq_owner, s_rq_spec.seconds, now, &seq);
+    if (v != MA_ARB_SCREEN_BUSY) {
+        s_screen_spec = s_rq_spec;
+    }
+    s_any = true;
+
+    xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+    if (s_rq_gone) {
+        s_rq_gone = false;
+        s_rq_state = RQ_IDLE;
+    } else {
+        s_rq_verdict = v;
+        s_rq_state = RQ_DONE;
+        xSemaphoreGive(s_rq_done);
+    }
+    xSemaphoreGive(s_rq_lock);
+    settle(now);
+}
+
+ma_arb_verdict_t ma_voice_screen_request(const ma_screen_spec_t *spec, uint32_t owner_turn, uint32_t timeout_ms)
+{
+    if (!s_ready || s_rq_lock == NULL || spec == NULL) {
+        return MA_ARB_SCREEN_BUSY;
+    }
+    xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+    if (s_rq_state != RQ_IDLE) {
+        xSemaphoreGive(s_rq_lock);
+        return MA_ARB_SCREEN_BUSY;
+    }
+    s_rq_spec = *spec;
+    s_rq_owner = owner_turn;
+    s_rq_gone = false;
+    s_rq_state = RQ_PENDING;
+    (void)xSemaphoreTake(s_rq_done, 0); /* a stale give from a request that was already answered */
+    xSemaphoreGive(s_rq_lock);
+
+    if (!ma_voice_post_screen_request()) {
+        xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+        s_rq_state = RQ_IDLE;
+        xSemaphoreGive(s_rq_lock);
+        return MA_ARB_SCREEN_BUSY;
+    }
+    bool got = xSemaphoreTake(s_rq_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+    if (!got) {
+        xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+        if (s_rq_state == RQ_PENDING) {
+            s_rq_state = RQ_ABANDONED; /* the hub has not started it: it will drop it */
+            xSemaphoreGive(s_rq_lock);
+            return MA_ARB_SCREEN_BUSY;
+        }
+        xSemaphoreGive(s_rq_lock);
+        got = xSemaphoreTake(s_rq_done, pdMS_TO_TICKS(250)) == pdTRUE; /* the arbiter call is under way */
+    }
+    xSemaphoreTake(s_rq_lock, portMAX_DELAY);
+    ma_arb_verdict_t v = MA_ARB_SCREEN_BUSY;
+    if (got) {
+        v = s_rq_verdict;
+        s_rq_state = RQ_IDLE;
+    } else if (s_rq_state == RQ_DONE) {
+        v = s_rq_verdict; /* finished between the two waits */
+        s_rq_state = RQ_IDLE;
+    } else {
+        s_rq_gone = true; /* the hub resets the slot when it finishes */
+    }
+    xSemaphoreGive(s_rq_lock);
+    return v;
+}
+
 /* ---- inputs ---- */
 
 void ma_voice_sat_input(bool press, uint32_t now)
@@ -677,6 +781,8 @@ void ma_voice_sat_init(const ma_voice_sat_ops_t *ops, uint32_t now)
         s_ops = *ops;
     }
     ma_arb_init(&s_arb);
+    s_rq_lock = xSemaphoreCreateMutex();
+    s_rq_done = xSemaphoreCreateBinary();
     ma_timer_core_init(&s_timer);
     ma_screen_power_init(&s_pwr, read_cfg(), now);
     s_timers_push_ms = now;

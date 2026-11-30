@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "display_service.h"
 #include "esp_err.h"
 #include "lvgl.h"
 
@@ -133,3 +134,10 @@ void ma_face_overlay_set_stage(ma_face_stage_t s);
 ma_face_stage_t ma_face_overlay_stage(void);
 /* True while the face must not draw or animate: DOT_ONLY from the start, OFF once its fade has ended. */
 bool ma_face_overlay_stage_pauses_face(void);
+
+/* ---- ma_face_screen.c: the agent screen renderer (plan 04-17, LVGL task only except where noted) ---- */
+
+/* Remember the session and the face screen the renderer returns to. Call once the face screen exists. */
+void ma_face_screen_attach(display_service_session_handle_t session, lv_obj_t *face_screen);
+/* Apply the pending show, box start and hide; call from the face tick, session lock held. */
+void ma_face_screen_tick(uint32_t now_ms);

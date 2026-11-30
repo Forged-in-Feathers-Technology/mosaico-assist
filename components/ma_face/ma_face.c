@@ -1148,6 +1148,9 @@ static void process_touch(uint32_t now)
         const int32_t tx = s_evx[slot];
         const int32_t ty = s_evy[slot];
         s_evq_r++;
+        if (ma_face_screen_shown() && e != MA_TOUCH_TAP) {
+            continue; /* an agent screen answers to a tap only: no strip, no card, no swipe */
+        }
         switch (e) {
         case MA_TOUCH_SWIPE_UP:
             if (s_state != MA_FACE_RINGING && !ma_face_overlay_card_is_open()) { /* ignored in the ring view and with the card up */
@@ -1173,7 +1176,9 @@ static void process_touch(uint32_t now)
                 break;
             }
             /* a turn to cancel, a ring to stop (D-08: the hub does it), or a dark screen to wake */
-            if (turn_running(s_state) || s_state == MA_FACE_RINGING || s_stage != MA_FACE_STAGE_ACTIVE) {
+            /* UI-05: a tap on an agent screen goes to the hub, which returns to the face */
+            if (turn_running(s_state) || s_state == MA_FACE_RINGING || s_stage != MA_FACE_STAGE_ACTIVE ||
+                ma_face_screen_shown()) {
                 ma_face_cbs_t c = get_cbs();
                 if (c.on_cancel_tap != NULL) {
                     c.on_cancel_tap(c.ctx);
@@ -1330,6 +1335,7 @@ static void tick_cb(lv_timer_t *t)
     ma_face_anim_tick(now);
     ma_face_strip_tick(now);
     ma_face_overlay_tick(now);
+    ma_face_screen_tick(now); /* plan 04-17: build, time-box and delete the agent screen */
     fps_tick(now);
 }
 
@@ -1414,6 +1420,7 @@ static esp_err_t build_screen_locked(void)
         ESP_LOGW(TAG, "no overlay: the timer chip is unavailable");
     }
     esp_err_t err = display_service_session_load_screen_locked(s_session, screen);
+    ma_face_screen_attach(s_session, screen); /* plan 04-17: where an agent screen returns to */
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "MAFACE objects=%u", (unsigned)count_objects(screen));
     }

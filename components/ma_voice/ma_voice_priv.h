@@ -108,12 +108,16 @@ void ma_voice_sat_cfg_changed(uint32_t now_ms);
 /* Plan 04-15: a prompt arrived in HA's question helper (service task). At most two wait; a third replaces
  * the oldest waiting one, which is answered empty. The prompt is copied and wiped when its item ends. */
 void ma_voice_sat_question(const char *prompt, uint32_t now_ms);
+/* Plan 04-17: the agent's screen request was copied into the hub's request slot; run it (service task). */
+void ma_voice_sat_screen_request(uint32_t now_ms);
 typedef enum { MA_SAT_PRES_WAKE = 0, MA_SAT_PRES_CLEAR, MA_SAT_PRES_CAMERA } ma_voice_sat_pres_t;
 void ma_voice_sat_presence(ma_voice_sat_pres_t kind, bool open, uint32_t now_ms);
 
 /* ---- posts into the service queue (ma_voice_service.c); any task, never blocks ---- */
 
 void ma_voice_post_tap(void);
+/* Plan 04-17: wake the service task for the pending screen request. False when the queue is full. */
+bool ma_voice_post_screen_request(void);
 /* The announcement feeder's report (feeder task): ok = played to the end, not ok = the feed failed. */
 void ma_voice_post_feed_result(uint32_t id, bool ok);
 void ma_voice_post_mute(bool muted);

@@ -934,6 +934,28 @@ static void main_wyo_on_announce_cancel(uint32_t id, void *ctx)
 }
 #endif
 
+/* Plan 04-17 (UI-04): the hub's agent screen actions go to the face's renderer. Called on the voice
+ * service task; the face only copies and draws on its own task. */
+static void main_screen_show(uint32_t seq, const ma_screen_spec_t *spec, uint32_t box_ms, void *ctx)
+{
+    (void)box_ms;
+    (void)ctx;
+    ma_face_screen_show(seq, spec);
+}
+
+static void main_screen_hide(uint32_t seq, int reason, void *ctx)
+{
+    (void)reason;
+    (void)ctx;
+    ma_face_screen_hide(seq);
+}
+
+static void main_screen_box_start(uint32_t seq, uint32_t box_ms, void *ctx)
+{
+    (void)ctx;
+    ma_face_screen_box_start(seq, box_ms);
+}
+
 void app_main(void)
 {
     ma_mem_mark("boot");
@@ -1262,6 +1284,13 @@ void app_main(void)
             .llm_visible_by_default = true,
             .reg = ma_agent_register_ha_tools,
         }));
+    ESP_ERROR_CHECK(app_capabilities_register_external_group(
+        &(app_capability_external_group_t) {
+            .group_id = MA_SCREEN_GROUP_ID,
+            .display_name = "Agent screens",
+            .llm_visible_by_default = true,
+            .reg = ma_agent_register_screen,
+        }));
     ma_mem_mark("claw.pre");
     ESP_ERROR_CHECK(app_claw_start(s_claw_config, s_hw_registry));
     ma_mem_mark("claw.post");
@@ -1278,6 +1307,10 @@ void app_main(void)
                  esp_err_to_name(restore_err));
     }
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
+    static const ma_voice_screen_sink_t screen_sink = {
+        .show = main_screen_show, .hide = main_screen_hide, .box_start = main_screen_box_start, .ctx = NULL};
+    ma_voice_set_screen_sink(&screen_sink);
+    ma_agent_set_screen_handler(ma_voice_screen_request);
 #if CONFIG_MA_WYOMING_ENABLE
     ma_mem_mark("wyo.pre");
     static const ma_voice_announce_src_t wyo_src = {.read = ma_wyoming_announce_read,

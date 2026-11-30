@@ -14,6 +14,7 @@
 
 #include "esp_err.h"
 #include "ma_face_model.h"
+#include "ma_screen_spec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -107,6 +108,24 @@ void ma_face_close_card(void);
 
 /** True while the timer card is open (any task). */
 bool ma_face_card_open(void);
+
+/* ---- plan 04-17: the agent screen (UI-04, UI-05, D-10, D-11, D-25) ---- */
+
+/**
+ * Show the agent screen `screen_seq` (any task). The spec is copied; the pointer is not kept. The LVGL
+ * task builds a separate 480 x 480 screen on the face's display session within one tick; a screen that
+ * shows already is replaced. Pass what the hub's arbiter validated: the renderer draws it as given.
+ */
+void ma_face_screen_show(uint32_t screen_seq, const ma_screen_spec_t *spec);
+
+/** The time box of screen `screen_seq` starts now: the expiry bar runs for box_ms (any task). */
+void ma_face_screen_box_start(uint32_t screen_seq, uint32_t box_ms);
+
+/** Delete the agent screen `screen_seq` and load the face again, no fade (any task). Another seq is ignored. */
+void ma_face_screen_hide(uint32_t screen_seq);
+
+/** True from ma_face_screen_show until the matching hide (any task). A tap then reaches the hub. */
+bool ma_face_screen_shown(void);
 
 #ifdef __cplusplus
 }

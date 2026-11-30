@@ -13,6 +13,7 @@
 
 #include "app_settings_service.h"
 #include "esp_err.h"
+#include "ma_screen_arbiter.h"
 #include "ma_screen_spec.h"
 #include "ma_timer_core.h"
 
@@ -72,6 +73,13 @@ typedef struct {
     void *ctx;
 } ma_voice_screen_sink_t;
 void ma_voice_set_screen_sink(const ma_voice_screen_sink_t *sink);
+
+/** The agent's screen request (plan 04-17, UI-04): called from the ESP-Claw core task through
+ * ma_agent_set_screen_handler. The spec is copied; the call blocks until the hub's arbiter answers or
+ * timeout_ms passes (then BUSY, and the hub drops the request if it arrives late). owner_turn is the
+ * voice turn that asked (0 for web chat). SHOWN: the screen is up; HELD: it shows when the owning
+ * turn's answer starts playing; BUSY: something more important owns the screen, nothing is drawn. */
+ma_arb_verdict_t ma_voice_screen_request(const ma_screen_spec_t *spec, uint32_t owner_turn, uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }
