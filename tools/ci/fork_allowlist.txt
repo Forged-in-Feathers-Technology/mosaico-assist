@@ -54,6 +54,7 @@ components/http_server/frontend_source/src/state/dirty.ts
 components/http_server/frontend_source/src/i18n/en.ts
 components/http_server/frontend_source/src/i18n/zh-cn.ts
 components/http_server/frontend_source/src/components/ui/Banner.tsx
+components/http_server/frontend_source/src/components/ui/SavePanel.tsx
 components/http_server/frontend_source/src/pages/LlmPage.tsx
 components/http_server/frontend_source/dist/index.html.gz
 
