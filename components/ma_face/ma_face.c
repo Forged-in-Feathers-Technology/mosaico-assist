@@ -102,9 +102,12 @@ static int s_pend_volume = -1; /* set by ma_face_set_volume, -1 = none */
 static int s_pend_muted = -1;  /* set by ma_face_set_muted, -1 = none */
 static ma_face_timers_t s_timers_shared; /* newest timer snapshot (plan 04-12), guarded by s_mutex */
 static bool s_timers_dirty;
+static bool s_pend_close_card;           /* ma_face_close_card, guarded by s_mutex */
 
 /* touch events: single producer (the display_service touch observer), single consumer (the tick) */
 static ma_touch_rec_t s_rec;
+static volatile int16_t s_evx[8]; /* where the finger landed, per queued event */
+static volatile int16_t s_evy[8];
 static volatile uint8_t s_evq[8];
 static volatile uint8_t s_evq_w;
 static volatile uint8_t s_evq_r;
@@ -125,6 +128,10 @@ static ma_face_homie_mode_t s_homie_mode;
 static uint32_t s_homie_off_turn; /* a turn that ended in an error shows no Homie again */
 static bool s_homie_off_valid;
 static apply_t s_cur;
+static ma_face_timers_t s_timers_cur; /* the snapshot the tick last took (ring lines, ringing flag) */
+static bool s_line_ring;  /* the state line holds the ring name (32 px) */
+static bool s_hint_ring;  /* the hint label holds the ring hint (24 px, y 340) */
+static ma_face_stage_t s_stage = MA_FACE_STAGE_ACTIVE; /* the stage rendered so far */
 static ma_face_state_t s_state = MA_FACE_DISCONNECTED;
 static bool s_state_valid;
 static uint32_t s_error_until_ms;
@@ -232,13 +239,30 @@ void ma_face_set_timers(const ma_face_timers_t *t)
     xSemaphoreGive(s_mutex);
 }
 
+void ma_face_close_card(void)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_close_card = true;
+    xSemaphoreGive(s_mutex);
+}
+
+bool ma_face_card_open(void)
+{
+    return ma_face_overlay_card_is_open();
+}
+
 /* LVGL task: the newest timer snapshot, once per change. */
-static bool take_timers(ma_face_timers_t *out)
+static bool take_timers(ma_face_timers_t *out, bool *close_card)
 {
     bool had = false;
+    *close_card = false;
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
         return false;
     }
+    *close_card = s_pend_close_card;
+    s_pend_close_card = false;
     if (s_timers_dirty) {
         *out = s_timers_shared;
         s_timers_dirty = false;
@@ -723,11 +747,22 @@ static void update_lines(ma_face_state_t st, const apply_t *a)
         show_line = true;
     }
     if (show_line) {
+        if (s_line_ring) { /* the ring name left it at 32 px */
+            lv_obj_set_style_text_font(s_line, &lv_font_montserrat_24, 0);
+            lv_obj_set_height(s_line, LINE_H);
+            s_line_ring = false;
+        }
         line_stop_fade();
         set_shown(s_line, true);
     } else if (lv_anim_get(&s_cur, line_opa_exec) == NULL) {
         /* leaving the error state fades its reason over 400 ms (enter_state); anything else just goes */
         set_shown(s_line, false);
+    }
+    if (show_hint && s_hint_ring) {
+        lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_20, 0);
+        lv_obj_set_pos(s_hint, CAP_X, HINT_Y);
+        lv_obj_set_height(s_hint, HINT_H);
+        s_hint_ring = false;
     }
     set_shown(s_hint, show_hint);
 }
@@ -736,6 +771,76 @@ static bool turn_running(ma_face_state_t st)
 {
     return st == MA_FACE_LISTENING || st == MA_FACE_THINKING || st == MA_FACE_THINKING_AGENT ||
            st == MA_FACE_SPEAKING;
+}
+
+/* ---- the ring view (D-07, D-08): the caption labels carry its three lines, no object is added ---- */
+
+#define RING_LINE_Y 296
+#define RING_LINE_H 35
+#define RING_HINT_Y 340
+#define RING_HINT_H 27
+#define RING_MORE_Y 376
+
+/* The ring takes the face over at once: the caption of an earlier turn is not faded, it is gone. */
+static void ring_enter(uint32_t now)
+{
+    cap_stop_fade();
+    s_pend = false;
+    s_hold_armed = false;
+    s_decor_ok = false;
+    lv_label_set_text(s_req, "");
+    lv_label_set_text(s_resp, "");
+    decor_reset();
+    cap_set_opa(LV_OPA_COVER);
+    s_cap_visible = false;
+    ma_face_strip_show(false, now);
+    ma_face_overlay_card_set(false, now);
+}
+
+static void ring_apply(void)
+{
+    char name[64];
+    char more[32];
+    ma_face_ring_lines(&s_timers_cur, name, sizeof(name), more, sizeof(more));
+
+    line_stop_fade();
+    if (!s_line_ring) {
+        lv_obj_set_style_text_font(s_line, &lv_font_montserrat_32, 0);
+        lv_obj_set_height(s_line, RING_LINE_H);
+        s_line_ring = true;
+    }
+    lv_obj_set_y(s_line, RING_LINE_Y);
+    set_text_if_changed(s_line, name);
+    set_shown(s_line, true);
+
+    if (!s_hint_ring) {
+        lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_24, 0);
+        lv_obj_set_pos(s_hint, CAP_X, RING_HINT_Y);
+        lv_obj_set_height(s_hint, RING_HINT_H);
+        s_hint_ring = true;
+    }
+    set_text_if_changed(s_hint, MA_FACE_RING_HINT);
+    set_shown(s_hint, true);
+
+    /* "+N more done" borrows the first tool row (20 px, muted grey): shown only when more than one rings */
+    lv_obj_set_y(s_tool[0], RING_MORE_Y);
+    lv_obj_set_style_text_color(s_tool[0], lv_color_hex(COLOR_MUTED_TEXT), 0);
+    lv_obj_set_style_text_opa(s_tool[0], LV_OPA_COVER, 0);
+    set_text_if_changed(s_tool[0], more);
+    set_shown(s_tool[0], more[0] != '\0');
+}
+
+/* Back to the face: the eyes return over 200 ms (ma_face_anim), the name line fades with them; the hint
+ * and the borrowed row go at once and the caption layout is re-placed. */
+static void ring_leave(void)
+{
+    set_shown(s_tool[0], false);
+    lv_label_set_text(s_tool[0], "");
+    set_shown(s_hint, false);
+    s_layout_key = UINT32_MAX;
+    if (!lv_obj_has_flag(s_line, LV_OBJ_FLAG_HIDDEN)) {
+        line_fade_out(200);
+    }
 }
 
 static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
@@ -751,9 +856,9 @@ static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
         icon_fade(0, 160);
     }
 
-    /* captions: none while muted or disconnected; the error keeps the request line and shows the
+    /* captions: none while muted, disconnected or ringing; the error keeps the request line and shows the
      * response line only when the reply audio failed (the caption still shows). */
-    s_cap_allowed = (st != MA_FACE_MUTED && st != MA_FACE_DISCONNECTED);
+    s_cap_allowed = (st != MA_FACE_MUTED && st != MA_FACE_DISCONNECTED && st != MA_FACE_RINGING);
     if (!s_cap_allowed) {
         s_hold_armed = false;
         cap_fade(160);
@@ -780,6 +885,12 @@ static void enter_state(ma_face_state_t st, const apply_t *a, uint32_t now)
                 line_fade_out(400);
             }
         }
+    }
+
+    if (st == MA_FACE_RINGING) {
+        ring_enter(now);
+    } else if (had_prev && prev == MA_FACE_RINGING) {
+        ring_leave();
     }
 
     s_state = st;
@@ -964,6 +1075,8 @@ static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void
     ma_touch_evt_t e =
         ma_touch_rec_feed_face(&s_rec, pressed, x, y, lv_tick_get(), ma_face_strip_wanted());
     if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) < 8) {
+        s_evx[s_evq_w & 7] = s_rec.start_x;
+        s_evy[s_evq_w & 7] = s_rec.start_y;
         s_evq[s_evq_w & 7] = (uint8_t)e;
         s_evq_w++;
     }
@@ -972,11 +1085,16 @@ static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void
 static void process_touch(uint32_t now)
 {
     while (s_evq_r != s_evq_w) {
-        ma_touch_evt_t e = (ma_touch_evt_t)s_evq[s_evq_r & 7];
+        const uint8_t slot = s_evq_r & 7;
+        ma_touch_evt_t e = (ma_touch_evt_t)s_evq[slot];
+        const int32_t tx = s_evx[slot];
+        const int32_t ty = s_evy[slot];
         s_evq_r++;
         switch (e) {
         case MA_TOUCH_SWIPE_UP:
-            ma_face_strip_show(true, now);
+            if (s_state != MA_FACE_RINGING && !ma_face_overlay_card_is_open()) { /* ignored in the ring view and with the card up */
+                ma_face_strip_show(true, now);
+            }
             break;
         case MA_TOUCH_STRIP_TOUCH:
             ma_face_strip_touched(now);
@@ -986,7 +1104,18 @@ static void process_touch(uint32_t now)
             ma_face_strip_show(false, now);
             break;
         case MA_TOUCH_TAP:
-            if (turn_running(s_state)) {
+            if (ma_face_overlay_card_is_open()) {
+                ma_face_overlay_card_set(false, now); /* any tap closes the card and is consumed */
+                break;
+            }
+            if (s_state != MA_FACE_RINGING && s_stage == MA_FACE_STAGE_ACTIVE &&
+                (!turn_running(s_state) || s_cur.prompt_n) && ma_face_overlay_chip_hit(tx, ty)) {
+                ma_face_strip_show(false, now);
+                ma_face_overlay_card_set(true, now);
+                break;
+            }
+            /* a turn to cancel, a ring to stop (D-08: the hub does it), or a dark screen to wake */
+            if (turn_running(s_state) || s_state == MA_FACE_RINGING || s_stage != MA_FACE_STAGE_ACTIVE) {
                 ma_face_cbs_t c = get_cbs();
                 if (c.on_cancel_tap != NULL) {
                     c.on_cancel_tap(c.ctx);
@@ -1054,6 +1183,7 @@ static void tick_cb(lv_timer_t *t)
     (void)t;
     const uint32_t now = lv_tick_get();
     static apply_t in_view;
+    bool timers_changed = false;
     int pend_volume;
     int pend_muted;
     const bool changed = take_dirty(&in_view, &pend_volume, &pend_muted);
@@ -1063,9 +1193,13 @@ static void tick_cb(lv_timer_t *t)
     if (pend_muted >= 0) {
         ma_face_strip_set_muted(pend_muted != 0);
     }
-    static ma_face_timers_t in_timers;
-    if (take_timers(&in_timers)) {
-        ma_face_overlay_set_timers(&in_timers, now);
+    bool close_card;
+    if (take_timers(&s_timers_cur, &close_card)) {
+        ma_face_overlay_set_timers(&s_timers_cur, now);
+        timers_changed = true;
+    }
+    if (close_card) {
+        ma_face_overlay_card_set(false, now);
     }
     process_touch(now);
     if (changed) {
@@ -1081,6 +1215,7 @@ static void tick_cb(lv_timer_t *t)
         .error_until_ms = s_error_until_ms,
         .now_ms = now,
         .handoff = s_cur.handoff,
+        .ringing = s_timers_cur.ringing > 0,
     };
     const ma_face_state_t st = ma_face_resolve(&in);
     const bool state_changed = !s_state_valid || st != s_state;
@@ -1088,7 +1223,8 @@ static void tick_cb(lv_timer_t *t)
         const bool was_turn = s_state_valid && turn_running(s_state);
         enter_state(st, &s_cur, now);
         if (turn_running(st) && !was_turn) {
-            ma_face_strip_show(false, now); /* a turn start hides the strip */
+            ma_face_strip_show(false, now); /* a turn start hides the strip and clears the card */
+            ma_face_overlay_card_set(false, now);
         }
     }
     if (changed) {
@@ -1099,6 +1235,9 @@ static void tick_cb(lv_timer_t *t)
     }
     if (state_changed || changed) {
         update_lines(st, &s_cur);
+    }
+    if (st == MA_FACE_RINGING && (state_changed || changed || timers_changed)) {
+        ring_apply();
     }
     if (state_changed || changed || s_decor_dirty) {
         decor_update(&s_cur, st);
@@ -1115,6 +1254,7 @@ static void tick_cb(lv_timer_t *t)
     }
     ma_face_anim_tick(now);
     ma_face_strip_tick(now);
+    ma_face_overlay_tick(now);
     fps_tick(now);
 }
 

@@ -16,6 +16,9 @@ ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in)
     if (in->error_id != MA_FACE_ERR_NONE && (int32_t)(in->error_until_ms - in->now_ms) > 0) {
         return MA_FACE_ERROR;
     }
+    if (in->ringing) {
+        return MA_FACE_RINGING;
+    }
     switch (in->turn) {
     case MA_FACE_TURN_LISTENING:
         return MA_FACE_LISTENING;

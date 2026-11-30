@@ -13,7 +13,7 @@
  *   harness viewx            stdin lines "M id answerer handoff count" then a TAB and kind_a, name_a,
  *                            outcome_a, kind_b, name_b, outcome_b separated by TABs; stdout per M:
  *                            "ACCEPT|DROP id answerer handoff count" and the six fields, TAB separated
- *   harness resolve L T M E U N [H]   H is the handoff flag (default 0)
+ *   harness resolve L T M E U N [H [R]]   H is the handoff flag, R the ringing flag (default 0)
  *   harness layout KIND SLOTS         stdout: req_y req_h badge(0|1) badge_y slots a_y b_y resp_y resp_h line_y
  *   harness toolline KIND             stdin: name line, outcome line; stdout: the composed line (raw bytes)
  *   harness overflow TOTAL | slots TOTAL | badge ANSWERER   stdout: the text, count or "(null)"
@@ -79,7 +79,7 @@ int main(int argc, char **argv)
         free(out);
         return 0;
     }
-    if (strcmp(argv[1], "resolve") == 0 && (argc == 8 || argc == 9)) {
+    if (strcmp(argv[1], "resolve") == 0 && (argc >= 8 && argc <= 10)) {
         ma_face_inputs_t in = {
             .link = (ma_link_t)atoi(argv[2]),
             .turn = (ma_face_turn_t)atoi(argv[3]),
@@ -87,7 +87,8 @@ int main(int argc, char **argv)
             .error_id = atoi(argv[5]),
             .error_until_ms = (uint32_t)strtoul(argv[6], NULL, 10),
             .now_ms = (uint32_t)strtoul(argv[7], NULL, 10),
-            .handoff = argc == 9 && atoi(argv[8]) != 0,
+            .handoff = argc >= 9 && atoi(argv[8]) != 0,
+            .ringing = argc == 10 && atoi(argv[9]) != 0,
         };
         printf("%d\n", (int)ma_face_resolve(&in));
         return 0;

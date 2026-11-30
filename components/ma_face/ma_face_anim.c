@@ -18,6 +18,12 @@
 #define CLOSED_H 8
 #define CENTRE_Y 176
 #define BROW_Y 68
+#define RING_EYE_H 136
+/* The ring view's eyes (MA_FACE_RINGING): 96 x 136 #F2F6F8, a wobble burst of 3 cycles in 1,050 ms, repeating
+ * every 1,500 ms in step with the tone. One cycle is 350 ms: never above 3 Hz (out of contract under 334 ms). */
+#define MA_FACE_RING_CYCLE_MS 1500
+#define MA_FACE_RING_BURST_MS 1050
+#define MA_FACE_RING_WOBBLE_PX 12
 
 typedef struct {
     int32_t hl, hr, yc, dx;
@@ -40,6 +46,7 @@ static uint32_t s_next_blink_ms, s_next_gaze_ms;
 static bool s_second_blink_due;
 static bool s_held;           /* Homie owns the band: the eyes are hidden and do not move */
 static uint32_t s_force_morph_ms; /* one-shot override of the next morph duration */
+static ma_face_state_t s_last_state = MA_FACE_IDLE; /* the last state entered, ring or not */
 static uint32_t s_rng = 0x2545F491u;
 
 /* brows: left slants up towards the centre, right is flat (error only) */
@@ -136,6 +143,15 @@ static void wobble_exec(void *var, int32_t angle)
     render();
 }
 
+static void ring_wobble_exec(void *var, int32_t angle)
+{
+    (void)var;
+    /* ring view: 3 cycles of +/- MA_FACE_RING_WOBBLE_PX over MA_FACE_RING_BURST_MS (about 2.9 Hz, under the
+     * 3 Hz limit); the rest of the 1,500 ms cycle is the repeat delay, where the angle stays on a zero crossing */
+    s_dx_wobble = (MA_FACE_RING_WOBBLE_PX * (int32_t)lv_trigo_sin((int16_t)(angle % 360))) / 32768;
+    render();
+}
+
 static void blink_exec(void *var, int32_t v)
 {
     (void)var;
@@ -191,6 +207,7 @@ static void stop_all(void)
     lv_anim_delete(&s_cur, sweep_exec);
     lv_anim_delete(&s_cur, bounce_exec);
     lv_anim_delete(&s_cur, wobble_exec);
+    lv_anim_delete(&s_cur, ring_wobble_exec);
     lv_anim_delete(&s_cur, blink_exec);
     lv_anim_delete(&s_cur, gaze_exec);
 }
@@ -287,6 +304,9 @@ static shape_t target(ma_face_state_t st, uint32_t *morph_ms)
     case MA_FACE_DISCONNECTED:
         *morph_ms = 300;
         return (shape_t){40, 40, CENTRE_Y + 16, 0, lv_color_hex(0x5A6370)};
+    case MA_FACE_RINGING:
+        *morph_ms = 150;
+        return (shape_t){RING_EYE_H, RING_EYE_H, CENTRE_Y, 0, lv_color_hex(0xF2F6F8)};
     case MA_FACE_IDLE:
     default:
         *morph_ms = 200;
@@ -317,6 +337,10 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
 
     uint32_t morph_ms = 200;
     s_to = target(st, &morph_ms);
+    if (s_last_state == MA_FACE_RINGING && st != MA_FACE_RINGING && s_force_morph_ms == 0) {
+        s_force_morph_ms = 200; /* the ring view clears over 200 ms to the face */
+    }
+    s_last_state = st;
     if (s_force_morph_ms != 0) {
         morph_ms = s_force_morph_ms;
         s_force_morph_ms = 0;
@@ -365,6 +389,15 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
         /* one wobble, 3 cycles of +/- 8 px over 240 ms, after the morph, then hold */
         anim_basic(&a, wobble_exec, 0, 1080, 240, lv_anim_path_linear);
         lv_anim_set_delay(&a, morph_ms);
+        lv_anim_start(&a);
+        break;
+    case MA_FACE_RINGING:
+        /* 3 cycles over 1,050 ms, then 450 ms of rest, repeating every 1,500 ms in step with the tone; one
+         * anim for the whole repeat (the rest is its repeat delay), started after the morph */
+        anim_basic(&a, ring_wobble_exec, 0, 1080, MA_FACE_RING_BURST_MS, lv_anim_path_linear);
+        lv_anim_set_delay(&a, morph_ms);
+        lv_anim_set_repeat_delay(&a, MA_FACE_RING_CYCLE_MS - MA_FACE_RING_BURST_MS);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
         lv_anim_start(&a);
         break;
     case MA_FACE_DISCONNECTED:

@@ -24,6 +24,7 @@ typedef enum {
     MA_FACE_ERROR,
     MA_FACE_DISCONNECTED,
     MA_FACE_THINKING_AGENT,  /* a fallback brain works (D-05): turn thinking plus handoff; appended so ids 0..6 keep their value */
+    MA_FACE_RINGING,         /* a timer rings (D-07): the ring view; appended so ids 0..7 keep their value */
 } ma_face_state_t;
 
 typedef enum {
@@ -70,10 +71,12 @@ typedef struct {
     uint32_t error_until_ms;  /* the error is shown while now_ms is before this (wrap safe) */
     uint32_t now_ms;
     bool handoff;             /* the turn went to a fallback brain: thinking becomes thinking-agent */
+    bool ringing;             /* at least one timer rings (plan 04-12, D-07) */
 } ma_face_inputs_t;
 
-/* disconnected > error (until its hold expires) > listening, thinking (thinking-agent with
- * handoff), speaking > muted > idle. */
+/* disconnected > error (until its hold expires) > ringing > listening, thinking (thinking-agent with
+ * handoff), speaking > muted > idle. A prompt (announcement or question) is a layout of the turn
+ * states, not a state of its own, so it ranks with them, below ringing. */
 ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in);
 
 /* ---- caption sanitiser ---- */

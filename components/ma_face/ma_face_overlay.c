@@ -135,12 +135,151 @@ bool ma_face_overlay_chip_hit(int32_t x, int32_t y)
            y < CHIP_Y + CHIP_H + CHIP_EXT_CLICK;
 }
 
+/* ---- the card (D-05): a flat panel over the current screen, rebuilt only when the row count changes ---- */
+
+#define CARD_X 48
+#define CARD_Y 96
+#define CARD_W 384
+#define CARD_RADIUS 32
+#define CARD_PAD 24
+#define CARD_ROW_H 56
+#define CARD_NAME_W 200
+#define CARD_TIME_W 136
+#define CARD_TIMEOUT_MS 5000
+#define COLOR_CARD_FILL 0x1B2126
+
+static lv_obj_t *s_card;
+static lv_obj_t *s_card_name[3];
+static lv_obj_t *s_card_time[3];
+static uint8_t s_card_n;
+static uint32_t s_card_deadline_ms;
+static volatile bool s_card_flag; /* readable from any task (ma_face_card_open) */
+
+static lv_obj_t *card_label(lv_obj_t *parent, const lv_font_t *font, int32_t x, int32_t y, int32_t w,
+                            lv_text_align_t align)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    if (l == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    const int32_t h = lv_font_get_line_height(font);
+    lv_obj_set_size(l, w, h);
+    lv_obj_set_pos(l, x, y + (CARD_ROW_H - h) / 2);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(COLOR_TEXT), 0);
+    lv_obj_set_style_text_align(l, align, 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+
+static void card_close(void)
+{
+    if (s_card != NULL) {
+        lv_obj_delete(s_card); /* the rows go with it */
+    }
+    s_card = NULL;
+    memset(s_card_name, 0, sizeof(s_card_name));
+    memset(s_card_time, 0, sizeof(s_card_time));
+    s_card_n = 0;
+    s_card_flag = false;
+}
+
+static void card_fill(uint32_t now_ms)
+{
+    ma_face_timers_t v;
+    timers_view(now_ms, &v);
+    for (unsigned i = 0; i < s_card_n && i < v.n; i++) {
+        char name[48];
+        char clock[16];
+        (void)ma_face_card_name(v.e[i].name, i + 1, name, sizeof(name));
+        (void)ma_face_fmt_clock(v.e[i].remaining_s, clock, sizeof(clock));
+        if (strcmp(lv_label_get_text(s_card_name[i]), name) != 0) {
+            lv_label_set_text(s_card_name[i], name);
+        }
+        if (strcmp(lv_label_get_text(s_card_time[i]), clock) != 0) {
+            lv_label_set_text(s_card_time[i], clock);
+        }
+    }
+}
+
+static bool card_build(unsigned n, lv_obj_t *top)
+{
+    card_close();
+    lv_obj_t *p = lv_obj_create(top);
+    if (p == NULL) {
+        return false;
+    }
+    lv_obj_remove_style_all(p);
+    lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(p, CARD_W, 2 * CARD_PAD + CARD_ROW_H * (int32_t)n);
+    lv_obj_set_pos(p, CARD_X, CARD_Y);
+    lv_obj_set_style_radius(p, CARD_RADIUS, 0);
+    lv_obj_set_style_bg_color(p, lv_color_hex(COLOR_CARD_FILL), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(p, 0, 0);
+    lv_obj_set_style_shadow_width(p, 0, 0);
+    s_card = p;
+    for (unsigned i = 0; i < n; i++) {
+        const int32_t y = CARD_PAD + CARD_ROW_H * (int32_t)i;
+        s_card_name[i] = card_label(p, &lv_font_montserrat_24, CARD_PAD, y, CARD_NAME_W, LV_TEXT_ALIGN_LEFT);
+        s_card_time[i] = card_label(p, &lv_font_montserrat_32, CARD_W - CARD_PAD - CARD_TIME_W, y,
+                                    CARD_TIME_W, LV_TEXT_ALIGN_RIGHT);
+        if (s_card_name[i] == NULL || s_card_time[i] == NULL) {
+            card_close();
+            return false;
+        }
+    }
+    s_card_n = (uint8_t)n;
+    s_card_flag = true;
+    return true;
+}
+
+void ma_face_overlay_card_set(bool open, uint32_t now_ms)
+{
+    if (!s_built) {
+        return;
+    }
+    if (!open) {
+        card_close();
+        return;
+    }
+    if (s_timers.n == 0) {
+        return; /* nothing to list */
+    }
+    if (s_card == NULL || s_card_n != s_timers.n) {
+        if (!card_build(s_timers.n, lv_display_get_layer_top(s_disp))) {
+            ESP_LOGW(TAG, "card objects could not be created");
+            return;
+        }
+    }
+    s_card_deadline_ms = now_ms + CARD_TIMEOUT_MS;
+    card_fill(now_ms);
+}
+
+bool ma_face_overlay_card_is_open(void)
+{
+    return s_card_flag;
+}
+
 /* ---- the 1 s timer ---- */
 
 static void second_cb(lv_timer_t *t)
 {
     (void)t;
-    chip_refresh(lv_tick_get());
+    const uint32_t now = lv_tick_get();
+    chip_refresh(now);
+    if (s_card != NULL) {
+        card_fill(now);
+    }
+}
+
+void ma_face_overlay_tick(uint32_t now_ms)
+{
+    if (s_card != NULL && (int32_t)(now_ms - s_card_deadline_ms) >= 0) {
+        card_close(); /* 5,000 ms without a touch (a touch closes it at once) */
+    }
 }
 
 void ma_face_overlay_set_timers(const ma_face_timers_t *t, uint32_t now_ms)
@@ -158,6 +297,17 @@ void ma_face_overlay_set_timers(const ma_face_timers_t *t, uint32_t now_ms)
     }
     s_timers_t0 = now_ms;
     chip_refresh(now_ms);
+    if (s_card != NULL) {
+        if (s_timers.n == 0) {
+            card_close(); /* the last timer ended */
+        } else if (s_card_n != s_timers.n) {
+            const uint32_t keep = s_card_deadline_ms;
+            ma_face_overlay_card_set(true, now_ms);
+            s_card_deadline_ms = keep;
+        } else {
+            card_fill(now_ms);
+        }
+    }
 }
 
 /* ---- build ---- */

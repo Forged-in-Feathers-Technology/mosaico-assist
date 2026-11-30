@@ -30,11 +30,6 @@ void ma_face_anim_tick(uint32_t now_ms);
 /* One blink now (cancel: "eyes return to idle with one 200 ms blink"); idle only. */
 void ma_face_anim_blink_now(void);
 
-/* The ring view's eyes are MA_FACE_RINGING: 96 x 136 #F2F6F8 with the wobble burst. */
-#define MA_FACE_RING_CYCLE_MS 1500
-#define MA_FACE_RING_BURST_MS 1050
-#define MA_FACE_RING_WOBBLE_PX 12
-
 /* Presence glance: both eyes up 16 px over 200 ms, hold 1,500 ms, back over 400 ms. No-op unless the eyes
  * are idle and showing (not held, not paused). Returns whether it started. */
 bool ma_face_anim_look_up(void);

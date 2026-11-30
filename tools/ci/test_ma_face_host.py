@@ -26,7 +26,7 @@ HARNESS = HERE / "ma_face_host" / "harness.c"
 MODEL_H = INCLUDE / "ma_face_model.h"
 
 # ma_face_state_t
-IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED, THINKING_AGENT = range(8)
+IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED, THINKING_AGENT, RINGING = range(9)
 # ma_link_t
 UNCONFIGURED, WIFI_DOWN, PROVISIONING, HA_DOWN, AUTH_FAILED, UP = range(6)
 # ma_face_turn_t
@@ -97,10 +97,12 @@ class FaceModelCases(unittest.TestCase):
         return done.stdout.decode()
 
     # ---- precedence ----
-    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000, handoff=None):
+    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000, handoff=None, ringing=None):
         args = ["resolve", link, turn, muted, error, until, now]
-        if handoff is not None:
-            args.append(handoff)
+        if handoff is not None or ringing is not None:
+            args.append(handoff or 0)
+        if ringing is not None:
+            args.append(ringing)
         return int(self.run_h(args))
 
     def test_resolve_idle_when_nothing_set(self):
@@ -383,6 +385,21 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual(int(self.run_h(["mapans", 77])), 0)
         self.assertEqual([int(self.run_h(["maptool", v])) for v in range(4)], [READ, CONTROL, BLOCKED, FAILED])
         self.assertEqual(int(self.run_h(["maptool", 77])), FAILED)
+
+    # ---- ringing timer (plan 04-12, D-07, D-08) ----
+    def test_ringing_ranks_above_turn_states_and_muted(self):
+        for turn in (T_IDLE, T_LISTENING, T_THINKING, T_SPEAKING):
+            self.assertEqual(self.resolve(turn=turn, muted=1, ringing=1), RINGING)
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, ringing=1), RINGING)
+
+    def test_ringing_ranks_below_error_and_disconnected(self):
+        self.assertEqual(self.resolve(turn=T_THINKING, error=3, until=2000, now=1999, ringing=1), ERROR)
+        self.assertEqual(self.resolve(link=HA_DOWN, ringing=1), DISCONNECTED)
+        self.assertEqual(self.resolve(error=3, until=2000, now=2500, ringing=1), RINGING)
+
+    def test_ringing_false_keeps_phase3_results(self):
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, ringing=0), THINKING_AGENT)
+        self.assertEqual(self.resolve(muted=1, ringing=0), MUTED)
 
     # ---- thinking-agent (D-05) ----
     def test_thinking_with_handoff_is_thinking_agent(self):
