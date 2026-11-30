@@ -9,6 +9,7 @@
 
 #include "ma_ha_cfg.h"
 #include "ma_ha_test_core.h"
+#include "ma_ha_web_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,11 +44,12 @@ bool ma_ha_web_is_json_content_type(const char *value);
  * allow_locks, allow_alarm, allow_covers, allow_scripts, then the Phase 4 key presence_mode ("off",
  * "on" or "ha"), presence_clear_s (number), presence_occupied_entity, presence_control_entity,
  * presence_pause ("stop" or "hold"), screen_dim_s and screen_off_s (numbers, 0 = never) and
- * satellite_entity, then llm_key_set and llm_provider (always last), in that order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
+ * satellite_entity, the read-only presence_state, satellite_state and satellite_discovered (from
+ * status, which may be NULL: "off", "off" and ""), then llm_key_set and llm_provider (always last), in that order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
  * the length, or -1 when it does not fit in cap (out is then empty).
  */
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
-                        size_t cap);
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm,
+                        const ma_ha_web_status_t *status, char *out, size_t cap);
 
 /*
  * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative

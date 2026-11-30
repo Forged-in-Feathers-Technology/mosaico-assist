@@ -71,11 +71,38 @@ static bool provider_ok(const char *p)
     return true;
 }
 
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
-                        size_t cap)
+/* One of the closed set, else "off": a provider's value is never echoed as written. */
+static const char *state_in(const char *v, size_t cap, const char *const *set, size_t n)
 {
+    if (v == NULL || strnlen(v, cap) >= cap) {
+        return "off";
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(v, set[i]) == 0) {
+            return set[i];
+        }
+    }
+    return "off";
+}
+
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm,
+                        const ma_ha_web_status_t *status, char *out, size_t cap)
+{
+    static const char *const presence_set[] = {"off", "wait", "clear", "occupied", "nocam", "error"};
+    static const char *const satellite_set[] = {"off", "waiting", "added"};
+    static const char *const sat_domain[] = {"assist_satellite"};
     if (view == NULL) {
         return emit(NULL, out, cap);
+    }
+    const char *presence = status == NULL ? "off"
+        : state_in(status->presence_state, sizeof(status->presence_state), presence_set, 6);
+    const char *satellite = status == NULL ? "off"
+        : state_in(status->satellite_state, sizeof(status->satellite_state), satellite_set, 3);
+    const char *discovered = "";
+    if (status != NULL && strnlen(status->satellite_discovered, sizeof(status->satellite_discovered)) <
+                              sizeof(status->satellite_discovered) &&
+        ma_ha_entity_id_valid(status->satellite_discovered, sat_domain, 1)) {
+        discovered = status->satellite_discovered;
     }
     cJSON *root = cJSON_CreateObject();
     if (root == NULL ||
@@ -102,6 +129,9 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm
         cJSON_AddNumberToObject(root, "screen_dim_s", (double)view->screen_dim_s) == NULL ||
         cJSON_AddNumberToObject(root, "screen_off_s", (double)view->screen_off_s) == NULL ||
         cJSON_AddStringToObject(root, "satellite_entity", view->satellite_entity) == NULL ||
+        cJSON_AddStringToObject(root, "presence_state", presence) == NULL ||
+        cJSON_AddStringToObject(root, "satellite_state", satellite) == NULL ||
+        cJSON_AddStringToObject(root, "satellite_discovered", discovered) == NULL ||
         cJSON_AddBoolToObject(root, "llm_key_set", llm != NULL && llm->llm_key_set) == NULL ||
         cJSON_AddStringToObject(root, "llm_provider",
                                 llm != NULL && provider_ok(llm->llm_provider) ? llm->llm_provider : "") == NULL) {

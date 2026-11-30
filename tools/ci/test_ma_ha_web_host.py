@@ -37,7 +37,8 @@ FRESH = {"brain": "auto", "brain_agent": "", "allow_locks": False, "allow_alarm"
          "presence_mode": "off", "presence_clear_s": 120,
          "presence_occupied_entity": "input_boolean.mosaico_occupied",
          "presence_control_entity": "input_boolean.mosaico_camera", "presence_pause": "stop",
-         "screen_dim_s": 120, "screen_off_s": 600, "satellite_entity": ""}
+         "screen_dim_s": 120, "screen_off_s": 600, "satellite_entity": "",
+         "presence_state": "off", "satellite_state": "off", "satellite_discovered": ""}
 
 
 def compile_harness(out):
@@ -153,6 +154,7 @@ class GetBody(HostCase):
                           "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts",
                           "presence_mode", "presence_clear_s", "presence_occupied_entity", "presence_control_entity",
                           "presence_pause", "screen_dim_s", "screen_off_s", "satellite_entity",
+                          "presence_state", "satellite_state", "satellite_discovered",
                           "llm_key_set", "llm_provider"])
         self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
                                             "token_set": True, "pipeline": "abc123", "sensitivity": "quick",
@@ -581,6 +583,54 @@ class Phase4Settings(HostCase):
                           data["satellite_entity"]),
                          (300, "input_boolean.a", "", 0, 3600, "assist_satellite.x"))
         self.assertIsInstance(data["screen_dim_s"], int)
+
+
+class StatusFields(HostCase):
+    """The read-only presence and satellite status from the boot-time provider, never camera data."""
+
+    def status(self, presence=None, satellite=None, discovered=None):
+        ex = []
+        if presence is not None:
+            ex.append("presence_state=" + (presence or "-"))
+        if satellite is not None:
+            ex.append("satellite_state=" + (satellite or "-"))
+        if discovered is not None:
+            ex.append("satellite_discovered=" + (discovered or "-"))
+        _, body = self.get(BASE, True, "", "default", extras=ex)
+        return json.loads(body)
+
+    def test_the_providers_values_are_reported(self):
+        d = self.status("occupied", "added", "assist_satellite.x")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]),
+                         ("occupied", "added", "assist_satellite.x"))
+        for p in ("off", "wait", "clear", "occupied", "nocam", "error"):
+            self.assertEqual(self.status(p, "off", "")["presence_state"], p)
+        for sat in ("off", "waiting", "added"):
+            self.assertEqual(self.status("off", sat, "")["satellite_state"], sat)
+
+    def test_no_provider_reads_off_off_and_empty(self):
+        d = json.loads(self.get(BASE, True, "", "default")[1])
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+
+    def test_a_value_outside_the_sets_is_replaced_by_off_never_echoed(self):
+        d = self.status("Occupied", "adding", "light.kitchen")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+        d = self.status("frame_0xFF", "paused", "assist_satellite.A b")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+        d = self.status("", "", "")
+        self.assertEqual((d["presence_state"], d["satellite_state"]), ("off", "off"))
+        _, body = self.get(BASE, True, "", "default", extras=("presence_state=frame_0xFF",))
+        self.assertNotIn("frame_0xFF", body)
+
+    def test_the_get_body_has_no_camera_data_key(self):
+        d = self.status("occupied", "added", "assist_satellite.x")
+        for key in d:
+            for bad in ("frame", "image", "camera_data", "jpeg", "pixel"):
+                self.assertNotIn(bad, key)
+
+    def test_the_provider_registration_is_in_the_header_and_the_handler_reads_it(self):
+        self.assertIn("ma_ha_web_set_status_provider", (WEB / "include" / "ma_ha_web.h").read_text())
+        self.assertIn("s_status_fn", (WEB / "ma_ha_web.c").read_text())
 
 
 class ConnectionChanged(HostCase):

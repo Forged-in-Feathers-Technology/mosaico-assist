@@ -18,7 +18,8 @@
  *   presmode STORED|-     ma_ha_pres_mode_from_stored (- is a missing key) -> off, on or ha
  *   Phase 4 settings: get and apply accept trailing "+key=value" arguments that set a field of
  *   the stored view (presence_mode=0..2, presence_clear_s, presence_occupied_entity, presence_control_entity,
- *   presence_pause=0|1, screen_dim_s, screen_off_s, satellite_entity); a fresh view carries the Phase 4
+ *   presence_pause=0|1, screen_dim_s, screen_off_s, satellite_entity; get also presence_state, satellite_state, satellite_discovered = the status provider's
+ *   values, none given = no provider); a fresh view carries the Phase 4
  *   defaults; they are removed before the positional arguments are read.
  *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...] [@ok] [@ID|NAME ...]
  *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name. An
@@ -35,6 +36,11 @@ static const char *dash(const char *v)
 {
     return strcmp(v, "-") ? v : "";
 }
+
+/* The status given by +presence_state= / +satellite_state= / +satellite_discovered= extras; NULL
+ * (no provider) unless one is present. "-" is empty. */
+static ma_ha_web_status_t g_status;
+static bool g_have_status;
 
 /* Apply one "key=value" extra to a stored view (test data). */
 static void view_extra(ma_ha_cfg_view_t *view, const char *kv)
@@ -53,6 +59,15 @@ static void view_extra(ma_ha_cfg_view_t *view, const char *kv)
         view->screen_dim_s = strtoul(kv + 13, NULL, 10);
     } else if (strncmp(kv, "screen_off_s=", 13) == 0) {
         view->screen_off_s = strtoul(kv + 13, NULL, 10);
+    } else if (strncmp(kv, "presence_state=", 15) == 0) {
+        g_have_status = true;
+        snprintf(g_status.presence_state, sizeof g_status.presence_state, "%s", dash(kv + 15));
+    } else if (strncmp(kv, "satellite_state=", 16) == 0) {
+        g_have_status = true;
+        snprintf(g_status.satellite_state, sizeof g_status.satellite_state, "%s", dash(kv + 16));
+    } else if (strncmp(kv, "satellite_discovered=", 21) == 0) {
+        g_have_status = true;
+        snprintf(g_status.satellite_discovered, sizeof g_status.satellite_discovered, "%s", dash(kv + 21));
     } else if (strncmp(kv, "satellite_entity=", 17) == 0) {
         snprintf(view->satellite_entity, sizeof view->satellite_entity, "%s", dash(kv + 17));
     }
@@ -107,7 +122,7 @@ static int cmd_get(int argc, char **argv)
         llm.llm_key_set = strcmp(argv[15], "1") == 0;
         snprintf(llm.llm_provider, sizeof llm.llm_provider, "%s", dash(argv[16]));
     }
-    int rc = ma_ha_web_build_get(&view, argc == 17 ? &llm : NULL, out, cap);
+    int rc = ma_ha_web_build_get(&view, argc == 17 ? &llm : NULL, g_have_status ? &g_status : NULL, out, cap);
     printf("%d\t%s\n", rc, rc < 0 ? "" : out);
     free(out);
     return 0;
