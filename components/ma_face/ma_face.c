@@ -63,6 +63,8 @@ static const char *TAG = "ma_face";
 #define COLOR_BAD 0xFF6B6B
 #define COLOR_MUTED_TEXT 0x8A97A0
 #define FPS_WINDOW_MS 10000
+#define HOMIE_X 160 /* Homie box 160 x 144 at x 160..320, y 104..248 (replaces the eyes) */
+#define HOMIE_Y 104
 
 typedef struct {
     ma_link_t link;
@@ -114,6 +116,11 @@ static lv_obj_t *s_badge;   /* who answered */
 static lv_obj_t *s_tool[2]; /* tool slots A and B */
 static ma_face_icon_t s_icon;
 static lv_timer_t *s_tick;
+static lv_obj_t *s_screen;
+static bool s_homie_on;       /* Homie shows instead of the eyes */
+static ma_face_homie_mode_t s_homie_mode;
+static uint32_t s_homie_off_turn; /* a turn that ended in an error shows no Homie again */
+static bool s_homie_off_valid;
 static apply_t s_cur;
 static ma_face_state_t s_state = MA_FACE_DISCONNECTED;
 static bool s_state_valid;
@@ -829,6 +836,65 @@ static void decor_update(const apply_t *a, ma_face_state_t st)
     }
 }
 
+/* ---- Homie: the on-device agent's face replaces the eyes (D-09) ---- */
+
+static uint32_t count_objects(lv_obj_t *o);
+
+static void eyes_shown(bool shown)
+{
+    set_shown(s_eye[0], shown);
+    set_shown(s_eye[1], shown);
+}
+
+/* Show or hide Homie for the resolved state. Homie shows when the on-device agent answers in thinking,
+ * speaking or idle-hold (idle only while the caption of the turn is still held); an error, a cancel or
+ * the end of the hold hides it and the eyes open to the state. Every tick, cheap. */
+static void homie_sync(const apply_t *a, ma_face_state_t st, uint32_t now)
+{
+    if (st == MA_FACE_ERROR) {
+        s_homie_off_turn = a->turn_id;
+        s_homie_off_valid = true;
+    }
+    bool want = ma_face_homie_wanted_for(a->answerer, st);
+    if (want && s_homie_off_valid && a->turn_id == s_homie_off_turn) {
+        want = false;
+    }
+    if (want && st == MA_FACE_IDLE) {
+        want = s_cap_visible && !s_cap_cancelled;
+    }
+    ma_face_homie_mode_t mode = MA_FACE_HOMIE_IDLE_HOLD;
+    if (st == MA_FACE_THINKING || st == MA_FACE_THINKING_AGENT) {
+        mode = MA_FACE_HOMIE_THINKING;
+    } else if (st == MA_FACE_SPEAKING) {
+        mode = MA_FACE_HOMIE_SPEAKING;
+    }
+    if (want) {
+        if (!s_homie_on) {
+            ma_face_anim_hold(true, st, now);
+            if (!ma_face_homie_show(s_screen, HOMIE_X, HOMIE_Y, mode)) {
+                ma_face_anim_hold(false, st, now); /* could not build it: keep the eyes */
+                return;
+            }
+            eyes_shown(false);
+            s_homie_on = true;
+            s_homie_mode = mode;
+            static bool logged;
+            if (!logged) {
+                logged = true; /* the six parts exist from here on: the count the 40 object budget is read from */
+                ESP_LOGI(TAG, "MAFACE objects=%u (homie built)", (unsigned)count_objects(s_screen));
+            }
+        } else if (mode != s_homie_mode) {
+            (void)ma_face_homie_show(s_screen, HOMIE_X, HOMIE_Y, mode);
+            s_homie_mode = mode;
+        }
+    } else if (s_homie_on) {
+        ma_face_homie_hide();
+        eyes_shown(true);
+        s_homie_on = false;
+        ma_face_anim_hold(false, st, now);
+    }
+}
+
 /* ---- touch: the face's own recogniser fed from the display_service observer ---- */
 
 /* Runs inside the LVGL touch read. The face session registers no exit-request callback, so the bottom-edge
@@ -977,6 +1043,8 @@ static void tick_cb(lv_timer_t *t)
     if (state_changed || changed || s_decor_dirty) {
         decor_update(&s_cur, st);
     }
+    homie_sync(&s_cur, st, now);
+    ma_face_homie_tick(now);
     if (s_blink_after && s_state == MA_FACE_IDLE) {
         s_blink_after = false;
         ma_face_anim_blink_now();
@@ -1038,6 +1106,10 @@ static esp_err_t build_screen_locked(void)
     ma_face_icon_set_level(&s_icon, 0);
     s_eye[0] = left;
     s_eye[1] = right;
+    s_screen = screen;
+    s_homie_on = false;
+    s_homie_off_valid = false;
+    ma_face_homie_set_home(screen);
     s_req = req;
     s_resp = resp;
     s_line = line;

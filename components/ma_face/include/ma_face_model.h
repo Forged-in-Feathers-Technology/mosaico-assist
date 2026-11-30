@@ -234,6 +234,37 @@ ma_touch_evt_t ma_touch_rec_feed(ma_touch_rec_t *rec, bool pressed, int16_t x, i
 ma_touch_evt_t ma_touch_rec_feed_face(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
                                       uint32_t now_ms, bool strip_visible);
 
+/* ---- Homie, the on-device agent's face (plan 04-09, D-09, D-25) ---- */
+
+/* Homie replaces the eyes while the on-device agent answers (answerer AGENT) in thinking, thinking-agent,
+ * speaking and idle. The caller adds the idle rule (the caption of the turn is still held). Listening,
+ * muted, disconnected and error never show Homie. NULL v is false. */
+bool ma_face_homie_wanted(const ma_face_view_t *v, ma_face_state_t st);
+/* The same rule from the answerer value alone (the renderer keeps no whole view). */
+bool ma_face_homie_wanted_for(int answerer, ma_face_state_t st);
+
+typedef struct {
+    int16_t x, y, w, h;  /* relative to the Homie box */
+    int16_t r;           /* corner radius */
+} ma_face_hpart_t;
+
+typedef struct {
+    int16_t box_w, box_h;
+    ma_face_hpart_t chimney, body, eye_l, eye_r, mouth;
+    int16_t roof[3][2];  /* the three roof points, relative to the box */
+    int16_t roof_w;      /* roof line width */
+} ma_face_homie_geom_t;
+
+typedef enum {
+    MA_FACE_HOMIE_GEOM_FULL = 0,  /* the UI-SPEC Homie: box 160 x 144 */
+    MA_FACE_HOMIE_GEOM_MARK,      /* the same six parts at 1/4 scale: the 40 x 36 mark (D-25) */
+} ma_face_homie_size_t;
+
+void ma_face_homie_geom(ma_face_homie_size_t size, ma_face_homie_geom_t *out);
+
+#define MA_FACE_MARK_X 32  /* top-left of the Homie mark on an agent screen */
+#define MA_FACE_MARK_Y 70
+
 /* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
 
 typedef struct {

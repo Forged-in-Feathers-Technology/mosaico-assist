@@ -29,6 +29,33 @@ void ma_face_anim_tick(uint32_t now_ms);
 /* One blink now (cancel: "eyes return to idle with one 200 ms blink"); idle only. */
 void ma_face_anim_blink_now(void);
 
+/* While Homie shows, the eyes are hidden: stop their animations and ignore state entries. Releasing
+ * closes the eyes to pills and opens them to `state` over 160 ms. LVGL task only. */
+void ma_face_anim_hold(bool hold, ma_face_state_t state, uint32_t now_ms);
+
+/* ---- ma_face_homie.c: the on-device agent's face (LVGL task only) ---- */
+
+typedef enum {
+    MA_FACE_HOMIE_IDLE_HOLD = 0, /* after an Agent answer, caption still visible: idle blink */
+    MA_FACE_HOMIE_THINKING,      /* look-around, mouth flat */
+    MA_FACE_HOMIE_SPEAKING,      /* bounce 420 ms, mouth in phase */
+    MA_FACE_HOMIE_SCREEN,        /* the agent screen's homie widget: idle blink only (plan 04-18) */
+} ma_face_homie_mode_t;
+
+/* Show Homie with its box origin at (x, y) on `parent`, in `mode`. The six objects are created on the
+ * first call and kept (hidden) afterwards; a different parent moves them there. A call with an unchanged
+ * x, y and mode while shown does nothing. A fresh show in a face mode settles in from y +16 over 200 ms.
+ * Returns false when the objects could not be created (the eyes stay). */
+bool ma_face_homie_show(lv_obj_t *parent, int32_t x, int32_t y, ma_face_homie_mode_t mode);
+/* Hide Homie and stop its animations. When it sits on a screen other than the face, it moves back to
+ * the face screen first: call this before deleting an agent screen. */
+void ma_face_homie_hide(void);
+bool ma_face_homie_visible(void);
+/* The face screen: where hide() returns the objects to. */
+void ma_face_homie_set_home(lv_obj_t *face_screen);
+/* Idle blink schedule (idle-hold and screen modes only); call from the 16 ms tick. */
+void ma_face_homie_tick(uint32_t now_ms);
+
 /* ---- ma_face_icons.c: the microphone, drawn from primitives ---- */
 
 typedef struct {

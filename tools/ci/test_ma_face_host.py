@@ -535,5 +535,67 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual((len(fields[2]), len(fields[3])), (47, 23))
 
 
+    # ---- Homie (plan 04-09, D-09, D-25) ----
+    def homie_wanted(self, state, answerer):
+        return int(self.run_h(["homie", state, answerer]))
+
+    def test_homie_wanted_only_when_the_agent_answers_in_a_turn_or_idle_state(self):
+        ANSWER_NONE, ANSWER_HA, ANSWER_HA_AI, ANSWER_AGENT = range(4)
+        for state in (THINKING, THINKING_AGENT, SPEAKING, IDLE):
+            self.assertEqual(self.homie_wanted(state, ANSWER_AGENT), 1, state)
+            for other in (ANSWER_NONE, ANSWER_HA, ANSWER_HA_AI):
+                self.assertEqual(self.homie_wanted(state, other), 0, (state, other))
+        for state in (LISTENING, MUTED, ERROR, DISCONNECTED):
+            self.assertEqual(self.homie_wanted(state, ANSWER_AGENT), 0, state)
+
+    def homie_geom(self, size):
+        parts = {}
+        for line in self.run_h(["homie_geom", size]).splitlines():
+            f = line.split()
+            parts[f[0]] = tuple(int(x) for x in f[1:])
+        return parts
+
+    def test_homie_geom_full_reproduces_the_ui_spec_table(self):
+        g = self.homie_geom("full")
+        self.assertEqual(g["box"], (160, 144))
+        self.assertEqual(g["chimney"], (112, 8, 20, 36, 4))
+        self.assertEqual(g["body"], (24, 56, 112, 88, 20))
+        # eyes 16 x 32 radius 8 centred at x 64 and 96, y 96; mouth 24 x 8 radius 4 centred at x 80, y 124
+        self.assertEqual(g["eye_l"], (64 - 8, 96 - 16, 16, 32, 8))
+        self.assertEqual(g["eye_r"], (96 - 8, 96 - 16, 16, 32, 8))
+        self.assertEqual(g["mouth"], (80 - 12, 124 - 4, 24, 8, 4))
+        self.assertEqual(g["roof"], (8, 56, 80, 8, 152, 56, 14))
+
+    def test_homie_geom_mark_is_the_same_six_parts_inside_a_40_by_36_box(self):
+        g = self.homie_geom("mark")
+        self.assertEqual(g["box"], (40, 36))
+        bw, bh = g["box"]
+        for name in ("chimney", "body", "eye_l", "eye_r", "mouth"):
+            x, y, w, h, r = g[name]
+            self.assertTrue(x >= 0 and y >= 0 and x + w <= bw and y + h <= bh, (name, g[name]))
+            self.assertTrue(w >= 2 and h >= 2, (name, g[name]))
+        x1, y1, x2, y2, x3, y3, rw = g["roof"]
+        self.assertGreaterEqual(rw, 2)
+        for x, y in ((x1, y1), (x2, y2), (x3, y3)):  # round caps reach half the width further
+            self.assertTrue(rw // 2 <= x <= bw - rw // 2 and rw // 2 <= y <= bh - rw // 2, (x, y, rw))
+
+    def test_homie_mark_geometry(self):
+        header = MODEL_H.read_text()
+        mx = int(re.search(r"#define MA_FACE_MARK_X\s+(\d+)", header).group(1))
+        my = int(re.search(r"#define MA_FACE_MARK_Y\s+(\d+)", header).group(1))
+        self.assertEqual((mx, my), (32, 70))
+        bw, bh = self.homie_geom("mark")["box"]
+        mark = (mx, my, mx + bw, my + bh)  # half open x0, y0, x1, y1
+
+        def clear(zone):
+            x0, y0, x1, y1 = zone
+            return mark[2] <= x0 or mark[0] >= x1 or mark[3] <= y0 or mark[1] >= y1
+
+        self.assertTrue(clear((24, 24, 457, 69)), "chip zone x 24..456, y 24..68")
+        self.assertTrue(clear((80, 76, 401, 101)), "title box x 80..400, y 76..100")
+        self.assertTrue(clear((48, 112, 433, 393)), "body zone x 48..432, y 112..392")
+        self.assertTrue(mark[0] >= 0 and mark[2] <= 480 and mark[1] >= 0 and mark[3] <= 480)
+
+
 if __name__ == "__main__":
     unittest.main()

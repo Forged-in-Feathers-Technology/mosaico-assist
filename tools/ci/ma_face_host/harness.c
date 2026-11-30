@@ -18,6 +18,9 @@
  *   harness toolline KIND             stdin: name line, outcome line; stdout: the composed line (raw bytes)
  *   harness overflow TOTAL | slots TOTAL | badge ANSWERER   stdout: the text, count or "(null)"
  *   harness maperr|mapans|maptool N   the ma_voice_map result for a voice value
+ *   harness homie STATE ANSWERER      1 or 0: ma_face_homie_wanted_for
+ *   harness homie_geom full|mark      one line: "box W H" then "chimney|body|eye_l|eye_r|mouth X Y W H R"
+ *                                     per part and "roof X1 Y1 X2 Y2 X3 Y3 W"
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -241,6 +244,27 @@ int main(int argc, char **argv)
                    latest.tool_a_kind, latest.tool_a_name, latest.tool_a_outcome,
                    latest.tool_b_kind, latest.tool_b_name, latest.tool_b_outcome);
         }
+        return 0;
+    }
+    if (strcmp(argv[1], "homie") == 0 && argc == 4) {
+        printf("%d\n", ma_face_homie_wanted_for(atoi(argv[3]), (ma_face_state_t)atoi(argv[2])) ? 1 : 0);
+        return 0;
+    }
+    if (strcmp(argv[1], "homie_geom") == 0 && argc == 3) {
+        ma_face_homie_geom_t g;
+        memset(&g, 0x7F, sizeof(g));
+        ma_face_homie_geom(strcmp(argv[2], "mark") == 0 ? MA_FACE_HOMIE_GEOM_MARK : MA_FACE_HOMIE_GEOM_FULL, &g);
+        printf("box %d %d\n", g.box_w, g.box_h);
+        const struct { const char *n; const ma_face_hpart_t *p; } parts[] = {
+            {"chimney", &g.chimney}, {"body", &g.body}, {"eye_l", &g.eye_l},
+            {"eye_r", &g.eye_r}, {"mouth", &g.mouth},
+        };
+        for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+            printf("%s %d %d %d %d %d\n", parts[i].n, parts[i].p->x, parts[i].p->y, parts[i].p->w,
+                   parts[i].p->h, parts[i].p->r);
+        }
+        printf("roof %d %d %d %d %d %d %d\n", g.roof[0][0], g.roof[0][1], g.roof[1][0], g.roof[1][1],
+               g.roof[2][0], g.roof[2][1], g.roof_w);
         return 0;
     }
     if (strcmp(argv[1], "link") == 0 && argc == 7) {

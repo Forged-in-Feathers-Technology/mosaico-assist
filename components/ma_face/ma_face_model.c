@@ -532,3 +532,72 @@ void ma_face_provision_lines(const char *ap_ssid, const char *ap_ip, char *line1
         (void)snprintf(line2, cap2, "Then open http://%s/ to set up", ip);
     }
 }
+
+/* ---- Homie ---- */
+
+bool ma_face_homie_wanted_for(int answerer, ma_face_state_t st)
+{
+    if (answerer != MA_FACE_ANSWER_AGENT) {
+        return false;
+    }
+    return st == MA_FACE_THINKING || st == MA_FACE_THINKING_AGENT || st == MA_FACE_SPEAKING ||
+           st == MA_FACE_IDLE;
+}
+
+bool ma_face_homie_wanted(const ma_face_view_t *v, ma_face_state_t st)
+{
+    return v != NULL && ma_face_homie_wanted_for(v->answerer, st);
+}
+
+/* One quarter, rounded to the nearest pixel (half up). */
+static int16_t q4(int16_t v)
+{
+    return (int16_t)((v + 2) / 4);
+}
+
+static int16_t q4_min2(int16_t v)
+{
+    int16_t r = q4(v);
+    return r < 2 ? 2 : r;
+}
+
+static ma_face_hpart_t part_mark(ma_face_hpart_t p)
+{
+    ma_face_hpart_t m = {q4(p.x), q4(p.y), q4_min2(p.w), q4_min2(p.h), q4(p.r)};
+    return m;
+}
+
+void ma_face_homie_geom(ma_face_homie_size_t size, ma_face_homie_geom_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    /* the UI-SPEC Homie table; eye and mouth positions are the top-left of centres (64, 96) and (80, 124) */
+    static const ma_face_homie_geom_t full = {
+        .box_w = 160,
+        .box_h = 144,
+        .chimney = {112, 8, 20, 36, 4},
+        .body = {24, 56, 112, 88, 20},
+        .eye_l = {56, 80, 16, 32, 8},
+        .eye_r = {88, 80, 16, 32, 8},
+        .mouth = {68, 120, 24, 8, 4},
+        .roof = {{8, 56}, {80, 8}, {152, 56}},
+        .roof_w = 14,
+    };
+    if (size != MA_FACE_HOMIE_GEOM_MARK) {
+        *out = full;
+        return;
+    }
+    out->box_w = q4(full.box_w);
+    out->box_h = q4(full.box_h);
+    out->chimney = part_mark(full.chimney);
+    out->body = part_mark(full.body);
+    out->eye_l = part_mark(full.eye_l);
+    out->eye_r = part_mark(full.eye_r);
+    out->mouth = part_mark(full.mouth);
+    for (int i = 0; i < 3; i++) {
+        out->roof[i][0] = q4(full.roof[i][0]);
+        out->roof[i][1] = q4(full.roof[i][1]);
+    }
+    out->roof_w = q4_min2(full.roof_w);
+}

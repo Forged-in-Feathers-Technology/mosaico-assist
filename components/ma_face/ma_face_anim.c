@@ -38,6 +38,8 @@ static int32_t s_dy;          /* bounce, negative is up */
 static bool s_idle;
 static uint32_t s_next_blink_ms, s_next_gaze_ms;
 static bool s_second_blink_due;
+static bool s_held;           /* Homie owns the band: the eyes are hidden and do not move */
+static uint32_t s_force_morph_ms; /* one-shot override of the next morph duration */
 static uint32_t s_rng = 0x2545F491u;
 
 /* brows: left slants up towards the centre, right is flat (error only) */
@@ -295,6 +297,10 @@ static shape_t target(ma_face_state_t st, uint32_t *morph_ms)
 void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
 {
     stop_all();
+    if (s_held) {
+        s_idle = false; /* nothing runs on hidden eyes; ma_face_anim_hold(false) restarts the state */
+        return;
+    }
 
     /* bake the running offsets into the start shape so nothing jumps */
     s_from = s_cur;
@@ -311,6 +317,10 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
 
     uint32_t morph_ms = 200;
     s_to = target(st, &morph_ms);
+    if (s_force_morph_ms != 0) {
+        morph_ms = s_force_morph_ms;
+        s_force_morph_ms = 0;
+    }
     s_cur = s_from;
 
     show_brows(st == MA_FACE_ERROR);
@@ -373,6 +383,25 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
     default:
         break;
     }
+}
+
+void ma_face_anim_hold(bool hold, ma_face_state_t state, uint32_t now_ms)
+{
+    if (hold) {
+        stop_all();
+        s_idle = false;
+        s_held = true;
+        return;
+    }
+    if (!s_held) {
+        return;
+    }
+    s_held = false;
+    /* the eyes come back as closed pills at the idle position and open to the state's shape */
+    s_cur = (shape_t){CLOSED_H, CLOSED_H, CENTRE_Y, 0, s_cur.color};
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
+    s_force_morph_ms = 160;
+    ma_face_anim_enter(state, now_ms);
 }
 
 static void start_blink(void)
