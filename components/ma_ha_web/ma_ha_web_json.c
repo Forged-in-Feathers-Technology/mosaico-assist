@@ -33,6 +33,15 @@ static int emit(cJSON *root, char *out, size_t cap)
     return rc;
 }
 
+static const char *pres_mode_name(ma_ha_pres_mode_t m)
+{
+    switch (m) {
+    case MA_HA_PRES_MODE_ON: return "on";
+    case MA_HA_PRES_MODE_HA: return "ha";
+    default:                 return "off";
+    }
+}
+
 static const char *brain_name(ma_ha_brain_t b)
 {
     switch (b) {
@@ -84,6 +93,7 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm
         cJSON_AddBoolToObject(root, "allow_alarm", view->allow_alarm) == NULL ||
         cJSON_AddBoolToObject(root, "allow_covers", view->allow_covers) == NULL ||
         cJSON_AddBoolToObject(root, "allow_scripts", view->allow_scripts) == NULL ||
+        cJSON_AddStringToObject(root, "presence_mode", pres_mode_name(view->presence_mode)) == NULL ||
         cJSON_AddBoolToObject(root, "llm_key_set", llm != NULL && llm->llm_key_set) == NULL ||
         cJSON_AddStringToObject(root, "llm_provider",
                                 llm != NULL && provider_ok(llm->llm_provider) ? llm->llm_provider : "") == NULL) {
@@ -184,6 +194,7 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
     static const char *const f_alarm = "allow_alarm";
     static const char *const f_covers = "allow_covers";
     static const char *const f_scripts = "allow_scripts";
+    static const char *const f_pres_mode = "presence_mode";
     if (out == NULL) {
         return MA_HA_WEB_ERR_JSON;
     }
@@ -293,6 +304,20 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
         out->has_allow_scripts = get_bool(item, &out->allow_scripts);
         bad = out->has_allow_scripts ? NULL : f_scripts;
     }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_mode)) != NULL) {
+        /* D-20: exactly off, on or ha. */
+        const char *v = cJSON_IsString(item) ? item->valuestring : NULL;
+        if (v != NULL && strcmp(v, "off") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_OFF;
+        } else if (v != NULL && strcmp(v, "on") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_ON;
+        } else if (v != NULL && strcmp(v, "ha") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_HA;
+        } else {
+            bad = f_pres_mode;
+        }
+        out->has_presence_mode = (bad == NULL);
+    }
     cJSON_Delete(root);
     if (bad != NULL) {
         memset(out, 0, sizeof(*out));
@@ -315,7 +340,7 @@ int ma_ha_web_build_error(const char *field, char *out, size_t cap)
                strcmp(field, "sensitivity") == 0 || strcmp(field, "brain") == 0 ||
                strcmp(field, "brain_agent") == 0 || strcmp(field, "allow_locks") == 0 ||
                strcmp(field, "allow_alarm") == 0 || strcmp(field, "allow_covers") == 0 ||
-               strcmp(field, "allow_scripts") == 0) {
+               strcmp(field, "allow_scripts") == 0 || strcmp(field, "presence_mode") == 0) {
         /* Only the known field names are ever written; anything else is not echoed. */
         snprintf(code, sizeof(code), "%s_invalid", field);
     } else {

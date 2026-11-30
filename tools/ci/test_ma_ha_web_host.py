@@ -33,7 +33,8 @@ OTHER = "https" + ":" + "//other.test"
 
 # D-09, D-13: a device that never saved a brain or a switch.
 FRESH = {"brain": "auto", "brain_agent": "", "allow_locks": False, "allow_alarm": False,
-         "allow_covers": False, "allow_scripts": False, "llm_key_set": False, "llm_provider": ""}
+         "allow_covers": False, "allow_scripts": False, "llm_key_set": False, "llm_provider": "",
+         "presence_mode": "off"}
 
 
 def compile_harness(out):
@@ -72,7 +73,8 @@ class HostCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode("utf-8")
 
-    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None, llm=None):
+    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None, llm=None,
+            extras=()):
         """brain is None (a fresh device) or (brain, agent, locks, alarm, covers, scripts); llm is None
         (the NULL the builder tolerates) or (key_set, provider)."""
         tail = []
@@ -82,20 +84,22 @@ class HostCase(unittest.TestCase):
             if llm is not None:
                 tail += ["1" if llm[0] else "0", llm[1] or "-"]
         rc, _, body = self.run_bin("get", local or "-", remote or "-", active, "1" if token_set else "0",
-                                   pipeline or "-", sens, cap, *tail).rstrip("\n").partition("\t")
+                                   pipeline or "-", sens, cap, *tail, *("+" + e for e in extras)).rstrip("\n").partition("\t")
         return int(rc), body
 
-    def apply(self, local, remote, active, token_set, body, prior=None):
+    def apply(self, local, remote, active, token_set, body, prior=None, extras=()):
         """The stored state after one POST body, through the real parser and ma_ha_cfg_core_apply.
         prior is the stored brain block "brain|agent|locks|alarm|covers|scripts" (default: a fresh device)."""
         raw = body if isinstance(body, str) else json.dumps(body)
         extra = [prior] if prior is not None else []
-        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw, *extra)
+        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw, *extra,
+                            *("+" + e for e in extras))
         row = dict(kv.partition("=")[::2] for kv in line.rstrip("\n").split("\t"))
         row["rc"] = int(row["rc"])
-        for k in ("token_set", "erase", "set", "changed", "locks", "alarm", "covers", "scripts"):
+        for k in ("token_set", "erase", "set", "changed", "locks", "alarm", "covers", "scripts", "pchanged"):
             row[k] = row[k] == "1"
         row["brain"] = ["auto", "claw", "ha", "off"][int(row["brain"])]
+        row["presence"] = ["off", "on", "ha"][int(row["presence"])]
         return row
 
     def post(self, bodies):
@@ -140,7 +144,7 @@ class GetBody(HostCase):
         self.assertEqual(list(json.loads(body)),
                          ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity",
                           "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts",
-                          "llm_key_set", "llm_provider"])
+                          "presence_mode", "llm_key_set", "llm_provider"])
         self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
                                             "token_set": True, "pipeline": "abc123", "sensitivity": "quick",
                                             **FRESH})
@@ -392,6 +396,49 @@ class BrainAndSwitches(HostCase):
         self.assertEqual(row["rc"], 0)
         self.assertEqual((row["brain"], row["locks"], row["alarm"], row["covers"], row["scripts"]),
                          ("0:0",) * 5)
+
+
+class PresenceMode(HostCase):
+    """D-19, D-20: presence is off until the device's own page says otherwise."""
+
+    def test_presence_default_off_d19(self):
+        # a fresh store: GET says off, the stored-byte reader says off for a missing key
+        _, body = self.get("", False, "", "default")
+        self.assertEqual(json.loads(body)["presence_mode"], "off")
+        self.assertEqual(self.run_bin("presmode", "-").strip(), "off")
+
+    def test_a_posted_mode_is_stored_and_read_back_without_a_reconnect(self):
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "on"})
+        self.assertEqual((st["rc"], st["presence"], st["pchanged"], st["changed"]), (0, "on", True, False))
+        _, body = self.get(BASE, True, "", "default", extras=("presence_mode=1",))
+        self.assertEqual(json.loads(body)["presence_mode"], "on")
+        # the same value again changes nothing
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "on"}, extras=("presence_mode=1",))
+        self.assertEqual((st["presence"], st["pchanged"]), ("on", False))
+
+    def test_every_mode_name_parses_and_anything_else_is_presence_mode_invalid(self):
+        for name, val in (("off", 0), ("on", 1), ("ha", 2)):
+            row, = self.post([{"presence_mode": name}])
+            self.assertEqual((row["rc"], row["presence"]), (0, "1:%d" % val), name)
+        for bad in ("auto", "On", "", "true", 1, True, None):
+            row, = self.post([{"url_local": BASE, "presence_mode": bad}])
+            self.assertEqual((row["rc"], row["err"], row["presence"], row["local"]),
+                             (-2, "presence_mode", "0:0", "0:"), bad)
+        self.assertEqual(json.loads(self.error("presence_mode")[1]), {"error": "presence_mode_invalid"})
+
+    def test_an_invalid_mode_leaves_the_stored_one_unchanged(self):
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "auto"}, extras=("presence_mode=2",))
+        self.assertEqual((st["rc"], st["presence"], st["pchanged"]), (-2, "ha", False))
+
+    def test_a_stored_byte_outside_0_to_2_reads_as_off(self):
+        for stored, want in ((0, "off"), (1, "on"), (2, "ha")):
+            self.assertEqual(self.run_bin("presmode", stored).strip(), want, stored)
+        for stored in (3, 7, 128, 255):
+            self.assertEqual(self.run_bin("presmode", stored).strip(), "off", stored)
+
+    def test_a_save_of_only_presence_never_reconnects(self):
+        st = self.apply(BASE, CLOUD, "remote", True, {"presence_mode": "ha"})
+        self.assertEqual((st["changed"], st["erase"], st["set"], st["pchanged"]), (False, False, False, True))
 
 
 class ConnectionChanged(HostCase):

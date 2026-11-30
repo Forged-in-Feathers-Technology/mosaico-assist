@@ -15,6 +15,9 @@
  *   error FIELD CAP       ma_ha_web_build_error (FIELD "-" means NULL) -> rc, then the body
  *   ctype VALUE|-         ma_ha_web_is_json_content_type (- is NULL) -> 1 or 0
  *   tpost                 stdin: one POST /api/ha/test body per line -> rc, err, url, token
+ *   presmode STORED|-     ma_ha_pres_mode_from_stored (- is a missing key) -> off, on or ha
+ *   Phase 4 settings: get and apply accept trailing "+key=value" arguments that set a field of
+ *   the stored view (presence_mode=0..2); they are removed before the positional arguments are read.
  *   tresult STATE CAUSE OK ADMIN HTTP VER PREFERRED CAP [ID|NAME ...] [@ok] [@ID|NAME ...]
  *        ma_ha_web_build_test_result; STATE is idle, running or done, CAUSE a cause name. An
  *        entry that starts with @ is an agent; the bare entry @ok sets agents_ok
@@ -31,13 +34,38 @@ static const char *dash(const char *v)
     return strcmp(v, "-") ? v : "";
 }
 
+/* Apply one "key=value" extra to a stored view (test data). */
+static void view_extra(ma_ha_cfg_view_t *view, const char *kv)
+{
+    if (strncmp(kv, "presence_mode=", 14) == 0) {
+        view->presence_mode = ma_ha_pres_mode_from_stored((unsigned char)atoi(kv + 14));
+    }
+}
+
+/* Take the "+key=value" arguments out of argv (after the command word), apply them to view and
+ * return the new argc. */
+static int take_extras(int argc, char **argv, ma_ha_cfg_view_t *view)
+{
+    int n = 0;
+    for (int i = 0; i < argc; i++) {
+        if (i >= 2 && argv[i][0] == '+' && strchr(argv[i], '=') != NULL) {
+            view_extra(view, argv[i] + 1);
+        } else {
+            argv[n++] = argv[i];
+        }
+    }
+    return n;
+}
+
 static int cmd_get(int argc, char **argv)
 {
+    ma_ha_cfg_view_t extras;
+    memset(&extras, 0, sizeof extras);
+    argc = take_extras(argc, argv, &extras);
     if (argc != 9 && argc != 15 && argc != 17) {
         return 2;
     }
-    ma_ha_cfg_view_t view;
-    memset(&view, 0, sizeof view);
+    ma_ha_cfg_view_t view = extras;
     if (argc >= 15) {
         view.brain = ma_ha_brain_from_stored((unsigned char)(strcmp(argv[9], "claw") == 0 ? 1
                                              : strcmp(argv[9], "ha") == 0 ? 2
@@ -70,11 +98,12 @@ static int cmd_get(int argc, char **argv)
 
 static int cmd_apply(int argc, char **argv)
 {
+    ma_ha_cfg_view_t view;
+    memset(&view, 0, sizeof view);
+    argc = take_extras(argc, argv, &view);
     if (argc != 7 && argc != 8) {
         return 2;
     }
-    ma_ha_cfg_view_t view;
-    memset(&view, 0, sizeof view);
     snprintf(view.url_local, sizeof view.url_local, "%s", dash(argv[2]));
     snprintf(view.url_remote, sizeof view.url_remote, "%s", dash(argv[3]));
     view.active = strcmp(argv[4], "remote") == 0 ? MA_HA_SLOT_REMOTE : MA_HA_SLOT_LOCAL;
@@ -101,16 +130,18 @@ static int cmd_apply(int argc, char **argv)
     ma_ha_cfg_update_t u;
     const char *bad = NULL;
     int rc = ma_ha_web_parse_post(argv[6], strlen(argv[6]), &u, &bad);
-    ma_ha_cfg_effect_t fx = {false, false, false};
+    ma_ha_cfg_effect_t fx;
+    memset(&fx, 0, sizeof fx);
     if (rc == 0) {
         fx = ma_ha_cfg_core_apply(&view, &u);
     }
     printf("rc=%d\tlocal=%s\tremote=%s\tactive=%s\ttoken_set=%d\terase=%d\tset=%d\tchanged=%d"
-           "\tbrain=%d\tagent=%s\tlocks=%d\talarm=%d\tcovers=%d\tscripts=%d\n", rc,
+           "\tbrain=%d\tagent=%s\tlocks=%d\talarm=%d\tcovers=%d\tscripts=%d"
+           "\tpresence=%d\tpchanged=%d\n", rc,
            view.url_local, view.url_remote, view.active == MA_HA_SLOT_REMOTE ? "remote" : "local",
            view.token_set, fx.erase_token, fx.set_token, fx.connection_changed, (int)view.brain,
            view.brain_agent, view.allow_locks, view.allow_alarm, view.allow_covers,
-           view.allow_scripts);
+           view.allow_scripts, (int)view.presence_mode, fx.presence_changed);
     return 0;
 }
 
@@ -127,12 +158,12 @@ static int cmd_post(void)
         int rc = ma_ha_web_parse_post(line, n, &u, &bad);
         printf("rc=%d\terr=%s\tlocal=%d:%s\tremote=%d:%s\tactive=%d:%d\ttoken=%d:%s\t"
                "pipeline=%d:%s\teos=%d:%d\tbrain=%d:%d\tagent=%d:%s\tlocks=%d:%d\talarm=%d:%d\t"
-               "covers=%d:%d\tscripts=%d:%d\n", rc, bad ? bad : "", u.has_url_local, u.url_local,
+               "covers=%d:%d\tscripts=%d:%d\tpresence=%d:%d\n", rc, bad ? bad : "", u.has_url_local, u.url_local,
                u.has_url_remote, u.url_remote, u.has_active, (int)u.active, u.has_token, u.token,
                u.has_pipeline, u.pipeline, u.has_eos, (int)u.eos, u.has_brain, (int)u.brain,
                u.has_brain_agent, u.brain_agent, u.has_allow_locks, u.allow_locks,
                u.has_allow_alarm, u.allow_alarm, u.has_allow_covers, u.allow_covers,
-               u.has_allow_scripts, u.allow_scripts);
+               u.has_allow_scripts, u.allow_scripts, u.has_presence_mode, (int)u.presence_mode);
     }
     return 0;
 }
@@ -174,6 +205,19 @@ static int cmd_brain(int argc, char **argv)
     }
     printf("%s\n", b == MA_HA_BRAIN_CLAW ? "claw" : b == MA_HA_BRAIN_HA ? "ha"
            : b == MA_HA_BRAIN_OFF ? "off" : "auto");
+    return 0;
+}
+
+static int cmd_presmode(int argc, char **argv)
+{
+    if (argc != 3) {
+        return 2;
+    }
+    ma_ha_pres_mode_t m = MA_HA_PRES_MODE_OFF;
+    if (strcmp(argv[2], "-") != 0) {
+        m = ma_ha_pres_mode_from_stored((unsigned char)atoi(argv[2]));
+    }
+    printf("%s\n", m == MA_HA_PRES_MODE_ON ? "on" : m == MA_HA_PRES_MODE_HA ? "ha" : "off");
     return 0;
 }
 
@@ -266,6 +310,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "brain") == 0) {
         return cmd_brain(argc, argv);
+    }
+    if (strcmp(argv[1], "presmode") == 0) {
+        return cmd_presmode(argc, argv);
     }
     if (strcmp(argv[1], "eos") == 0) {
         return cmd_eos(argc, argv);

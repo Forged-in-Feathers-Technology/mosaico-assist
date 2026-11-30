@@ -27,6 +27,7 @@ static const char *TAG = "ma_ha_cfg";
 #define KEY_ALLOW_ALARM "allow_alarm"
 #define KEY_ALLOW_COVERS "allow_covers"
 #define KEY_ALLOW_SCRIPTS "allow_scripts"
+#define KEY_PRES_MODE "pres_mode"
 
 static SemaphoreHandle_t s_lock;
 static void (*s_change_cb)(void *ctx);
@@ -187,6 +188,15 @@ static esp_err_t read_view(nvs_handle_t h, ma_ha_cfg_view_t *out)
     if (err == ESP_OK) {
         err = read_switch(h, KEY_ALLOW_SCRIPTS, &out->allow_scripts);
     }
+    if (err == ESP_OK) {
+        /* D-19: a missing or out-of-range pres_mode is off. */
+        uint8_t pm = 0;
+        esp_err_t perr = nvs_get_u8(h, KEY_PRES_MODE, &pm);
+        if (perr != ESP_OK && perr != ESP_ERR_NVS_NOT_FOUND) {
+            err = perr;
+        }
+        out->presence_mode = (perr == ESP_OK) ? ma_ha_pres_mode_from_stored(pm) : MA_HA_PRES_MODE_OFF;
+    }
     if (err != ESP_OK) {
         memset(out, 0, sizeof(*out));
     }
@@ -309,6 +319,9 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
             }
             if (err == ESP_OK && u->has_allow_scripts) {
                 err = nvs_set_u8(h, KEY_ALLOW_SCRIPTS, st->allow_scripts ? 1 : 0);
+            }
+            if (err == ESP_OK && u->has_presence_mode) {
+                err = nvs_set_u8(h, KEY_PRES_MODE, (uint8_t)st->presence_mode);
             }
             changed = fx.connection_changed;
         }

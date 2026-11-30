@@ -16,7 +16,7 @@ static void put(char *dst, size_t cap, const char *src)
 
 ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg_update_t *u)
 {
-    ma_ha_cfg_effect_t fx = {false, false, false};
+    ma_ha_cfg_effect_t fx = {0};
     if (state == NULL || u == NULL) {
         return fx;
     }
@@ -65,6 +65,11 @@ ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg
     }
     if (u->has_allow_scripts) {
         state->allow_scripts = u->allow_scripts;
+    }
+    if (u->has_presence_mode) {
+        const ma_ha_pres_mode_t mode = ma_ha_pres_mode_from_stored((unsigned char)u->presence_mode);
+        fx.presence_changed = mode != state->presence_mode;
+        state->presence_mode = mode;
     }
     fx.connection_changed = fx.erase_token || fx.set_token ||
         strcmp(before.url_local, state->url_local) != 0 ||

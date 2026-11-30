@@ -40,8 +40,8 @@ bool ma_ha_web_is_json_content_type(const char *value);
 /*
  * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline,
  * sensitivity, brain ("auto", "claw", "ha" or "off"), brain_agent and the four booleans
- * allow_locks, allow_alarm, allow_covers, allow_scripts, llm_key_set and llm_provider, in that
- * order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
+ * allow_locks, allow_alarm, allow_covers, allow_scripts, then the Phase 4 key presence_mode ("off",
+ * "on" or "ha"), then llm_key_set and llm_provider (always last), in that order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
  * the length, or -1 when it does not fit in cap (out is then empty).
  */
 int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
@@ -52,7 +52,7 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm
  * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
  * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline",
  * "sensitivity", "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers" or
- * "allow_scripts". brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
+ * "allow_scripts" or "presence_mode" (exactly off, on or ha, D-20). brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
  * backslash or control character, never conversation.home_assistant; the switches are JSON
  * booleans only. There is no field for an MCP server switch (D-19). Any subset may be present;
  * keys other than those (including the old "url") are ignored.

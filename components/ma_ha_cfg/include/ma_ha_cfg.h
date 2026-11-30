@@ -43,6 +43,21 @@ static inline ma_ha_brain_t ma_ha_brain_from_stored(unsigned char stored)
     return stored <= (unsigned char)MA_HA_BRAIN_OFF ? (ma_ha_brain_t)stored : MA_HA_BRAIN_AUTO;
 }
 
+/* Presence mode (D-19, D-20): off, on (always watch) or ha (watch while the remote helper says so).
+ * Any stored value other than 0..2 reads as off, and so does a missing key: no install ever turns
+ * the camera on by default. Only an explicit POST from the device's own web page changes it. */
+typedef enum {
+    MA_HA_PRES_MODE_OFF = 0,
+    MA_HA_PRES_MODE_ON = 1,
+    MA_HA_PRES_MODE_HA = 2,
+} ma_ha_pres_mode_t;
+
+static inline ma_ha_pres_mode_t ma_ha_pres_mode_from_stored(unsigned char stored)
+{
+    return stored <= (unsigned char)MA_HA_PRES_MODE_HA ? (ma_ha_pres_mode_t)stored
+                                                       : MA_HA_PRES_MODE_OFF;
+}
+
 /* End-of-speech sensitivity. Any stored value other than 1 reads as default. */
 typedef enum {
     MA_HA_EOS_DEFAULT = 0,
@@ -81,6 +96,7 @@ typedef struct {
     bool allow_alarm;
     bool allow_covers;
     bool allow_scripts;   /* script, scene, button, input_button and automation (D-20) */
+    ma_ha_pres_mode_t presence_mode;   /* off unless an explicit save says otherwise (D-19) */
 } ma_ha_cfg_view_t;
 
 /* The address of the active slot ("" when it is empty). */
@@ -105,6 +121,7 @@ typedef struct {
     bool has_allow_alarm;
     bool has_allow_covers;
     bool has_allow_scripts;
+    bool has_presence_mode;
     char url_local[MA_HA_CFG_URL_CAP];
     char url_remote[MA_HA_CFG_URL_CAP];
     ma_ha_slot_t active;
@@ -117,6 +134,7 @@ typedef struct {
     bool allow_alarm;
     bool allow_covers;
     bool allow_scripts;
+    ma_ha_pres_mode_t presence_mode;
 } ma_ha_cfg_update_t;
 
 /* What the store must do with the token after ma_ha_cfg_core_apply. */
@@ -127,6 +145,8 @@ typedef struct {
      * A save of only brain, brain_agent or a switch leaves it false (UI-SPEC: those take effect on
      * the next turn). A new token always counts: the stored one cannot be compared. */
     bool connection_changed;
+    /* The presence mode changed: presence consumers re-read it, the link is not touched. */
+    bool presence_changed;
 } ma_ha_cfg_effect_t;
 
 /* Pure, no IDF call (host-tested): apply u to *state as a save would. Sets the flagged fields of
