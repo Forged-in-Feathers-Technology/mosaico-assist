@@ -138,6 +138,7 @@ static void session_end(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
     c->tmpl_sub_id = 0;
     c->ent_dirty = false;
     c->tmpl_dirty = false;
+    c->tmpl_sent = false;
     c->question_seen[0] = '\0';
     c->occ_sent_valid = false;   /* the next session sends the desired occupancy again */
 }
@@ -544,7 +545,7 @@ static void end_sub(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t sub_
     }
 }
 
-static void flush_entities(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
+static void flush_entities(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs, uint32_t now)
 {
     if (c->phase != MA_LINK_PH_UP) {
         return;
@@ -562,6 +563,13 @@ static void flush_entities(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
             send_own(c, outs, MA_LINK_SEND_SUBSCRIBE_ENTITIES, id, 0);
         }
     }
+    /* HA renders the template once and lists no listeners (its live answer at the 04-16 bench), so it
+     * never sends a new result by itself: a render that found nothing (adopted later) or whose event
+     * never arrived is asked again, until one id is found. */
+    if (!c->tmpl_dirty && c->tmpl_sent && c->device_name[0] != '\0' && c->sat_found[0] == '\0' &&
+        elapsed(now, c->tmpl_sent_ms) >= MA_LINK_SAT_RETRY_MS) {
+        c->tmpl_dirty = true;
+    }
     if (c->tmpl_dirty) {
         if (c->tmpl_sub_id != 0) {
             end_sub(c, outs, c->tmpl_sub_id);
@@ -572,6 +580,8 @@ static void flush_entities(ma_ha_link_core_t *c, ma_ha_link_outs_t *outs)
         } else if (pending_add(c, MA_LINK_CMD_RENDER_TEMPLATE, &id) != NULL) {
             c->tmpl_sub_id = id;
             c->tmpl_dirty = false;
+            c->tmpl_sent = true;
+            c->tmpl_sent_ms = now;
             send_own(c, outs, MA_LINK_SEND_RENDER_TEMPLATE, id, 0);
         }
     }
@@ -680,7 +690,7 @@ void ma_ha_link_core_step(ma_ha_link_core_t *c, const ma_ha_link_in_t *in, ma_ha
         }
         break;
     }
-    flush_entities(c, outs);
+    flush_entities(c, outs, now);
     settle(c, outs, now);
 }
 

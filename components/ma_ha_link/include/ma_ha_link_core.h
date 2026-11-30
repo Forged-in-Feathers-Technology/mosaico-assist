@@ -37,6 +37,7 @@ extern "C" {
 #define MA_LINK_OUT_MAX        8
 #define MA_LINK_PIPELINE_CAP   64        /* pipeline id with its NUL (same as ma_ha_cfg) */
 #define MA_LINK_AGENT_LIST_MS  20000u    /* an agent list left unanswered this long is given up on */
+#define MA_LINK_SAT_RETRY_MS   60000u    /* satellite template re-sent this long after a render found nothing */
 #define MA_LINK_ENT_OUT_MAX    3         /* entity outputs one incoming event can produce */
 
 typedef enum {
@@ -191,6 +192,8 @@ typedef struct {
     char sat_found[MA_HA_ENTITY_ID_CAP];        /* discovered by the template, "" when not exactly one */
     bool tmpl_dirty;
     uint32_t tmpl_sub_id;
+    bool tmpl_sent;              /* a template went out in this session, at tmpl_sent_ms */
+    uint32_t tmpl_sent_ms;
     /* counters */
     unsigned dropped;            /* messages with an unknown id */
     unsigned bad;                /* messages that did not parse */

@@ -1,0 +1,3 @@
+{"kind": "send", "msg": {"id": 3, "template": "[[redacted:261]]", "timeout": 5, "type": "render_template"}, "seq": 0, "t": 1.0290301869390532}
+{"kind": "recv", "msg": {"id": 3, "result": null, "success": true, "type": "result"}, "seq": 1, "t": 1.0328428299399093}
+{"kind": "recv", "msg": {"event": {"listeners": {"all": false, "domains": [], "entities": [], "time": false}, "result": "[[entity:1]]"}, "id": 3, "type": "event"}, "seq": 2, "t": 1.0328678019577637}

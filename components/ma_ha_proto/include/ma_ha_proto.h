@@ -49,7 +49,8 @@ extern "C" {
 #define MA_HA_ANSWER_ENTITY   "input_text.mosaico_answer"
 #define MA_HA_INPUT_TEXT_MAX  255    /* longest value written to a helper, in UTF-8 bytes */
 
-/* Satellite discovery (D-22): the template rendered once per link-up. __NAME__ is replaced by the
+/* Satellite discovery (D-22): the template rendered at every link-up, and again every
+ * MA_LINK_SAT_RETRY_MS while it found nothing (HA never re-renders it). __NAME__ is replaced by the
  * device name; the text is the same as SATELLITE_TEMPLATE of spikes/common/ha_guard.py (a test
  * compares them) so the probe guard and the device cannot drift apart. */
 #define MA_HA_SAT_NAME_SLOT   "__NAME__"

@@ -22,6 +22,9 @@ HARNESS = HERE / "ma_ha_link_core_host" / "harness.c"
 PROTO = ROOT / "components" / "ma_ha_proto"
 LINK = ROOT / "components" / "ma_ha_link"
 ENT_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-subscribe-entities.jsonl"
+# HA's live answer to the satellite template at the 04-16 bench (satellite adopted): [[entity:1]] is the
+# found satellite id (36 characters, as SAT_ID). Its event lists no listeners: HA never renders it again.
+LIVE_TMPL_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-render-template-live.jsonl"
 GUARD = ROOT / "spikes" / "common" / "ha_guard.py"
 QUESTION = "input_text.mosaico_question"
 ANSWER = "input_text.mosaico_answer"
@@ -559,6 +562,29 @@ def template_event(sub, result):
     return json.dumps({"id": sub, "type": "event", "event": {"result": result, "listeners": {"all": False}}})
 
 
+def live_template_replies(sub, result):
+    """HA's two live answers to the satellite template (result, then the event), compact as HA writes
+    them, with the id of this subscription and `result` in place of the found satellite."""
+    out = []
+    for line in LIVE_TMPL_FIXTURE.read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        if rec["kind"] != "recv":
+            continue
+        msg = rec["msg"]
+        msg["id"] = sub
+        out.append(json.dumps(msg, separators=(",", ":")).replace("[[entity:1]]", result))
+    return out
+
+
+def header_ms(name):
+    """A millisecond constant of ma_ha_link_core.h, so the test follows the header."""
+    text = (LINK / "include" / "ma_ha_link_core.h").read_text(encoding="utf-8")
+    found = re.search(r"#define %s\s+(\d+)u?" % name, text)
+    if found is None:
+        raise AssertionError("%s not in ma_ha_link_core.h" % name)
+    return int(found.group(1))
+
+
 def error_result(ident):
     return json.dumps({"id": ident, "type": "result", "success": False,
                        "error": {"code": "template_error", "message": "x"}})
@@ -754,6 +780,39 @@ class SatelliteDiscovery(EntityCase):
         sub2 = sends(row2, "RENDER_TEMPLATE")[0]["id"]
         send2("text 60 " + json.dumps({"id": sub2, "type": "event", "event": {"error": "boom", "level": "ERROR"}}))
         self.assertEqual(self.info(send2("info"))["template_errors"], "1")
+
+    def test_a_render_that_found_nothing_or_never_came_is_asked_again_after_the_retry_time(self):
+        retry = header_ms("MA_LINK_SAT_RETRY_MS")
+        for case in ("empty", "lost"):
+            with self.subTest(case=case):
+                send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+                sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+                result, empty = live_template_replies(sub, "")
+                self.assertEqual(send("text 60 " + result), "none")
+                if case == "empty":   # rendered before the satellite existed in HA
+                    self.assertEqual(send("text 61 " + empty), "OUT SATELLITE -")
+                # case "lost": the event never reached the core (dropped on the way)
+                self.assertEqual(send("tick %d" % (self.t_up + retry - 1)), "none")
+                row = send("tick %d" % (self.t_up + retry))
+                self.assertEqual(sends(row, "UNSUBSCRIBE_ENTITIES")[0]["subscription"], sub)
+                again = sends(row, "RENDER_TEMPLATE")
+                self.assertEqual(len(again), 1)
+                self.assertEqual(again[0]["template"], guard_template(SAT_NAME))
+                result2, found = live_template_replies(again[0]["id"], SAT_ID)
+                t = self.t_up + retry + 10
+                self.assertEqual(send("text %d %s" % (t, result2)), "none")
+                self.assertEqual(send("text %d %s" % (t + 1, found)), "OUT SATELLITE " + SAT_ID)
+                self.assertEqual(self.info(send("info"))["sat"], SAT_ID)
+
+    def test_a_found_satellite_is_not_asked_again(self):
+        retry = header_ms("MA_LINK_SAT_RETRY_MS")
+        send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+        sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+        result, found = live_template_replies(sub, SAT_ID)
+        self.assertEqual(send("text 60 " + result), "none")
+        self.assertEqual(send("text 61 " + found), "OUT SATELLITE " + SAT_ID)
+        for t in (retry, 2 * retry, 10 * retry):
+            self.assertEqual(send("tick %d" % (self.t_up + t)), "none")
 
 
 class OccupancyAndControl(EntityCase):

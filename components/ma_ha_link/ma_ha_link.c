@@ -588,8 +588,9 @@ static void log_maha(void)
         return;
     }
     s_maha_ms = now;
-    ESP_LOGI(TAG, "MAHA q_in=%u q_out=%u helper_errors=%u template_errors=%u sat=%d", s_core->questions, s_q_out,
-             s_core->helper_errors, s_core->template_errors, s_core->sat_found[0] != '\0' ? 1 : 0);
+    ESP_LOGI(TAG, "MAHA q_in=%u q_out=%u helper_errors=%u template_errors=%u sat=%d rx_dropped=%u", s_core->questions,
+             s_q_out, s_core->helper_errors, s_core->template_errors, s_core->sat_found[0] != '\0' ? 1 : 0,
+             s_rx_dropped);
 }
 
 static void handle(const q_item_t *it)
