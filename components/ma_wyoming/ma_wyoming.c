@@ -29,6 +29,7 @@
 #include "lwip/sockets.h"
 #include "ma_ha_cfg.h"
 #include "ma_memprobe.h"
+#include "ma_wyo_ingest.h"
 #include "ma_wyo_proto.h"
 #include "mdns.h"
 #include "sdkconfig.h"
