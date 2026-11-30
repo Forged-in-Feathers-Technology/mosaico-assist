@@ -270,6 +270,14 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u);
  * of only brain, brain_agent or a switch does not call it. Pass NULL to clear. */
 void ma_ha_cfg_set_change_cb(void (*cb)(void *ctx), void *ctx);
 
+/* Up to MA_HA_CFG_EXTRA_CBS more subscribers (plan 04-14), called after the link's callback, from
+ * the saving task, outside the lock, once per applied save that changed any setting the cfg
+ * effect reports (connection, presence, entities or screen times). They re-read ma_ha_cfg_get;
+ * they must only post and return. The same cb and ctx twice is one slot. ESP_ERR_NO_MEM when
+ * full, ESP_ERR_INVALID_ARG for a NULL cb. */
+#define MA_HA_CFG_EXTRA_CBS 4
+esp_err_t ma_ha_cfg_add_change_cb(void (*cb)(void *ctx), void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

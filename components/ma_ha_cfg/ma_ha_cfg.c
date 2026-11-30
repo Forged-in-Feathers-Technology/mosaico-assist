@@ -40,6 +40,12 @@ static const char *TAG = "ma_ha_cfg";
 static SemaphoreHandle_t s_lock;
 static void (*s_change_cb)(void *ctx);
 static void *s_change_ctx;
+/* Extra subscribers (plan 04-14): told after the link's callback on ANY applied change (connection,
+ * presence, entities or screen times), because they re-read ma_ha_cfg_get themselves. */
+static struct {
+    void (*cb)(void *ctx);
+    void *ctx;
+} s_extra[MA_HA_CFG_EXTRA_CBS];
 static bool s_stats_logged;
 
 /* Used NVS entries of the default partition, or -1 when the stats are unavailable. */
@@ -347,6 +353,7 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     const int used_before = log_stats ? nvs_used_entries() : 0;
     nvs_handle_t h;
     bool changed = false;   /* a connection field changed: only then is the link told (UI-SPEC) */
+    bool any_changed = false;  /* any applied setting changed: the extra subscribers are told */
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
         /* The decision (including CR-01: a new origin without a new token drops the token, a
@@ -422,6 +429,7 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
                 err = nvs_set_str(h, KEY_SAT_ENTITY, st->satellite_entity);
             }
             changed = fx.connection_changed;
+            any_changed = fx.connection_changed || fx.presence_changed || fx.entities_changed || fx.screen_changed;
         }
         free(st);
         if (err == ESP_OK) {
@@ -435,6 +443,11 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     }
     void (*cb)(void *) = (err == ESP_OK && changed) ? s_change_cb : NULL;
     void *cb_ctx = s_change_ctx;
+    struct {
+        void (*cb)(void *ctx);
+        void *ctx;
+    } extra[MA_HA_CFG_EXTRA_CBS];
+    memcpy(extra, s_extra, sizeof extra);
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save failed: %s", esp_err_to_name(err));
@@ -444,7 +457,41 @@ esp_err_t ma_ha_cfg_save(const ma_ha_cfg_update_t *u)
     if (cb != NULL) {
         cb(cb_ctx);
     }
+    if (any_changed) {
+        for (int i = 0; i < MA_HA_CFG_EXTRA_CBS; i++) {
+            if (extra[i].cb != NULL) {
+                extra[i].cb(extra[i].ctx);
+            }
+        }
+    }
     return ESP_OK;
+}
+
+esp_err_t ma_ha_cfg_add_change_cb(void (*cb)(void *ctx), void *ctx)
+{
+    if (cb == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+    esp_err_t err = ESP_ERR_NO_MEM;
+    for (int i = 0; i < MA_HA_CFG_EXTRA_CBS; i++) {
+        if (s_extra[i].cb == cb && s_extra[i].ctx == ctx) {
+            err = ESP_OK;
+            break;
+        }
+        if (s_extra[i].cb == NULL) {
+            s_extra[i].cb = cb;
+            s_extra[i].ctx = ctx;
+            err = ESP_OK;
+            break;
+        }
+    }
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+    return err;
 }
 
 void ma_ha_cfg_set_change_cb(void (*cb)(void *ctx), void *ctx)
