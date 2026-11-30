@@ -603,6 +603,30 @@ class FetchTarget(HostCase):
         self.assertEqual(self.rebase("/" + "a" * 100, mkurl("h" * 190))[0], "ok")
 
 
+class EntityIds(HostCase):
+    """T-04-13: one entity-id rule, shared by the settings POST and the link."""
+
+    def valid(self, ident, domains):
+        return self.run_bin("entity-id", ident or "-", ",".join(domains) or "-").strip() == "1"
+
+    def test_good_ids(self):
+        self.assertTrue(self.valid("input_boolean.mosaico_occupied", ["input_boolean"]))
+        self.assertTrue(self.valid("switch.cam", ["input_boolean", "switch"]))
+        self.assertTrue(self.valid("assist_satellite.mosaico_assist_9da4", ["assist_satellite"]))
+        self.assertTrue(self.valid("light.x", []))   # no domain list: any domain
+        self.assertTrue(self.valid("a." + "b" * 125, []))   # 127 bytes, the longest
+
+    def test_bad_ids(self):
+        for bad in ("Input_Boolean.x", "input_boolean.", ".x", "input_boolean.a-b", "input_boolean",
+                    "input_boolean.a.b", "input1.x", "input_boolean.X", "input_boolean.a b", "",
+                    "a." + "b" * 126, "input_boolean.\u00e9"):
+            self.assertFalse(self.valid(bad, ["input_boolean"]), repr(bad))
+        self.assertFalse(self.valid("light.x", ["input_boolean"]))
+        self.assertFalse(self.valid("input_booleanx.y", ["input_boolean"]))   # a prefix is not the domain
+        self.assertFalse(self.valid("input.y", ["input_boolean"]))
+        self.assertFalse(self.valid("x" * 128, ["input_boolean"]))
+
+
 class Causes(HostCase):
     STAGE = {"done": 0, "url": 1, "token": 2, "connect": 3, "http": 4, "auth": 5, "no_pipeline": 6, "timeout": 7,
              "busy": 8}

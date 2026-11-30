@@ -215,6 +215,42 @@ bool ma_ha_token_usable_for(const char *url, const char *local, const char *remo
     return ma_ha_url_same(url, local) || ma_ha_url_same(url, remote);
 }
 
+bool ma_ha_entity_id_valid(const char *id, const char *const *domains, size_t n_domains)
+{
+    if (id == NULL) {
+        return false;
+    }
+    size_t dom = 0;
+    while ((id[dom] >= 'a' && id[dom] <= 'z') || id[dom] == '_') {
+        dom++;
+    }
+    if (dom == 0 || id[dom] != '.') {
+        return false;
+    }
+    size_t i = dom + 1;
+    for (; id[i] != '\0'; i++) {
+        const char c = id[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return false;
+        }
+        if (i + 1 >= MA_HA_ENTITY_ID_CAP) {
+            return false;   /* too long: stop scanning at the cap */
+        }
+    }
+    if (i == dom + 1) {
+        return false;   /* nothing after the dot */
+    }
+    if (n_domains == 0 || domains == NULL) {
+        return true;
+    }
+    for (size_t d = 0; d < n_domains; d++) {
+        if (domains[d] != NULL && strlen(domains[d]) == dom && strncmp(domains[d], id, dom) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ma_ha_token_must_clear(const char *old_local, const char *old_remote, const char *new_local,
                             const char *new_remote, bool new_token)
 {

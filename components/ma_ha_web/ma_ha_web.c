@@ -194,6 +194,23 @@ static esp_err_t ha_post_handler(httpd_req_t *req)
         free(upd);
         return send_error(req, "400 Bad Request", prc == MA_HA_WEB_ERR_FIELD ? bad : NULL);
     }
+    /* D-18: the off time is checked against the stored dim time when the POST does not carry one. */
+    ma_ha_cfg_view_t *cur = calloc(1, sizeof(*cur));
+    if (cur == NULL) {
+        free(upd);
+        return httpd_resp_send_500(req);
+    }
+    esp_err_t gerr = ma_ha_cfg_get(cur);
+    const char *cross = gerr == ESP_OK ? ma_ha_web_check_update(cur, upd) : NULL;
+    free(cur);
+    if (gerr != ESP_OK) {
+        free(upd);
+        return httpd_resp_send_500(req);
+    }
+    if (cross != NULL) {
+        free(upd);
+        return send_error(req, "400 Bad Request", cross);
+    }
     esp_err_t err = ma_ha_cfg_save(upd);
     memset(upd, 0, sizeof(*upd));
     free(upd);

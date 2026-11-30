@@ -235,6 +235,19 @@ bool ma_ha_token_usable_for(const char *url, const char *local, const char *remo
 bool ma_ha_token_must_clear(const char *old_local, const char *old_remote, const char *new_local,
                             const char *new_remote, bool new_token);
 
+/* Longest entity id the validator below accepts, with the terminating NUL (equals
+ * MA_HA_CFG_ENTITY_CAP of ma_ha_cfg.h). */
+#define MA_HA_ENTITY_ID_CAP 128
+
+/*
+ * Is id a Home Assistant entity id of the form ^[a-z_]+\.[a-z0-9_]+$, shorter than
+ * MA_HA_ENTITY_ID_CAP, whose domain (the part before the dot) is one of the n_domains strings of
+ * domains? n_domains 0 accepts any domain. NULL, "" and every other shape are false; an empty
+ * setting is the caller's business (the settings page allows it, this does not). Shared by the
+ * settings POST and the link (T-04-13).
+ */
+bool ma_ha_entity_id_valid(const char *id, const char *const *domains, size_t n_domains);
+
 /*
  * Rebase a TTS URL onto the configured base (port of spike 03 fetch_target). Only the path and
  * query of the speech URL are used, always on base_url's scheme and authority; a URL that names

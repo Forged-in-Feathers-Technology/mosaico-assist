@@ -10,6 +10,7 @@
  *   token-usable URL LOCAL REMOTE   ma_ha_token_usable_for (- is empty)
  *   token-clear OLD_LOCAL OLD_REMOTE NEW_LOCAL NEW_REMOTE NEW_TOKEN
  *                          ma_ha_token_must_clear (- is empty, + is "slot not set": NULL)
+ *   entity-id ID DOMAINS   ma_ha_entity_id_valid (DOMAINS is a comma list; - is none, any domain)
  *   mime MIME PATH         ma_ha_mime_matches_ext
  *   cause STAGE TLS_ERR TLS_STACK CERT HTTP ERRNO AUTH ROOT   cause name
  *   backoff ATTEMPT RAND   ma_backoff_next_ms
@@ -293,6 +294,19 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "token-clear") == 0 && argc >= 7) {
         printf("%d\n", ma_ha_token_must_clear(slot_arg(argv[2]), slot_arg(argv[3]), slot_arg(argv[4]),
                                               slot_arg(argv[5]), atoi(argv[6]) != 0));
+        return 0;
+    }
+    if (strcmp(cmd, "entity-id") == 0 && argc >= 4) {
+        const char *doms[8];
+        size_t n = 0;
+        char list[128];
+        snprintf(list, sizeof list, "%s", argv[3]);
+        if (strcmp(list, "-") != 0) {
+            for (char *t = strtok(list, ","); t != NULL && n < 8; t = strtok(NULL, ",")) {
+                doms[n++] = t;
+            }
+        }
+        printf("%d\n", ma_ha_entity_id_valid(argv[2], doms, n));
         return 0;
     }
     if (strcmp(cmd, "mime") == 0 && argc >= 4) {
