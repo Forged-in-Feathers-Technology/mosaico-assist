@@ -46,13 +46,14 @@ from pathlib import Path
 
 DEFAULT_HELPER = "input_boolean.mosaico_test_lamp"
 # Fixed identifiers the project itself defines or documents (ma_ha_proto.h and docs/HA-BENCH.md):
-# the two question helpers, the documented script, and the public Home Assistant service names the
+# the two question helpers, the two presence helpers (plan 04-19), the documented script, and the public Home Assistant service names the
 # docs tell the user to call. They are not a household's data, so the TEXT rule keeps exactly these
 # strings; the JSON rules and every other entity id are unchanged.
 PROJECT_PUBLIC_IDS = frozenset((
     "input_text.mosaico_question", "input_text.mosaico_answer", "script.mosaico_ask",
     "assist_satellite.announce", "assist_satellite.ask_question",
     "assist_satellite.start_conversation", "input_text.set_value",
+    "input_boolean.mosaico_occupied", "input_boolean.mosaico_camera",
 ))
 
 REDACTIONS = {

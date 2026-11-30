@@ -248,3 +248,45 @@ which is answered empty. The prompt and the answer are never written to the devi
 The page's Screen block sets when the screen dims and when it turns off. Off must be later than
 Dim. A touch, the AI button, presence or a Home Assistant event (an announcement, a ringing
 timer, a question) wakes it; a tap on a dimmed or off screen only wakes it and does nothing else.
+
+## Presence: wake the screen and tell Home Assistant who is home
+
+Presence needs a camera module in the **left slot** of the Mosaico. The device looks for a face a
+few times a second, wakes the screen when someone walks up (the eyes look up, no sound) and tells
+Home Assistant whether the room is occupied or clear. Camera images are processed on the device
+and are never stored or sent anywhere: only the words occupied and clear leave it.
+
+Create these helpers in Home Assistant (Settings, Devices and services, Helpers, Create helper,
+Toggle) with these exact entity ids, or change the ids in the page's Presence block:
+
+- `input_boolean.mosaico_occupied`: the device turns it on when a face has been seen and off
+  when none was seen for the clear delay.
+- `input_boolean.mosaico_camera`: only for **Let Home Assistant control it**. A `switch.` entity
+  works too. While it is on the camera runs; while it is off the camera is closed.
+
+The page's Presence block has three modes:
+
+| Mode | The camera |
+|------|------------|
+| Off (default) | Never opens. Nothing is detected or reported. |
+| On | Runs all the time, and the occupancy helper is updated. |
+| Let Home Assistant control it | Runs only while the camera switch is on in Home Assistant. |
+
+The device setting is always the master. **Off on the device always wins**: switching the
+Home Assistant helper on does nothing while the page says Off, and HA can start the camera only in
+Let Home Assistant control. The first time you pick On or Let Home Assistant control the page asks
+for a one-time consent. Changing the mode, the clear delay (30 seconds to 10 minutes, default 2
+minutes) or Save applies at once, no restart.
+
+While the camera streams, a **red dot** shows on the screen. It follows the camera itself: it
+lights only after the stream really started and hides only after it really stopped. During a voice
+turn the camera stream is stopped (the dot hides) and starts again, on fresh frames, when the turn
+ends. The status chip on the page says Camera off, Camera on with the room clear or occupied,
+Waiting for Home Assistant, No camera module found in the left slot, or Camera could not start
+(restart the device).
+
+For the bench, follow the live log (`iris logs --timeout 120`). Once a minute while presence runs
+it prints `MAPRES` (counters of passes, faces and transitions) and `MADET n=<count> avg_ms=<n>
+max_ms=<n>` (the time of the whole detection call). No image, box or score is ever logged. If the
+log stops when the camera starts, the camera pins share the USB Serial/JTAG pins: use the fallback
+named in the Phase 4 bench notes and record which log path carried the log.
