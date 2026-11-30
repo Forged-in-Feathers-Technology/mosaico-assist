@@ -195,5 +195,45 @@ class OutputShape(HostCase):
             self.assertNotIn(word, out[-1])
 
 
+class ClearDelayAndDefaults(HostCase):
+    def test_clear_is_exact_for_every_web_value(self):
+        for secs in (30, 60, 120, 300, 600):
+            ms = secs * 1000
+            last = 21000
+            script = ["cfg 1000 %d 10000 stop" % ms] + OCC + ["tick %d" % (last + ms - 1)]
+            self.assertEqual(self.run_script(script)[len(OCC_OUT):], [], secs)
+            out = self.run_script(script + ["tick %d" % (last + ms), "tick %d" % (last + ms + 1)])
+            self.assertEqual(out[len(OCC_OUT):], ["ACT PUBLISH clear", "STATE clear"], secs)
+
+    def test_a_new_clear_applies_from_the_last_face_time(self):
+        # last face 21000; at 100000 a shorter delay (30 s) is already over, so CLEAR is published at once
+        out = self.run_script(OCC + ["tick 100000", "cfg 1000 30000 10000 stop"])
+        self.assertEqual(out[len(OCC_OUT):], ["ACT PUBLISH clear", "STATE clear"])
+        # a longer delay moves the deadline: nothing at 141000, clear at 21000 + 300000
+        out = self.run_script(OCC + ["cfg 1000 300000 10000 stop", "tick 141000", "tick 320999"])
+        self.assertEqual(out[len(OCC_OUT):], [])
+        out = self.run_script(OCC + ["cfg 1000 300000 10000 stop", "tick 321000"])
+        self.assertEqual(out[len(OCC_OUT):], ["ACT PUBLISH clear", "STATE clear"])
+
+    def test_set_cfg_keeps_the_other_settings_working(self):
+        out = self.run_script(["cfg 500 120000 2000 stop", "mode 0 on", "face 100 1", "face 600 1"])
+        self.assertEqual(out[-3:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+
+    def test_default_off_d19(self):
+        script = ["state", "wants", "mapres"]
+        self.assertEqual(self.run_script(script)[:2], ["STATE off", "WANTS 0"])
+        busy = ["remote %d 1" % t for t in (10, 20)] + ["face %d 1" % (100 + i * 500) for i in range(1000)]
+        out = self.run_script(busy + ["turn 900000 1", "turn 900100 0", "tick 9000000", "cam 9000001 ok",
+                                      "stream 9000002 1", "state", "wants", "mapres"])
+        self.assertEqual(out[:-1], ["STATE off", "WANTS 0"])
+        self.assertIn("samples=0", out[-1])
+        self.assertIn("stream_starts=0", out[-1])
+        self.assertNotIn("ACT START_STREAM", out)
+        # only the device setting starts it
+        self.assertEqual(self.run_script(["mode 5 on", "wants"]), ["ACT START_STREAM", "STATE clear", "WANTS 1"])
+        self.assertEqual(self.run_script(["remote 1 1", "mode 5 ha", "wants"]), ["ACT START_STREAM", "STATE clear", "WANTS 1"])
+        self.assertEqual(self.run_script(["mode 5 ha", "wants"]), ["STATE wait", "WANTS 0"])
+
+
 if __name__ == "__main__":
     unittest.main()
