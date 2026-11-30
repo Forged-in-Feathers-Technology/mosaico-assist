@@ -1,0 +1,507 @@
+/*
+ * Presence glue (plan 04-19): camera stream, face detection, the pure core and its callbacks.
+ *
+ * One task owns everything below. The camera frame never leaves it: a detection pass is reduced to ONE boolean
+ * before ma_presence_core_sample(); no box, score or frame property is stored, logged or passed on. This file
+ * reads no Home Assistant config (main.c passes ma_presence_settings_t) and uses no network API.
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "sdkconfig.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
+
+#include "ma_memprobe.h"
+#include "ma_presence.h"
+#include "mosaico_camera_service.h"
+
+#include "human_face_detect.hpp"
+
+static const char *TAG = "ma_pres";
+
+#define TASK_STACK 12288
+#define TASK_PRIO 3
+#define QUEUE_LEN 8
+#define LOG_EVERY_MS 60000u
+#define FRAME_FAIL_LIMIT 5
+
+#if CONFIG_MA_PRESENCE_PAUSE_DEFAULT_HOLD
+#define PAUSE_DEFAULT MA_PRES_PAUSE_HOLD
+#else
+#define PAUSE_DEFAULT MA_PRES_PAUSE_STOP
+#endif
+
+typedef enum { MSG_SETTINGS = 1, MSG_TURN, MSG_REMOTE } msg_kind_t;
+
+typedef struct {
+    msg_kind_t kind;
+    ma_presence_settings_t settings;
+    bool flag;
+} msg_t;
+
+static ma_presence_core_t s_core;
+static ma_presence_cbs_t s_cbs;
+static QueueHandle_t s_q;
+static bool s_started;
+static const char *volatile s_state_name = "off";
+
+/* Presence task state (touched by the task only). */
+static mosaico_camera_handle_t s_cam;
+static bool s_streaming;     /* the stream really runs: the dot follows this */
+static bool s_stop_pending;  /* a stop_stream failed: retry on the next wake */
+static bool s_paused;        /* a voice turn is active */
+static bool s_cam_err;       /* a start failed or the frames are unusable: no retry loop */
+static int s_cam_rep = -1;   /* last camera availability told to the core: -1 none, else ma_pres_cam_t */
+static uint32_t s_next_sample_ms;
+static uint32_t s_frame_fail;
+static bool s_first_stream_marked;
+static bool s_fmt_logged;
+static HumanFaceDetect *s_det;
+static bool s_det_loaded;    /* the lazy model load happened in the first run() */
+
+/* MADET: the whole detection call, preprocess included. Durations and a count only. */
+static uint32_t s_det_n;
+static uint64_t s_det_sum_us;
+static uint32_t s_det_max_us;
+static uint32_t s_log_ms;
+
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void refresh_state(void)
+{
+    s_state_name = ma_presence_core_state_name(&s_core);
+}
+
+/* ---------------------------------------------------------------------------------------- camera */
+
+static void delete_detector(void)
+{
+    if (s_det != nullptr) {
+        delete s_det;
+        s_det = nullptr;
+        s_det_loaded = false;
+        ma_mem_mark("pres.del");
+    }
+}
+
+static void set_cam_report(ma_pres_cam_t cam)
+{
+    s_cam_rep = (int)cam;
+    ma_presence_core_set_camera(&s_core, cam, now_ms());
+}
+
+static void do_stop(void)
+{
+    if (!s_streaming || s_cam == nullptr) {
+        s_stop_pending = false;
+        return;
+    }
+    const esp_err_t err = mosaico_camera_stop_stream(s_cam);
+    if (err != ESP_OK) {
+        /* The stream is still running: the dot stays on and the stop is retried. */
+        s_stop_pending = true;
+        ESP_LOGW(TAG, "stop_stream failed: %s", esp_err_to_name(err));
+        return;
+    }
+    (void)mosaico_camera_close(s_cam);
+    s_stop_pending = false;
+    s_streaming = false;
+    ma_presence_core_stream(&s_core, false, now_ms());
+    if (s_cbs.on_stream != nullptr) {
+        s_cbs.on_stream(false, s_cbs.ctx);
+    }
+}
+
+static void fail_camera(const char *why)
+{
+    ESP_LOGW(TAG, "camera unusable: %s", why);
+    do_stop();
+    s_cam_err = true;
+    set_cam_report(MA_PRES_CAM_ERROR);
+}
+
+static void do_start(void)
+{
+    if (s_streaming) {
+        return;
+    }
+    if (!mosaico_camera_service_is_available()) {
+        set_cam_report(MA_PRES_CAM_NONE);
+        return;
+    }
+    mosaico_camera_handle_t cam = nullptr;
+    esp_err_t err = mosaico_camera_service_get_default(&cam);
+    if (err != ESP_OK || cam == nullptr) {
+        ESP_LOGW(TAG, "no camera handle: %s", esp_err_to_name(err));
+        s_cam_err = true;
+        set_cam_report(MA_PRES_CAM_ERROR);
+        return;
+    }
+    err = mosaico_camera_open(cam);
+    if (err == ESP_OK) {
+        err = mosaico_camera_start_stream(cam);
+        if (err != ESP_OK) {
+            (void)mosaico_camera_close(cam);
+        }
+    }
+    mosaico_camera_pipeline_stats_t st = {};
+    if (err == ESP_OK) {
+        err = mosaico_camera_get_pipeline_stats(cam, &st);
+        if (err == ESP_OK && !st.streaming) {
+            err = ESP_ERR_INVALID_STATE;
+            (void)mosaico_camera_stop_stream(cam);
+            (void)mosaico_camera_close(cam);
+        }
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "camera start failed: %s", esp_err_to_name(err));
+        s_cam_err = true;
+        set_cam_report(MA_PRES_CAM_ERROR);
+        return;
+    }
+    /* Started and the pipeline reports streaming: only now does the dot light (PRES-03). */
+    s_cam = cam;
+    s_streaming = true;
+    s_frame_fail = 0;
+    s_next_sample_ms = now_ms();
+    if (!s_first_stream_marked) {
+        s_first_stream_marked = true;
+        ma_mem_mark("pres.stream");
+    }
+    ma_presence_core_stream(&s_core, true, now_ms());
+    if (s_cbs.on_stream != nullptr) {
+        s_cbs.on_stream(true, s_cbs.ctx);
+    }
+}
+
+static void do_discard(void)
+{
+    if (!s_streaming || s_cam == nullptr) {
+        return;
+    }
+    mosaico_camera_pipeline_stats_t st = {};
+    uint32_t n = 2;
+    if (mosaico_camera_get_pipeline_stats(s_cam, &st) == ESP_OK && st.buffer_count > 0) {
+        n = st.buffer_count;
+    }
+    (void)mosaico_camera_discard_frames(s_cam, n);
+}
+
+/* Tell the core what the camera slot offers. `force` also clears an earlier start error (a mode or remote
+ * change is the only retry). */
+static void refresh_camera(bool force)
+{
+    if (force) {
+        s_cam_err = false;
+    }
+    if (s_cam_err) {
+        return;
+    }
+    const ma_pres_cam_t want = mosaico_camera_service_is_available() ? MA_PRES_CAM_OK : MA_PRES_CAM_NONE;
+    if (!force && s_cam_rep == (int)want) {
+        return;
+    }
+    set_cam_report(want);
+    if (want == MA_PRES_CAM_NONE && s_streaming) {
+        do_stop(); /* the module went away: the core emits no stop for it */
+    }
+}
+
+/* ---------------------------------------------------------------------------------------- detection */
+
+static bool pix_type_of(uint32_t fourcc, dl::image::pix_type_t *out)
+{
+    if (fourcc == V4L2_PIX_FMT_UYVY) {
+        *out = DL_IMAGE_PIX_TYPE_UYVY;
+        return true;
+    }
+    if (fourcc == V4L2_PIX_FMT_RGB565) {
+        *out = DL_IMAGE_PIX_TYPE_RGB565LE;
+        return true;
+    }
+    return false;
+}
+
+/* One pass: get a frame, run the detector on it in the camera's own format and size, return the frame, and
+ * reduce the result to a boolean. Every path returns the frame before it returns. */
+static void detect_pass(void)
+{
+    if (s_det == nullptr) {
+        ma_mem_mark("pres.pre");
+        s_det = new (std::nothrow) HumanFaceDetect();
+        if (s_det == nullptr) {
+            fail_camera("detector allocation");
+            return;
+        }
+    }
+    mosaico_camera_frame_t frame = {};
+    esp_err_t err = mosaico_camera_get_frame(s_cam, &frame);
+    if (err != ESP_OK) {
+        if (++s_frame_fail >= FRAME_FAIL_LIMIT) {
+            fail_camera("no frames");
+        }
+        return;
+    }
+    s_frame_fail = 0;
+
+    dl::image::pix_type_t pt;
+    if (!pix_type_of(frame.pixel_format, &pt) ||
+        (frame.bytes_per_line != 0 && frame.bytes_per_line != frame.width * 2u) || frame.width > UINT16_MAX ||
+        frame.height > UINT16_MAX) {
+        (void)mosaico_camera_return_frame(s_cam, &frame);
+        if (!s_fmt_logged) {
+            s_fmt_logged = true;
+            ESP_LOGW(TAG, "frame format not usable for detection");
+        }
+        fail_camera("frame format");
+        return;
+    }
+
+    dl::image::img_t img;
+    img.data = const_cast<void *>(frame.data);
+    img.width = (uint16_t)frame.width;
+    img.height = (uint16_t)frame.height;
+    img.pix_type = pt;
+
+    const int64_t t0 = esp_timer_get_time();
+    bool face = false;
+    {
+        auto &results = s_det->run(img);
+        face = !results.empty();
+    }
+    const int64_t dt = esp_timer_get_time() - t0;
+    (void)mosaico_camera_return_frame(s_cam, &frame);
+
+    if (!s_det_loaded) {
+        s_det_loaded = true; /* the lazy model load happened inside the first run() */
+        ma_mem_mark("pres.post");
+    }
+    s_det_n++;
+    s_det_sum_us += (uint64_t)dt;
+    if ((uint32_t)dt > s_det_max_us) {
+        s_det_max_us = (uint32_t)dt;
+    }
+    ma_presence_core_sample(&s_core, face, now_ms());
+}
+
+/* ---------------------------------------------------------------------------------------- actions */
+
+static void drain_actions(void)
+{
+    ma_pres_act_t acts[MA_PRES_QUEUE_MAX];
+    for (;;) {
+        const size_t n = ma_presence_core_take_actions(&s_core, acts, MA_PRES_QUEUE_MAX);
+        if (n == 0) {
+            break;
+        }
+        for (size_t i = 0; i < n; i++) {
+            switch (acts[i].kind) {
+            case MA_PRES_ACT_START_STREAM:
+                do_start();
+                break;
+            case MA_PRES_ACT_STOP_STREAM:
+                do_stop();
+                break;
+            case MA_PRES_ACT_DISCARD_FRAMES:
+                do_discard();
+                break;
+            case MA_PRES_ACT_PUBLISH:
+                if (s_cbs.on_publish != nullptr) {
+                    s_cbs.on_publish(acts[i].occupied, s_cbs.ctx);
+                }
+                if (!acts[i].occupied && s_cbs.on_clear != nullptr) {
+                    s_cbs.on_clear(s_cbs.ctx);
+                }
+                break;
+            case MA_PRES_ACT_WAKE:
+                if (s_cbs.on_wake != nullptr) {
+                    s_cbs.on_wake(s_cbs.ctx);
+                }
+                break;
+            case MA_PRES_ACT_STATE:
+            default:
+                break;
+            }
+        }
+    }
+    refresh_state();
+}
+
+static void apply_settings_in_task(const ma_presence_settings_t *s)
+{
+    ma_pres_cfg_t cfg = s_core.cfg;
+    if (s->clear_s != 0) {
+        cfg.clear_ms = s->clear_s * 1000u;
+    }
+    cfg.pause = s->pause_set ? s->pause : PAUSE_DEFAULT;
+    if (cfg.clear_ms != s_core.cfg.clear_ms || cfg.pause != s_core.cfg.pause) {
+        ma_presence_core_set_cfg(&s_core, &cfg, now_ms());
+    }
+    if (s->mode != s_core.mode) {
+        if (s->mode != MA_PRES_MODE_OFF) {
+            refresh_camera(true);
+        }
+        ma_presence_core_set_mode(&s_core, s->mode, now_ms());
+    }
+}
+
+static void handle_msg(const msg_t *m)
+{
+    switch (m->kind) {
+    case MSG_SETTINGS:
+        apply_settings_in_task(&m->settings);
+        break;
+    case MSG_TURN:
+        s_paused = m->flag;
+        ma_presence_core_turn(&s_core, m->flag, now_ms());
+        break;
+    case MSG_REMOTE:
+        if (m->flag) {
+            refresh_camera(true);
+        }
+        ma_presence_core_set_remote(&s_core, m->flag, now_ms());
+        break;
+    }
+}
+
+static void log_periodic(uint32_t now)
+{
+    if (s_core.mode == MA_PRES_MODE_OFF || (uint32_t)(now - s_log_ms) < LOG_EVERY_MS) {
+        return;
+    }
+    s_log_ms = now;
+    char line[160];
+    if (ma_presence_format_mapres(&s_core, (uint32_t)(esp_timer_get_time() / 1000000), line, sizeof line) > 0) {
+        ESP_LOGI(TAG, "%s", line);
+    }
+    ESP_LOGI(TAG, "MADET n=%u avg_ms=%u max_ms=%u", (unsigned)s_det_n,
+             (unsigned)(s_det_n != 0 ? (s_det_sum_us / s_det_n) / 1000 : 0), (unsigned)(s_det_max_us / 1000));
+    s_det_n = 0;
+    s_det_sum_us = 0;
+    s_det_max_us = 0;
+}
+
+static void presence_task(void *arg)
+{
+    (void)arg;
+    const uint32_t period_ms = 1000u / (uint32_t)CONFIG_MA_PRESENCE_RATE_HZ;
+    s_log_ms = now_ms();
+    for (;;) {
+        TickType_t wait = pdMS_TO_TICKS(1000);
+        if (s_streaming && !s_paused && !s_stop_pending) {
+            const int32_t until = (int32_t)(s_next_sample_ms - now_ms());
+            wait = until <= 0 ? 0 : pdMS_TO_TICKS((uint32_t)until) + 1;
+        }
+        msg_t m;
+        if (xQueueReceive(s_q, &m, wait) == pdTRUE) {
+            handle_msg(&m);
+            drain_actions();
+        }
+        const uint32_t now = now_ms();
+        if (s_core.mode != MA_PRES_MODE_OFF) {
+            refresh_camera(false);
+        }
+        if (s_stop_pending) {
+            do_stop();
+        }
+        ma_presence_core_tick(&s_core, now);
+        drain_actions();
+        if (s_streaming && !s_paused && !s_stop_pending && (int32_t)(now - s_next_sample_ms) >= 0) {
+            s_next_sample_ms = now + period_ms;
+            detect_pass();
+            drain_actions();
+        }
+        if (!ma_presence_core_wants_camera(&s_core) && !s_streaming) {
+            delete_detector(); /* presence turned off: return the model memory */
+        }
+        log_periodic(now);
+    }
+}
+
+/* ---------------------------------------------------------------------------------------- API */
+
+extern "C" esp_err_t ma_presence_start(const ma_presence_cbs_t *cbs, const ma_presence_settings_t *settings)
+{
+    if (s_started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_q = xQueueCreate(QUEUE_LEN, sizeof(msg_t));
+    if (s_q == nullptr) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (cbs != nullptr) {
+        s_cbs = *cbs;
+    }
+    ma_pres_cfg_t cfg;
+    ma_presence_core_cfg_default(&cfg);
+    cfg.pause = PAUSE_DEFAULT;
+    ma_presence_core_init(&s_core, &cfg, now_ms()); /* mode OFF: the camera stays closed until the first message */
+    refresh_state();
+
+    BaseType_t ok = pdFAIL;
+#if CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+    ok = xTaskCreatePinnedToCoreWithCaps(presence_task, "ma_pres", TASK_STACK, nullptr, TASK_PRIO, nullptr,
+                                         tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (ok != pdPASS) {
+        ok = xTaskCreate(presence_task, "ma_pres", TASK_STACK, nullptr, TASK_PRIO, nullptr);
+    }
+    if (ok != pdPASS) {
+        vQueueDelete(s_q);
+        s_q = nullptr;
+        return ESP_ERR_NO_MEM;
+    }
+    s_started = true;
+    if (settings != nullptr) {
+        ma_presence_apply_settings(settings);
+    }
+    return ESP_OK;
+}
+
+extern "C" void ma_presence_apply_settings(const ma_presence_settings_t *settings)
+{
+    if (!s_started || settings == nullptr) {
+        return;
+    }
+    msg_t m = {};
+    m.kind = MSG_SETTINGS;
+    m.settings = *settings;
+    (void)xQueueSend(s_q, &m, 0);
+}
+
+extern "C" void ma_presence_set_turn(bool in_turn)
+{
+    if (!s_started) {
+        return;
+    }
+    msg_t m = {};
+    m.kind = MSG_TURN;
+    m.flag = in_turn;
+    (void)xQueueSend(s_q, &m, 0);
+}
+
+extern "C" void ma_presence_set_remote(bool on)
+{
+    if (!s_started) {
+        return;
+    }
+    msg_t m = {};
+    m.kind = MSG_REMOTE;
+    m.flag = on;
+    (void)xQueueSend(s_q, &m, 0);
+}
+
+extern "C" const char *ma_presence_state_name(void)
+{
+    return s_state_name;
+}
