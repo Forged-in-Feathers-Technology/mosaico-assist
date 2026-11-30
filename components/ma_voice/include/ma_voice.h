@@ -7,8 +7,14 @@
  */
 #pragma once
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #include "app_settings_service.h"
 #include "esp_err.h"
+#include "ma_screen_spec.h"
+#include "ma_timer_core.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +28,50 @@ extern "C" {
  * still starts (the first such error is returned after the start has finished).
  */
 esp_err_t ma_voice_service_start(app_settings_service_handle_t settings);
+
+/* ---- the hub (plan 04-14): thread-safe posts into the voice service task ----
+ *
+ * The timer core, the screen arbiter and the sleep stages all run on the service task; every other
+ * task only copies an event into its queue with these calls. None of them blocks (a full queue drops
+ * the event and counts it). */
+
+/** A Wyoming timer event (HA-04), already converted to the timer core's type. */
+void ma_voice_post_timer_event(const ma_timer_evt_t *e);
+
+/** An announcement of `samples` samples at `rate` Hz is held in the Wyoming pool (HA-05). */
+void ma_voice_post_announce_ready(uint32_t id, uint32_t rate, uint32_t samples);
+/** A READY announcement that never started is gone; its pool slot is already released. */
+void ma_voice_post_announce_cancel(uint32_t id);
+
+/** Where the hub reads an announcement's samples and tells the pool it is over. `read` returns the
+ * samples copied (0 at the end or for an unknown id); `finished(id, played)` releases the slot and,
+ * when played is true, lets HA know. Registered once, before the first announcement. */
+typedef struct {
+    size_t (*read)(uint32_t id, int16_t *out, size_t samples);
+    void (*finished)(uint32_t id, bool played);
+} ma_voice_announce_src_t;
+void ma_voice_set_announce_source(const ma_voice_announce_src_t *src);
+
+/** Presence (D-13, D-18): a person arrived (wakes a sleeping screen, glance up), the room cleared
+ * (restarts the sleep count), the camera stream opened or closed (the dot, the Dot-only stage). */
+void ma_voice_post_presence_wake(void);
+void ma_voice_post_presence_clear(void);
+void ma_voice_post_camera_stream(bool open);
+
+/** Called on the service task at every voice-turn edge (PRES-04): presence pauses while in_turn.
+ * Runs inside the hub: it must return at once. NULL clears. */
+void ma_voice_set_turn_hook(void (*fn)(bool in_turn, void *ctx), void *ctx);
+
+/** Where the hub sends the agent screen actions of the arbiter (UI-04, plan 04-17 registers it; NULL
+ * until then and the actions are dropped). Called on the service task. `spec` is the hub's screen
+ * slot, valid only for the duration of the call; the sink copies what it keeps. */
+typedef struct {
+    void (*show)(uint32_t screen_seq, const ma_screen_spec_t *spec, uint32_t box_ms, void *ctx);
+    void (*hide)(uint32_t screen_seq, int reason, void *ctx);
+    void (*box_start)(uint32_t screen_seq, uint32_t box_ms, void *ctx);
+    void *ctx;
+} ma_voice_screen_sink_t;
+void ma_voice_set_screen_sink(const ma_voice_screen_sink_t *sink);
 
 #ifdef __cplusplus
 }

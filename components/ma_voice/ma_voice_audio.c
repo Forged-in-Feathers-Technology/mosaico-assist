@@ -10,6 +10,7 @@
 
 #include "audio_hub.h"
 #include "audio_playback.h"
+#include "esp_ae_rate_cvt.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -135,15 +136,14 @@ esp_err_t ma_voice_audio_start(void (*player_cb)(ma_vplay_evt_t evt))
         return err != ESP_OK ? err : ESP_ERR_NOT_SUPPORTED;
     }
 
-    /* One buffer for the longest tone at the track rate and channel count, in PSRAM. */
-    size_t frames = ma_tone_samples(MA_TONE_ERROR, s_rate);
-    size_t other = ma_tone_samples(MA_TONE_LISTEN, s_rate);
-    if (other > frames) {
-        frames = other;
-    }
-    other = ma_tone_samples(MA_TONE_END, s_rate);
-    if (other > frames) {
-        frames = other;
+    /* One buffer for the longest tone at the track rate and channel count, in PSRAM. The longest is
+     * MA_TONE_TIMER (8,320 samples at 16 kHz), so size from the maximum of all four (plan 04-14). */
+    size_t frames = 0;
+    for (int t = MA_TONE_LISTEN; t <= MA_TONE_TIMER; t++) {
+        const size_t n = ma_tone_samples((ma_tone_id_t)t, s_rate);
+        if (n > frames) {
+            frames = n;
+        }
     }
     s_tone_cap_frames = frames;
     s_tone_buf = heap_caps_malloc(frames * s_channels * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -279,4 +279,218 @@ const int16_t *ma_voice_capture_read_frame(void)
     }
     s_cap_have = 0;
     return s_cap_buf;
+}
+
+/* ---- announcement feeder (plan 04-14, HA-05) ----
+ *
+ * One persistent task (PSRAM stack) reads the announcement from the Wyoming pool through the
+ * registered source, converts it from the rate HA sent to the track rate and channel count, and
+ * writes it to the one mixer track. It never touches a core: it reports done (the track drained) or
+ * failed (a read error, a converter error or a stalled track) through the registered callback and
+ * stays silent after an abort. */
+
+#define FEED_IN_SAMPLES   1024
+#define FEED_OUT_MAX      4096                 /* mono samples out of one 1,024-sample block */
+#define FEED_STACK        6144
+#define FEED_DRAIN_MAX_MS 6000
+
+static size_t (*s_src_read)(uint32_t id, int16_t *out, size_t samples);
+static void (*s_src_done)(uint32_t id, bool ok);
+static TaskHandle_t s_feeder;
+static int16_t *s_feed_in;
+static int16_t *s_feed_out;
+static atomic_bool s_src_abort;
+static atomic_bool s_src_busy;
+static uint32_t s_src_id;
+static uint32_t s_src_rate;
+static uint32_t s_src_samples;
+
+void ma_voice_audio_source_init(size_t (*read)(uint32_t id, int16_t *out, size_t samples),
+                                void (*done)(uint32_t id, bool ok))
+{
+    s_src_read = read;
+    s_src_done = done;
+}
+
+/* Queue bytes to the track, giving up on abort or on a stall. */
+static bool feed_write(const uint8_t *p, size_t bytes)
+{
+    TickType_t stall = 0;
+    while (bytes > 0) {
+        if (atomic_load(&s_src_abort)) {
+            return true;  /* aborted: not a failure */
+        }
+        size_t chunk = bytes > WRITE_CHUNK_BYTES ? WRITE_CHUNK_BYTES : bytes;
+        size_t w = audio_mixer_track_write(s_track, p, chunk);
+        if (w == 0) {
+            if (stall == 0) {
+                stall = xTaskGetTickCount();
+            } else if ((xTaskGetTickCount() - stall) >= pdMS_TO_TICKS(WRITE_STALL_MS)) {
+                return false;
+            }
+            vTaskDelay(1);
+            continue;
+        }
+        stall = 0;
+        p += w;
+        bytes -= w;
+    }
+    return true;
+}
+
+/* Returns true when every sample of the announcement was fed and the track drained. */
+static bool feed_one(uint32_t id, uint32_t rate, uint32_t samples)
+{
+    esp_ae_rate_cvt_handle_t cvt = NULL;
+    if (rate == 0 || s_src_read == NULL) {
+        return false;
+    }
+    if (rate != s_rate) {
+        esp_ae_rate_cvt_cfg_t cfg = {
+            .src_rate = rate,
+            .dest_rate = s_rate,
+            .channel = 1,
+            .bits_per_sample = 16,
+            .complexity = 2,
+            .perf_type = ESP_AE_RATE_CVT_PERF_TYPE_SPEED,
+        };
+        if (esp_ae_rate_cvt_open(&cfg, &cvt) != ESP_AE_ERR_OK || cvt == NULL) {
+            ESP_LOGW(TAG, "announce: converter open failed (rate %lu)", (unsigned long)rate);
+            return false;
+        }
+        uint32_t need = 0;
+        if (esp_ae_rate_cvt_get_max_out_sample_num(cvt, FEED_IN_SAMPLES, &need) != ESP_AE_ERR_OK || need > FEED_OUT_MAX) {
+            esp_ae_rate_cvt_close(cvt);
+            return false;
+        }
+    }
+    uint32_t got_total = 0;
+    bool ok = true;
+    while (!atomic_load(&s_src_abort)) {
+        const size_t n = s_src_read(id, s_feed_in, FEED_IN_SAMPLES);
+        if (n == 0) {
+            break;
+        }
+        got_total += (uint32_t)n;
+        size_t out_n = n;
+        int16_t *out = s_feed_in;
+        if (cvt != NULL) {
+            uint32_t produced = FEED_OUT_MAX;
+            if (esp_ae_rate_cvt_process(cvt, s_feed_in, (uint32_t)n, s_feed_out, &produced) != ESP_AE_ERR_OK) {
+                ok = false;
+                break;
+            }
+            out_n = produced;
+            out = s_feed_out;
+        } else {
+            memcpy(s_feed_out, s_feed_in, n * sizeof(int16_t));
+            out = s_feed_out;
+        }
+        if (s_channels > 1) {
+            for (size_t i = out_n; i-- > 0;) {  /* mono to interleaved, in place from the end */
+                const int16_t v = out[i];
+                for (uint8_t c = 0; c < s_channels; c++) {
+                    out[i * s_channels + c] = v;
+                }
+            }
+        }
+        if (out_n > 0 && !feed_write((const uint8_t *)out, out_n * s_channels * sizeof(int16_t))) {
+            ESP_LOGW(TAG, "announce: track stalled");
+            ok = false;
+            break;
+        }
+    }
+    if (cvt != NULL) {
+        esp_ae_rate_cvt_close(cvt);
+    }
+    if (atomic_load(&s_src_abort)) {
+        return false;
+    }
+    if (ok && got_total < samples) {
+        ESP_LOGW(TAG, "announce: pool read ended early (%lu of %lu)", (unsigned long)got_total, (unsigned long)samples);
+        ok = false;  /* a pool read error is not a played announcement */
+    }
+    /* The samples are in the track; done only once it has played them. */
+    const TickType_t start = xTaskGetTickCount();
+    while (ok && !atomic_load(&s_src_abort) && !ma_voice_audio_track_drained()) {
+        if ((xTaskGetTickCount() - start) >= pdMS_TO_TICKS(FEED_DRAIN_MAX_MS)) {
+            ok = false;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return ok;
+}
+
+static void feeder_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        const uint32_t id = s_src_id;
+        const bool ok = feed_one(id, s_src_rate, s_src_samples);
+        const bool aborted = atomic_load(&s_src_abort);
+        atomic_store(&s_src_busy, false);
+        if (!aborted && s_src_done != NULL) {
+            s_src_done(id, ok);
+        }
+    }
+}
+
+static bool feeder_create(void)
+{
+    if (s_feeder != NULL) {
+        return true;
+    }
+    s_feed_in = heap_caps_malloc(FEED_IN_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_feed_out = heap_caps_malloc((size_t)FEED_OUT_MAX * s_channels * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_feed_in == NULL || s_feed_out == NULL) {
+        free(s_feed_in);
+        free(s_feed_out);
+        s_feed_in = s_feed_out = NULL;
+        return false;
+    }
+    BaseType_t ok = pdFAIL;
+#if CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+    ok = xTaskCreatePinnedToCoreWithCaps(feeder_task, "ma_ann", FEED_STACK, NULL, 4, &s_feeder, tskNO_AFFINITY,
+                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (ok != pdPASS) {
+        ok = xTaskCreate(feeder_task, "ma_ann", FEED_STACK, NULL, 4, &s_feeder);
+    }
+    if (ok != pdPASS) {
+        s_feeder = NULL;
+        return false;
+    }
+    return true;
+}
+
+esp_err_t ma_voice_audio_play_source(uint32_t id, uint32_t rate, uint32_t samples)
+{
+    if (s_track == NULL || s_src_read == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (atomic_load(&s_src_busy)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!feeder_create()) {
+        return ESP_ERR_NO_MEM;
+    }
+    audio_mixer_track_flush(s_track);
+    s_src_id = id;
+    s_src_rate = rate;
+    s_src_samples = samples;
+    atomic_store(&s_src_abort, false);
+    atomic_store(&s_src_busy, true);
+    xTaskNotifyGive(s_feeder);
+    return ESP_OK;
+}
+
+void ma_voice_audio_stop_source(void)
+{
+    atomic_store(&s_src_abort, true);
+    for (int i = 0; i < 20 && atomic_load(&s_src_busy); i++) {
+        vTaskDelay(pdMS_TO_TICKS(5));  /* the feeder leaves its write within a tick or two */
+    }
+    ma_voice_audio_flush();
 }

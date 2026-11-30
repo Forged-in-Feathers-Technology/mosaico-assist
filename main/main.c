@@ -897,6 +897,40 @@ static void main_ha_status(ma_ha_web_status_t *out, void *ctx)
     out->satellite_discovered[0] = '\0';
 }
 
+#if CONFIG_MA_WYOMING_ENABLE
+/* Wyoming callbacks (plan 04-14): they run on a connection task and only copy into the hub's queue. */
+static void main_wyo_on_timer(const ma_wyo_evt_t *e, void *ctx)
+{
+    (void)ctx;
+    ma_timer_evt_t t;
+    memset(&t, 0, sizeof t);
+    switch (e->kind) {
+    case MA_WYO_EVT_TIMER_STARTED:   t.kind = MA_TIMER_EVT_STARTED; break;
+    case MA_WYO_EVT_TIMER_UPDATED:   t.kind = MA_TIMER_EVT_UPDATED; break;
+    case MA_WYO_EVT_TIMER_CANCELLED: t.kind = MA_TIMER_EVT_CANCELLED; break;
+    case MA_WYO_EVT_TIMER_FINISHED:  t.kind = MA_TIMER_EVT_FINISHED; break;
+    default:                         return;
+    }
+    snprintf(t.id, sizeof t.id, "%s", e->timer_id);
+    snprintf(t.name, sizeof t.name, "%s", e->timer_name);
+    t.total_seconds = e->total_seconds;
+    t.is_active = e->is_active;
+    ma_voice_post_timer_event(&t);
+}
+
+static void main_wyo_on_announce_ready(uint32_t id, uint32_t rate, uint32_t samples, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_announce_ready(id, rate, samples);
+}
+
+static void main_wyo_on_announce_cancel(uint32_t id, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_announce_cancel(id);
+}
+#endif
+
 void app_main(void)
 {
     ma_mem_mark("boot");
@@ -1243,7 +1277,13 @@ void app_main(void)
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
 #if CONFIG_MA_WYOMING_ENABLE
     ma_mem_mark("wyo.pre");
-    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(NULL));
+    static const ma_voice_announce_src_t wyo_src = {.read = ma_wyoming_announce_read,
+                                                    .finished = ma_wyoming_announce_finished};
+    ma_voice_set_announce_source(&wyo_src);
+    static const ma_wyoming_cbs_t wyo_cbs = {.on_timer = main_wyo_on_timer,
+                                             .on_announce_ready = main_wyo_on_announce_ready,
+                                             .on_announce_cancel = main_wyo_on_announce_cancel};
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(&wyo_cbs));
     ma_mem_mark("wyo.post");
 #endif
     ma_ha_web_set_status_provider(main_ha_status, NULL);

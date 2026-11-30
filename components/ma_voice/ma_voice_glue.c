@@ -85,11 +85,66 @@ void ma_voice_glue_apply_view(const ma_voice_view_t *v, uint32_t turn_id)
     strlcpy(s_view->response_text, v->response_text != NULL ? v->response_text : "", sizeof s_view->response_text);
     s_view->clear_caption = v->clear_caption;
     s_view->blink_mic_icon = v->blink_mic_icon;
+    /* A voice turn is never an announcement: the prompt an announcement left behind must not ride into
+     * the next turn's views. A question's prompt follows the core's view (plan 04-15 refines it). */
+    if (v->prompt_kind == MA_VOICE_PROMPT_QUESTION) {
+        s_view->prompt_kind = MA_FACE_PROMPT_QUESTION;
+        strlcpy(s_view->prompt_text, v->prompt_text != NULL ? v->prompt_text : "", sizeof s_view->prompt_text);
+    } else {
+        s_view->prompt_kind = MA_FACE_PROMPT_NONE;
+        s_view->prompt_text[0] = '\0';
+    }
     push_locked(turn_id);
     xSemaphoreGive(s_lock);
     if (v->turn_state == MA_VOICE_IDLE) {
         ma_face_set_muted(v->muted);  /* a deferred mute has landed: confirm or correct the strip */
     }
+}
+
+/* An HA announcement (HA-05, D-01): the speaking eyes with the "Announcement" label (Layout N, no text
+ * row); when it ends the face goes idle and holds the caption 4,000 ms, then fades it over 400 ms.
+ * It rides on the id of the last turn so the next turn (a larger id) clears the prompt. */
+void ma_voice_glue_announce(bool active, uint32_t turn_id)
+{
+    if (s_view == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (active) {
+        s_view->turn = MA_FACE_TURN_SPEAKING;
+        s_view->error_id = MA_FACE_ERR_NONE;
+        s_view->answerer = MA_FACE_ANSWER_NONE;
+        s_view->handoff = false;
+        s_view->tool_count = 0;
+        s_view->request_text[0] = '\0';
+        s_view->response_text[0] = '\0';
+        s_view->prompt_kind = MA_FACE_PROMPT_ANNOUNCE;
+        s_view->prompt_text[0] = '\0';
+        s_view->clear_caption = true;
+    } else {
+        s_view->turn = MA_FACE_TURN_IDLE;
+    }
+    push_locked(turn_id);
+    xSemaphoreGive(s_lock);
+}
+
+/* The timer core's view to the face (HA-04): sent on every change and once a second while one runs. */
+void ma_voice_glue_set_timers(const ma_timer_view_t *v)
+{
+    ma_face_timers_t t;
+    memset(&t, 0, sizeof t);
+    if (v != NULL) {
+        t.n = v->n > 3 ? 3 : v->n;
+        for (uint8_t i = 0; i < t.n; i++) {
+            strlcpy(t.e[i].name, v->e[i].name, sizeof t.e[i].name);
+            t.e[i].remaining_s = v->e[i].remaining_s;
+            t.e[i].due = v->e[i].due;
+        }
+        t.ringing = v->ringing;
+        t.ring_generic = v->ring_generic;
+        strlcpy(t.ring_name, v->ring_name, sizeof t.ring_name);
+    }
+    ma_face_set_timers(&t);
 }
 
 void ma_voice_glue_set_link(ma_voice_glue_link_t link, uint32_t turn_id)

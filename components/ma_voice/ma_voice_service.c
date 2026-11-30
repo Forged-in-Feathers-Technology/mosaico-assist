@@ -59,6 +59,12 @@ typedef enum {
     IN_AGENT_REPLY,   /* slot->text is the reply, turn is the turn it was submitted under */
     IN_AGENT_ERROR,   /* val is a ma_voice_error_t */
     IN_AGENT_TOOL,    /* slot->tool is one tool line */
+    IN_TIMER,         /* slot->timer is one Wyoming timer event (plan 04-14) */
+    IN_ANN_READY,     /* turn = announcement id, val = rate, arg = samples */
+    IN_ANN_CANCEL,    /* turn = announcement id */
+    IN_ANN_FEED,      /* turn = announcement id, flag = the feed played to the end */
+    IN_CFG,           /* the cfg changed: re-read the screen times */
+    IN_PRES,          /* val = ma_voice_sat_pres_t, flag = camera stream open */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -75,6 +81,7 @@ typedef struct {
     char mime[MA_HA_MIME_MAX];
     ma_voice_tool_t tool;   /* IN_AGENT_TOOL; inside the range on_message clears */
     ma_conv_result_t conv;
+    ma_timer_evt_t timer;   /* IN_TIMER; set whole by the poster, never cleared by the memset above */
 } msg_slot_t;
 
 typedef struct {
@@ -82,6 +89,7 @@ typedef struct {
     bool flag;
     int val;
     uint32_t turn;
+    uint32_t arg;
     msg_slot_t *slot;
 } in_t;
 
@@ -135,6 +143,7 @@ static bool s_play_finishing;
 static uint32_t s_finish_ms;
 
 static ma_voice_turn_state_t s_prev_state = MA_VOICE_IDLE;
+static bool s_prev_in_turn;   /* the last in_turn edge sent to the hub (plan 04-14) */
 static uint32_t s_last_tick_ms;
 
 static int s_vol_latest = 80;
@@ -166,6 +175,70 @@ void ma_voice_post_tap(void)
 {
     in_t in = {.kind = IN_TAP};
     (void)post(&in, 0);
+}
+
+/* ---- hub posts (plan 04-14): any task, copy and return, never call a core from here ---- */
+
+void ma_voice_post_timer_event(const ma_timer_evt_t *e)
+{
+    msg_slot_t *slot = NULL;
+    if (e == NULL || s_free == NULL || xQueueReceive(s_free, &slot, pdMS_TO_TICKS(20)) != pdTRUE) {
+        s_dropped_in++;
+        return;
+    }
+    slot->timer = *e;
+    in_t in = {.kind = IN_TIMER, .slot = slot};
+    if (!post(&in, pdMS_TO_TICKS(20))) {
+        slot_release(slot);
+    }
+}
+
+void ma_voice_post_announce_ready(uint32_t id, uint32_t rate, uint32_t samples)
+{
+    in_t in = {.kind = IN_ANN_READY, .turn = id, .val = (int)rate, .arg = samples};
+    if (!post(&in, pdMS_TO_TICKS(100))) {
+        ma_voice_sat_release_unposted(id);   /* the pool slot must never be left held */
+    }
+}
+
+void ma_voice_post_announce_cancel(uint32_t id)
+{
+    in_t in = {.kind = IN_ANN_CANCEL, .turn = id};
+    (void)post(&in, pdMS_TO_TICKS(100));
+}
+
+void ma_voice_post_feed_result(uint32_t id, bool ok)
+{
+    in_t in = {.kind = IN_ANN_FEED, .turn = id, .flag = ok};
+    (void)post(&in, pdMS_TO_TICKS(200));   /* the hub's watchdog ends an announcement whose report is lost */
+}
+
+static void post_pres(ma_voice_sat_pres_t kind, bool open)
+{
+    in_t in = {.kind = IN_PRES, .val = (int)kind, .flag = open};
+    (void)post(&in, pdMS_TO_TICKS(20));
+}
+
+void ma_voice_post_presence_wake(void)
+{
+    post_pres(MA_SAT_PRES_WAKE, false);
+}
+
+void ma_voice_post_presence_clear(void)
+{
+    post_pres(MA_SAT_PRES_CLEAR, false);
+}
+
+void ma_voice_post_camera_stream(bool open)
+{
+    post_pres(MA_SAT_PRES_CAMERA, open);
+}
+
+static void cfg_cb(void *ctx)
+{
+    (void)ctx;
+    in_t in = {.kind = IN_CFG};
+    (void)post(&in, pdMS_TO_TICKS(20));
 }
 
 void ma_voice_post_mute(bool muted)
@@ -473,6 +546,11 @@ static void after_core(void)
         }
     }
     s_prev_state = st;
+    const bool in_turn = ma_voice_core_in_turn(s_core);
+    if (in_turn != s_prev_in_turn) {
+        s_prev_in_turn = in_turn;   /* before the call: the hub may run actions that call the core again */
+        ma_voice_sat_turn_edge(in_turn, ma_voice_core_turn_id(s_core), now_ms());
+    }
     ma_voice_malat_t m;
     while (ma_voice_core_take_malat(s_core, &m)) {
         char line[200];
@@ -645,6 +723,11 @@ static void pump(void)
                 e.code = loc[i].code;
                 e.error = loc[i].err;
                 ma_voice_core_event(s_core, &e, now);
+                if (e.kind == MA_VOICE_EVT_PLAYBACK_STARTED) {
+                    ma_voice_sat_turn_playback(true, e.turn_id, now);
+                } else if (e.kind == MA_VOICE_EVT_PLAYBACK_DONE || e.kind == MA_VOICE_EVT_PLAYBACK_FAILED) {
+                    ma_voice_sat_turn_playback(false, e.turn_id, now);
+                }
             }
         }
     }
@@ -882,6 +965,32 @@ static void sync_link(void)
     refresh_eos();
 }
 
+/* The hub's two ways back into the voice core (plan 04-14): the Phase 3 press and tap handling, unchanged. */
+static void hub_press(uint32_t now)
+{
+    const bool was_active = ma_voice_core_state(s_core) != MA_VOICE_IDLE;
+    if (!was_active) {
+        s_turn_tools = 0;
+    }
+    refresh_eos();
+    refresh_brain();
+    ma_voice_core_press(s_core, now);
+    pump();
+    drop_stale_tone(was_active);
+}
+
+static void hub_pass(bool press, uint32_t now)
+{
+    if (press) {
+        hub_press(now);
+        return;
+    }
+    const bool was_active = ma_voice_core_state(s_core) != MA_VOICE_IDLE;
+    ma_voice_core_tap(s_core, now);
+    pump();
+    drop_stale_tone(was_active);
+}
+
 static void handle(const in_t *in)
 {
     const uint32_t now = now_ms();
@@ -889,19 +998,10 @@ static void handle(const in_t *in)
     s_tone_started = false;
     switch ((in_kind_t)in->kind) {
     case IN_PRESS:
-        if (!was_active) {
-            s_turn_tools = 0;
-        }
-        refresh_eos();
-        refresh_brain();
-        ma_voice_core_press(s_core, now);
-        pump();
-        drop_stale_tone(was_active);
+        ma_voice_sat_input(true, now);   /* power stage, then the arbiter, which starts the turn */
         break;
     case IN_TAP:
-        ma_voice_core_tap(s_core, now);
-        pump();
-        drop_stale_tone(was_active);
+        ma_voice_sat_input(false, now);
         break;
     case IN_MUTE:
         ma_voice_core_set_mute(s_core, in->flag, now);
@@ -946,6 +1046,27 @@ static void handle(const in_t *in)
     case IN_AGENT_TOOL:
         handle_agent(in);
         break;
+    case IN_TIMER:
+        if (in->slot != NULL) {
+            ma_voice_sat_timer_event(&in->slot->timer, now);
+            slot_release(in->slot);
+        }
+        break;
+    case IN_ANN_READY:
+        ma_voice_sat_announce_ready(in->turn, (uint32_t)in->val, in->arg, now);
+        break;
+    case IN_ANN_CANCEL:
+        ma_voice_sat_announce_cancel(in->turn, now);
+        break;
+    case IN_ANN_FEED:
+        ma_voice_sat_feed_result(in->turn, in->flag, now);
+        break;
+    case IN_CFG:
+        ma_voice_sat_cfg_changed(now);
+        break;
+    case IN_PRES:
+        ma_voice_sat_presence((ma_voice_sat_pres_t)in->val, in->flag, now);
+        break;
     }
 }
 
@@ -975,6 +1096,8 @@ static void periodic(void)
         }
         pump();  /* after the frame was written: the last frame belongs to the stream */
     }
+
+    ma_voice_sat_tick(now_ms());
 
     now = now_ms();
     if (ma_voice_core_state(s_core) != MA_VOICE_IDLE && now - s_last_tick_ms >= 20) {
@@ -1011,7 +1134,7 @@ static void service_task(void *arg)
     for (;;) {
         const bool busy = s_capturing || s_tone.active || s_play_active ||
                           ma_voice_core_state(s_core) != MA_VOICE_IDLE;
-        if (xQueueReceive(s_q, &in, pdMS_TO_TICKS(busy ? 10 : 250)) == pdTRUE) {
+        if (xQueueReceive(s_q, &in, pdMS_TO_TICKS(busy ? 10 : 200)) == pdTRUE) {
             handle(&in);
             while (xQueueReceive(s_q, &in, 0) == pdTRUE) {
                 handle(&in);
@@ -1066,6 +1189,11 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         cfg.eos_mode = MA_EOS_QUICK;
     }
     ma_voice_core_init(s_core, &cfg);
+    static const ma_voice_sat_ops_t hub_ops = {.start_turn = hub_press, .pass = hub_pass};
+    ma_voice_sat_init(&hub_ops, now_ms());
+    if (ma_ha_cfg_add_change_cb(cfg_cb, NULL) != ESP_OK) {
+        ESP_LOGW(TAG, "cfg callback slot");
+    }
 
     (void)ma_voice_sink_ha_init();
     err = ma_voice_glue_init();
