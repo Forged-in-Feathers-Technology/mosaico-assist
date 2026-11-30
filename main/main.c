@@ -17,6 +17,7 @@
 #include "ma_memprobe.h"
 #include "ma_voice.h"
 #include "ma_wyoming.h"
+#include "ma_ha_web.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -886,6 +887,16 @@ static esp_err_t main_install_touch_mux(void)
     return ESP_OK;
 }
 
+/* GET /api/ha status (plan 04-13): the satellite state from ma_wyoming; presence_state off and no
+ * discovered satellite until plans 04-15 and 04-19 extend it. */
+static void main_ha_status(ma_ha_web_status_t *out, void *ctx)
+{
+    (void)ctx;
+    snprintf(out->presence_state, sizeof out->presence_state, "off");
+    snprintf(out->satellite_state, sizeof out->satellite_state, "%s", ma_wyo_sat_state_name(ma_wyoming_state()));
+    out->satellite_discovered[0] = '\0';
+}
+
 void app_main(void)
 {
     ma_mem_mark("boot");
@@ -1235,6 +1246,7 @@ void app_main(void)
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(NULL));
     ma_mem_mark("wyo.post");
 #endif
+    ma_ha_web_set_status_provider(main_ha_status, NULL);
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK) {
         ESP_ERROR_CHECK(http_server_start());
@@ -1251,6 +1263,7 @@ void app_main(void)
         ma_mem_mark("healthy");
     }
     ma_mem_replay();
+    ma_mem_soak_start();
 
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK && s_config->wifi_ssid[0] != '\0') {

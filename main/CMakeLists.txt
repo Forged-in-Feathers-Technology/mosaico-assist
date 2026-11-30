@@ -19,6 +19,7 @@ idf_component_register(
         ma_agent
         ma_face
         ma_ha_tools
+        ma_ha_web
         ma_memprobe
         ma_voice
         ma_wyoming
