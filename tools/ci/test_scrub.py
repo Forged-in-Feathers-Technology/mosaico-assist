@@ -175,6 +175,16 @@ class GoldenHaJson(unittest.TestCase):
         self.assertIn("plain_key", out)
         self.assertEqual(planted_surviving(json.dumps(out)), [])
 
+    def test_an_empty_string_stays_empty(self):
+        self.assertEqual(scrub.scrub_json({"s": "", "t": "x"})["s"], "")
+
+    def test_subscribe_entities_diff_keys_survive_and_other_punctuation_keys_do_not(self):
+        out = scrub.scrub_json({"c": {"input_boolean.mosaico_test_lamp": {"+": {"s": "on"}, "-": {"a": []}}},
+                                "*": 1, "++": 2})
+        self.assertEqual(list(out["c"][HELPER]), ["+", "-"])
+        self.assertNotIn("*", out)
+        self.assertNotIn("++", out)
+
     def test_equal_inputs_stay_equal_and_different_stay_different(self):
         out = scrub.scrub_json({"a": {"entity_id": "light.one"}, "b": {"entity_id": "light.one"},
                                 "c": {"entity_id": "light.two"}})

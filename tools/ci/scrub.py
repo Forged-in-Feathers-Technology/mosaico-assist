@@ -357,6 +357,8 @@ _EDGE = (r"(?<![0-9A-Za-z])", r"(?![0-9A-Za-z])")
 _ULID = _EDGE[0] + _ULID_BODY + _EDGE[1]
 _UUID = _EDGE[0] + _UUID_BODY + _EDGE[1]
 _HEX32 = _EDGE[0] + _HEX32_BODY + _EDGE[1]
+# The two structural keys of a subscribe_entities change; no other punctuation key survives.
+_DIFF_KEYS = frozenset(("+", "-"))
 _ID_SHAPES = re.compile("^(?:%s|%s|%s)$" % (_ULID_BODY, _UUID_BODY, _HEX32_BODY))
 
 _SECRET_SUFFIX = (r"(?:token|secret|password|passwd|pwd|passphrase|psk|apikey|api[_-]?key|llat|"
@@ -636,6 +638,8 @@ class Scrubber:
     def key(self, key):
         if MARKER_FULL.match(key):
             return key
+        if key in _DIFF_KEYS:
+            return key  # subscribe_entities change: the "+" added and "-" removed members (04-01)
         if _ID_SHAPES.match(key):
             return self.mark("id", key)
         if _ENTITY_JSON_FULL.match(key):
@@ -646,8 +650,8 @@ class Scrubber:
 
     def string(self, s, key):
         k = (key or "").lower()
-        if MARKER_FULL.match(s):
-            return s
+        if s == "" or MARKER_FULL.match(s):
+            return s  # an empty string holds nothing (an empty input_text state, 04-01)
         if _ID_SHAPES.match(s):
             return self.mark("id", s)
         if k in TOKEN_KEYS or k.endswith(("_token", "_secret", "_password", "_psk")):

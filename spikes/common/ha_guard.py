@@ -27,6 +27,11 @@ What is allowed (everything else is refused, with a short code)
               GetLiveContext and any non-empty arguments stay refused)
   WebSocket   auth/current_user, get_config, ping, assist_pipeline/pipeline/list,
               assist_pipeline/pipeline/get, conversation/process, assist_pipeline/run
+              and, as the two read-only probes of plan 04-01 (class read, no exposure record):
+              subscribe_entities, keys id/type/entity_ids only, entity_ids a non-empty list
+              drawn from {HA_HELPER_ENTITY, PROBE_ENTITIES}; and render_template, keys
+              id/type/template (optional integer timeout), template exactly SATELLITE_TEMPLATE
+              with __NAME__ replaced by a name matching ^[A-Za-z0-9 _-]{1,32}$
   conversation/process, and assist_pipeline/run from start_stage intent, need a text that
   is in the fixed utterance table and whose actuation class is `helper` or `none`; class
   `open` is refused. assist_pipeline/run from stt to intent or tts (recorded audio, so no
@@ -72,6 +77,17 @@ HELPER_ACTUATORS = ("intent__HassTurnOn", "intent__HassTurnOff")
 # D-21: the one read-only tool call admitted besides the helper pair; empty arguments only.
 READ_PROBE_TOOL = "homeassistant__GetLiveContext"
 HELPER_DOMAIN = "input_boolean"
+# Plan 04-01 (RESEARCH A4/A5): the two fixed helpers of the question bridge (D-21) and the one
+# fixed satellite-discovery template (D-22), the only things subscribe_entities and
+# render_template may carry. __NAME__ is replaced by the name the device advertises.
+PROBE_ENTITIES = tuple("input_text." + name for name in ("mosaico_question", "mosaico_answer"))  # built: no entity id literal in a tracked file
+SATELLITE_TEMPLATE = (
+    "{% set ns = namespace(ids=[]) %}"
+    "{% for e in integration_entities('wyoming') %}"
+    "{% if e.startswith('assist_satellite.') and device_attr(device_id(e), 'name') == '__NAME__' %}"
+    "{% set ns.ids = ns.ids + [e] %}{% endif %}{% endfor %}{{ ns.ids | join(',') }}")
+TEMPLATE_NAME_SLOT = "__NAME__"
+TEMPLATE_MAX_TIMEOUT_S = 60
 ACTUATION_CLASSES = ("helper", "none", "open")
 MAX_EXPOSURE_AGE_S = 24 * 3600
 MAX_PIPELINE_TIMEOUT_S = 60
@@ -88,6 +104,7 @@ _MAX_NODES = 2000
 _MAX_DEPTH = 8
 _MAX_STRING = 4096
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_TEMPLATE_NAME = re.compile(r"^[A-Za-z0-9 _-]{1,32}$")
 _LANGUAGE = re.compile(r"^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,2}$")
 
 
@@ -418,6 +435,44 @@ def _check_run(args, env, gate, utterances, utterance_id):
     raise Refused("run-stage-not-allowed")
 
 
+def satellite_template(name):
+    """SATELLITE_TEMPLATE for a device name, or Refused('template-name-invalid')."""
+    if type(name) is not str or not _TEMPLATE_NAME.match(name):
+        raise Refused("template-name-invalid")
+    return SATELLITE_TEMPLATE.replace(TEMPLATE_NAME_SLOT, name)
+
+
+def _check_subscribe_entities(args, env):
+    _keys(args, ("entity_ids",))
+    ids = args["entity_ids"]
+    if type(ids) is not list:
+        raise Refused("bad-args-type")
+    if not ids:
+        raise Refused("subscribe-empty")
+    allowed = (env.helper_entity,) + PROBE_ENTITIES
+    for entity in ids:
+        if type(entity) is not str or entity not in allowed:
+            raise Refused("subscribe-entity-not-allowed")
+    return "read"
+
+
+def _check_render_template(args):
+    _keys(args, ("template",), ("timeout",))
+    if "timeout" in args:
+        timeout = args["timeout"]
+        if type(timeout) is not int or not 0 < timeout <= TEMPLATE_MAX_TIMEOUT_S:
+            raise Refused("bad-timeout")
+    template = args["template"]
+    if type(template) is not str:
+        raise Refused("bad-args-type")
+    head, _, tail = SATELLITE_TEMPLATE.partition(TEMPLATE_NAME_SLOT)
+    if (len(template) < len(head) + len(tail) or not template.startswith(head)
+            or not template.endswith(tail)):
+        raise Refused("template-not-allowed")
+    satellite_template(template[len(head):len(template) - len(tail)])
+    return "read"
+
+
 def _check_tools_call(args, env, gate):
     _keys(args, ("name", "arguments"))
     tool = args["name"]
@@ -454,7 +509,8 @@ _NOTIFICATIONS = ("notifications/initialized", "notifications/cancelled")
 RPC_METHODS = frozenset(("initialize", "tools/list", "tools/call") + _NOTIFICATIONS)
 WS_TYPES = frozenset((
     "auth/current_user", "get_config", "ping", "assist_pipeline/pipeline/list",
-    "assist_pipeline/pipeline/get", "conversation/process", "assist_pipeline/run"))
+    "assist_pipeline/pipeline/get", "conversation/process", "assist_pipeline/run",
+    "subscribe_entities", "render_template"))
 
 
 def check_call(name, args, env, *, gate=None, utterances=None, utterance_id=None):
@@ -501,6 +557,10 @@ def check_call(name, args, env, *, gate=None, utterances=None, utterance_id=None
         if type(args["pipeline_id"]) is not str:
             raise Refused("bad-id")
         return "read"
+    if name == "subscribe_entities":
+        return _check_subscribe_entities(args, env)
+    if name == "render_template":
+        return _check_render_template(args)
     if name == "conversation/process":
         return _check_process(args, env, gate, utterances)
     if name == "assist_pipeline/run":

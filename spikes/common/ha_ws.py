@@ -343,6 +343,27 @@ class HaClient:
     async def get_pipeline(self, pipeline_id):
         return await self._call("assist_pipeline/pipeline/get", {"pipeline_id": pipeline_id})
 
+    async def subscribe_entities(self, entity_ids):
+        """subscribe_entities (read-only, guarded to the helper and the two fixed input_text
+        ids). Returns the subscription id; read what follows with next_message."""
+        return await self._send("subscribe_entities", {"entity_ids": list(entity_ids)})
+
+    async def render_template(self, name, *, timeout=5):
+        """render_template of the fixed satellite template for `name` (guarded). Returns the
+        subscription id; read the result and the first event with next_message."""
+        return await self._send("render_template",
+                                {"template": ha_guard.satellite_template(name), "timeout": timeout})
+
+    async def next_message(self, msg_id, timeout):
+        """The next (t, message) for a subscription, or None when `timeout` seconds pass."""
+        try:
+            item = await asyncio.wait_for(self._queue(msg_id).get(), max(0.0, timeout))
+        except asyncio.TimeoutError:
+            return None
+        if item is _CLOSED:
+            raise ha_guard.HaError("the connection closed (%s)" % self._failure)
+        return item
+
     async def process(self, text, *, timeout=None, **optional):
         """conversation/process. `optional` may hold language, agent_id, conversation_id,
         device_id and satellite_id (None values are dropped; the guard refuses any other
