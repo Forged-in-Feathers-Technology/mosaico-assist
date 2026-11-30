@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "ma_agent.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "ma_face.h"
@@ -104,6 +105,13 @@ static bool s_rq_gone; /* the waiter gave up while HANDLING */
 static ma_screen_spec_t s_rq_spec;
 static uint32_t s_rq_owner;
 static ma_arb_verdict_t s_rq_verdict;
+
+/* MASCR (plan 04-17): what became of the agent's screen requests; the capability counts invalid/truncated. */
+static struct {
+    uint32_t shown, held, busy, expired, dismissed, preempted;
+    bool any;
+    uint32_t log_ms;
+} s_scr_c;
 
 static bool s_timers_dirty;
 static uint32_t s_timers_push_ms;
@@ -488,6 +496,14 @@ static void exec_arb_act(const ma_arb_act_t *a, uint32_t now)
         }
         break;
     case MA_ARB_ACT_HIDE_SCREEN:
+        if (a->hide == MA_ARB_HIDE_EXPIRED) {
+            s_scr_c.expired++;
+        } else if (a->hide == MA_ARB_HIDE_DISMISSED) {
+            s_scr_c.dismissed++;
+        } else if (a->hide == MA_ARB_HIDE_PREEMPTED) {
+            s_scr_c.preempted++;
+        }
+        s_scr_c.any = true;
         if (s_sink_set && s_sink.hide != NULL) {
             s_sink.hide(a->screen_seq, (int)a->hide, s_sink.ctx);
         }
@@ -569,6 +585,14 @@ void ma_voice_sat_screen_request(uint32_t now)
     if (v != MA_ARB_SCREEN_BUSY) {
         s_screen_spec = s_rq_spec;
     }
+    if (v == MA_ARB_SCREEN_SHOWN) {
+        s_scr_c.shown++;
+    } else if (v == MA_ARB_SCREEN_HELD) {
+        s_scr_c.held++;
+    } else {
+        s_scr_c.busy++;
+    }
+    s_scr_c.any = true;
     s_any = true;
 
     xSemaphoreTake(s_rq_lock, portMAX_DELAY);
@@ -744,6 +768,22 @@ static void log_masat(uint32_t now)
              stage_name(ma_screen_power_stage(&s_pwr)));
 }
 
+static void log_mascr(uint32_t now)
+{
+    if (!s_scr_c.any || (uint32_t)(now - s_scr_c.log_ms) < LOG_EVERY_MS) {
+        return;
+    }
+    s_scr_c.log_ms = now;
+    s_scr_c.any = false;
+    uint32_t invalid = 0;
+    uint32_t truncated = 0;
+    ma_agent_screen_stats(&invalid, &truncated);
+    ESP_LOGI(TAG, "MASCR shown=%lu held=%lu busy=%lu invalid=%lu truncated=%lu expired=%lu dismissed=%lu preempted=%lu",
+             (unsigned long)s_scr_c.shown, (unsigned long)s_scr_c.held, (unsigned long)s_scr_c.busy,
+             (unsigned long)invalid, (unsigned long)truncated, (unsigned long)s_scr_c.expired,
+             (unsigned long)s_scr_c.dismissed, (unsigned long)s_scr_c.preempted);
+}
+
 void ma_voice_sat_tick(uint32_t now)
 {
     if (!s_ready) {
@@ -772,6 +812,7 @@ void ma_voice_sat_tick(uint32_t now)
     }
     settle(now);
     log_masat(now);
+    log_mascr(now);
 }
 
 void ma_voice_sat_init(const ma_voice_sat_ops_t *ops, uint32_t now)
@@ -787,6 +828,7 @@ void ma_voice_sat_init(const ma_voice_sat_ops_t *ops, uint32_t now)
     ma_screen_power_init(&s_pwr, read_cfg(), now);
     s_timers_push_ms = now;
     s_log_ms = now;
+    s_scr_c.log_ms = now;
     s_ready = true;
     ma_mem_mark("sat.post");
 }

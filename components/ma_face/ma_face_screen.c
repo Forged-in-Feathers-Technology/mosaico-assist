@@ -259,6 +259,7 @@ static void destroy_screen(void)
     s_scr = NULL;
     s_bar_fill = NULL;
     s_box_ms = 0;
+    ma_mem_mark("scr.hide"); /* the screen is deleted, never cached: the delta to the show mark is its cost */
 }
 
 static void apply_show(uint32_t seq)
@@ -278,7 +279,9 @@ static void apply_show(uint32_t seq)
         lv_obj_delete(scr);
         s_scr = NULL;
         s_bar_fill = NULL;
+        return;
     }
+    ma_mem_mark("scr.show");
 }
 
 static void apply_box(uint32_t box_ms)

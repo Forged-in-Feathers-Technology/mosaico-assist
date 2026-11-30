@@ -23,6 +23,18 @@ static const char *TAG = "ma_agent_scr";
 #define VERDICT_WAIT_MS 500 /* the hub's verdict: past this the answer is busy and the hub drops the request */
 
 static volatile ma_agent_screen_handler_t s_handler;
+static volatile uint32_t s_invalid;   /* specs the validator rejected (MASCR) */
+static volatile uint32_t s_truncated; /* specs shown with some text cut (MASCR) */
+
+void ma_agent_screen_stats(uint32_t *invalid, uint32_t *truncated)
+{
+    if (invalid != NULL) {
+        *invalid = s_invalid;
+    }
+    if (truncated != NULL) {
+        *truncated = s_truncated;
+    }
+}
 
 void ma_agent_set_screen_handler(ma_agent_screen_handler_t fn)
 {
@@ -54,11 +66,21 @@ static esp_err_t screen_show_execute(const char *input_json, const claw_cap_call
     char err[MA_SCR_ERR_MAX + 1] = "";
     uint32_t flags = 0;
     if (ma_screen_spec_parse(input_json, strlen(input_json), ma_face_sanitize, spec, &flags, err, sizeof err) != 0) {
+        s_invalid++;
         (void)put(output, output_size, err[0] != '\0' ? err : "invalid screen", false);
         free(spec);
         return ESP_ERR_INVALID_ARG;
     }
+    if (spec->kind != MA_SCR_TEXT) {
+        /* plan 04-18 draws list, number, chart and homie; until then nothing is drawn and the agent says so */
+        (void)put(output, output_size, "not available yet: only text screens can be shown", false);
+        free(spec);
+        return ESP_OK;
+    }
     const bool cut = (flags & MA_SCR_FLAG_TRUNCATED) != 0;
+    if (cut) {
+        s_truncated++;
+    }
     const ma_agent_screen_handler_t h = s_handler;
     const uint32_t owner = ma_agent_voice_turn_of(ctx != NULL ? ctx->request_id : 0);
     const ma_arb_verdict_t v = h != NULL ? h(spec, owner, VERDICT_WAIT_MS) : MA_ARB_SCREEN_BUSY;
