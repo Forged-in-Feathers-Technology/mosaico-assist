@@ -262,6 +262,150 @@ static void build_list(lv_obj_t *scr, const ma_screen_spec_t *spec)
     }
 }
 
+/* ---- number (D-11): a 240 x 240 gauge, the value inside it, unit and label ---- */
+
+#define GAUGE_X 120
+#define GAUGE_Y 112
+#define GAUGE_D 240
+#define GAUGE_STROKE 20
+#define GAUGE_STEPS 1000 /* the arc's own range: fine enough that a fraction never rounds to a visible jump */
+#define NUM_INNER_W 200  /* the arc's inside: 240 less two 20 px strokes */
+#define NUM_VALUE_CY 232
+#define NUM_UNIT_Y 262
+#define NUM_LABEL_Y 360
+
+static void build_number(lv_obj_t *scr, const ma_screen_spec_t *spec)
+{
+    if (spec->has_range) {
+        lv_obj_t *arc = lv_arc_create(scr);
+        if (arc != NULL) {
+            lv_obj_remove_style_all(arc);
+            lv_obj_remove_style(arc, NULL, LV_PART_KNOB); /* no knob: the gauge shows, it is never set by touch */
+            lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_pos(arc, GAUGE_X, GAUGE_Y);
+            lv_obj_set_size(arc, GAUGE_D, GAUGE_D);
+            lv_arc_set_rotation(arc, 135); /* 270 degrees open at the bottom */
+            lv_arc_set_bg_angles(arc, 0, 270);
+            lv_arc_set_range(arc, 0, GAUGE_STEPS);
+            double f = spec->has_value ? (spec->value - spec->min) / (spec->max - spec->min) : 0.0;
+            if (!(f > 0.0)) { /* also catches NaN */
+                f = 0.0;
+            } else if (f > 1.0) {
+                f = 1.0;
+            }
+            lv_arc_set_value(arc, (int32_t)(f * GAUGE_STEPS + 0.5));
+            lv_obj_set_style_arc_width(arc, GAUGE_STROKE, LV_PART_MAIN);
+            lv_obj_set_style_arc_color(arc, lv_color_hex(COLOR_TRACK), LV_PART_MAIN);
+            lv_obj_set_style_arc_width(arc, GAUGE_STROKE, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(arc, lv_color_hex(COLOR_MARK), LV_PART_INDICATOR);
+        }
+    }
+    char buf[24];
+    if (spec->has_value) {
+        (void)ma_screen_fmt_number(spec->value, buf, sizeof buf);
+    } else {
+        strcpy(buf, "--");
+    }
+    char clean[24];
+    (void)ma_face_sanitize(buf, clean, sizeof clean);
+    const bool big = (int32_t)ma_face_text_px(32, clean) <= NUM_INNER_W;
+    const int32_t vh = big ? 35 : 27;
+    (void)make_label(scr, big ? &lv_font_montserrat_32 : &lv_font_montserrat_24, COLOR_TEXT,
+                     GAUGE_X + (GAUGE_D - NUM_INNER_W) / 2, NUM_VALUE_CY - vh / 2, NUM_INNER_W, vh,
+                     LV_TEXT_ALIGN_CENTER, clean);
+    if (spec->unit[0] != '\0') {
+        (void)make_label(scr, &lv_font_montserrat_20, COLOR_MUTED, GAUGE_X + (GAUGE_D - NUM_INNER_W) / 2, NUM_UNIT_Y,
+                         NUM_INNER_W, 22, LV_TEXT_ALIGN_CENTER, spec->unit);
+    }
+    if (spec->label[0] != '\0') {
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_TEXT, BODY_X, NUM_LABEL_Y, BODY_W, 28, LV_TEXT_ALIGN_CENTER,
+                         spec->label);
+    }
+}
+
+/* ---- chart (D-11): one line of 2..24 points in x 120..432, y 112..336, axis labels at the side ---- */
+
+#define CHART_X 120
+#define CHART_Y 112
+#define CHART_W 312
+#define CHART_H 224
+#define CHART_PAD_V 11 /* the plot's top and bottom edge sit at the middle of the 22 px axis labels */
+#define CHART_PAD_H 6
+#define CHART_STEPS 1000
+#define AXIS_X 48
+#define AXIS_W 64
+#define AXIS_H 22
+#define CHART_CAPTION_Y 352
+#define RULE_H 2
+
+static void build_chart(lv_obj_t *scr, const ma_screen_spec_t *spec)
+{
+    if (spec->n_points < 2) {
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_MUTED, CHART_X, CHART_Y + (CHART_H - 27) / 2, CHART_W, 27,
+                         LV_TEXT_ALIGN_CENTER, "No data");
+        return;
+    }
+    const uint32_t n = spec->n_points < MA_SCR_CHART_POINTS ? spec->n_points : MA_SCR_CHART_POINTS;
+    double lo = spec->points[0];
+    double hi = spec->points[0];
+    for (uint32_t i = 1; i < n; i++) {
+        if (spec->points[i] < lo) {
+            lo = spec->points[i];
+        }
+        if (spec->points[i] > hi) {
+            hi = spec->points[i];
+        }
+    }
+    const int32_t top = CHART_Y + CHART_PAD_V;               /* centre of the top rule and the max label */
+    const int32_t bottom = CHART_Y + CHART_H - CHART_PAD_V;  /* centre of the bottom rule and the min label */
+    const int32_t mid = (top + bottom) / 2;
+    const int32_t rule_x = CHART_X;
+    (void)make_box(scr, rule_x, top - RULE_H / 2, CHART_W, RULE_H, 0, COLOR_TRACK);
+    (void)make_box(scr, rule_x, mid - RULE_H / 2, CHART_W, RULE_H, 0, COLOR_TRACK);
+    (void)make_box(scr, rule_x, bottom - RULE_H / 2, CHART_W, RULE_H, 0, COLOR_TRACK);
+
+    lv_obj_t *chart = lv_chart_create(scr);
+    if (chart != NULL) {
+        lv_obj_remove_style_all(chart);
+        lv_obj_remove_flag(chart, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_pos(chart, CHART_X, CHART_Y);
+        lv_obj_set_size(chart, CHART_W, CHART_H);
+        lv_obj_set_style_pad_top(chart, CHART_PAD_V, 0);
+        lv_obj_set_style_pad_bottom(chart, CHART_PAD_V, 0);
+        lv_obj_set_style_pad_left(chart, CHART_PAD_H, 0);
+        lv_obj_set_style_pad_right(chart, CHART_PAD_H, 0);
+        lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+        lv_chart_set_div_line_count(chart, 0, 0); /* the three rules are drawn above, exactly */
+        lv_chart_set_point_count(chart, n);
+        lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, CHART_STEPS);
+        lv_obj_set_style_width(chart, 0, LV_PART_INDICATOR); /* point markers off */
+        lv_obj_set_style_height(chart, 0, LV_PART_INDICATOR);
+        lv_obj_set_style_line_width(chart, 4, LV_PART_ITEMS);
+        lv_obj_set_style_line_color(chart, lv_color_hex(COLOR_MARK), LV_PART_ITEMS);
+        lv_obj_set_style_line_rounded(chart, true, LV_PART_ITEMS);
+        lv_chart_series_t *ser = lv_chart_add_series(chart, lv_color_hex(COLOR_MARK), LV_CHART_AXIS_PRIMARY_Y);
+        if (ser != NULL) {
+            int32_t vals[MA_SCR_CHART_POINTS];
+            for (uint32_t i = 0; i < n; i++) {
+                const double f = hi > lo ? (spec->points[i] - lo) / (hi - lo) : 0.5; /* a flat series draws mid-plot */
+                vals[i] = (int32_t)(f * CHART_STEPS + 0.5);
+            }
+            lv_chart_set_series_values(chart, ser, vals, n);
+        }
+    }
+    char buf[MA_SCR_AXIS_MAX + 4];
+    (void)ma_screen_fmt_axis(hi, buf, sizeof buf);
+    (void)make_label(scr, &lv_font_montserrat_20, COLOR_MUTED, AXIS_X, top - AXIS_H / 2, AXIS_W, AXIS_H,
+                     LV_TEXT_ALIGN_RIGHT, buf);
+    (void)ma_screen_fmt_axis(lo, buf, sizeof buf);
+    (void)make_label(scr, &lv_font_montserrat_20, COLOR_MUTED, AXIS_X, bottom - AXIS_H / 2, AXIS_W, AXIS_H,
+                     LV_TEXT_ALIGN_RIGHT, buf);
+    if (spec->label[0] != '\0') {
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_TEXT, BODY_X, CHART_CAPTION_Y, BODY_W, 28,
+                         LV_TEXT_ALIGN_CENTER, spec->label);
+    }
+}
+
 static void box_tick_cb(lv_timer_t *t)
 {
     (void)t;
@@ -307,6 +451,12 @@ static void apply_show(uint32_t seq)
     switch (s_spec.kind) {
     case MA_SCR_LIST:
         build_list(scr, &s_spec);
+        break;
+    case MA_SCR_NUMBER:
+        build_number(scr, &s_spec);
+        break;
+    case MA_SCR_CHART:
+        build_chart(scr, &s_spec);
         break;
     case MA_SCR_TEXT:
     default:
