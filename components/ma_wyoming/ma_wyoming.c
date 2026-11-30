@@ -27,6 +27,7 @@
 #include "freertos/task.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
+#include "ma_ha_cfg.h"
 #include "ma_memprobe.h"
 #include "ma_wyo_proto.h"
 #include "mdns.h"
@@ -62,10 +63,30 @@ static wyo_conn_t *s_conn[MA_WYO_MAX_CONNECTIONS];
 static bool s_started;
 static volatile bool s_listening;
 static volatile bool s_run_seen;
+static volatile bool s_wifi_ok;
+static volatile uint32_t s_ha_ip; /* resolved IPv4 of the Local HA address, network order; 0 = none */
 
 static struct {
     uint32_t accepts, refused_peer, refused_full, conns, announces, timers, unknown;
 } s_cnt;
+
+/* The announcement pool: two PSRAM slots, allocated on the first audio-start and kept (HA-05, D-02).
+ * One pool for both connections, guarded by s_lock. s_owner records which connection delivered the
+ * announcement in each slot, by slot index and generation, so `played` goes to that connection only
+ * and never to a later one that reuses the index. */
+#define SLOT_SAMPLES ((size_t)CONFIG_MA_WYOMING_ANNOUNCE_MAX_S * 22050u)
+typedef struct {
+    bool valid;
+    uint8_t conn;
+    uint32_t gen;
+} owner_t;
+static ma_wyo_ingest_t s_pool;
+static int16_t *s_mem[2];
+static bool s_pool_ready;
+static owner_t s_owner[2];
+static bool s_open_valid; /* the FILLING slot belongs to connection s_open_conn / s_open_gen */
+static uint8_t s_open_conn;
+static uint32_t s_open_gen;
 
 #define BUMP(field) __atomic_add_fetch(&(field), 1u, __ATOMIC_RELAXED)
 
@@ -111,27 +132,172 @@ static int op_write(void *ctx, const char *bytes, size_t len)
     return 0;
 }
 
+/* Slot index holding announcement `id` (READY or PLAYING), -1 when none. s_lock held. */
+static int slot_of(uint32_t id)
+{
+    for (int k = 0; id != 0 && k < 2; k++) {
+        if ((s_pool.slot[k].state == MA_WYO_SLOT_READY || s_pool.slot[k].state == MA_WYO_SLOT_PLAYING) &&
+            s_pool.slot[k].id == id) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static bool pool_ensure(void)
+{
+    if (s_pool_ready) {
+        return true;
+    }
+    for (int k = 0; k < 2; k++) {
+        s_mem[k] = heap_caps_malloc(SLOT_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_mem[k] == NULL) {
+            if (k == 1) {
+                heap_caps_free(s_mem[0]);
+                s_mem[0] = NULL;
+            }
+            ESP_LOGW(TAG, "announce pool: no PSRAM");
+            return false;
+        }
+    }
+    ma_wyo_ingest_init(&s_pool, s_mem, SLOT_SAMPLES);
+    s_pool_ready = true;
+    return true;
+}
+
+static bool owns_open(const wyo_conn_t *c)
+{
+    return s_open_valid && s_open_conn == c->idx && s_open_gen == c->gen;
+}
+
+static void cancel_ids(const uint32_t *ids, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (s_cbs.on_announce_cancel != NULL) {
+            s_cbs.on_announce_cancel(ids[i], s_cbs.ctx);
+        }
+    }
+}
+
+static void announce_begin(wyo_conn_t *c, const ma_wyo_evt_t *e)
+{
+    uint32_t gone[2];
+    int ng = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (pool_ensure()) {
+        uint32_t before[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+            before[k] = s_pool.slot[k].state == MA_WYO_SLOT_READY ? s_pool.slot[k].id : 0;
+        }
+        const int32_t idx = ma_wyo_ingest_begin(&s_pool, e->rate, e->width, e->channels);
+        for (int k = 0; k < 2; k++) { /* a waiting announcement a newer one displaced is gone */
+            if (before[k] != 0 && slot_of(before[k]) < 0) {
+                gone[ng++] = before[k];
+            }
+        }
+        s_open_valid = idx >= 0;
+        if (idx >= 0) {
+            s_open_conn = c->idx;
+            s_open_gen = c->gen;
+            s_owner[idx].valid = false;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    cancel_ids(gone, ng);
+}
+
+static void announce_audio(wyo_conn_t *c, const uint8_t *pcm, size_t bytes)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_pool_ready && owns_open(c)) {
+        ma_wyo_ingest_write(&s_pool, pcm, bytes); /* copied at read speed; nothing waits on playback */
+    }
+    xSemaphoreGive(s_lock);
+}
+
+static void announce_end(wyo_conn_t *c)
+{
+    uint32_t id = 0, rate = 0, samples = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_pool_ready && owns_open(c)) {
+        id = ma_wyo_ingest_end(&s_pool);
+        s_open_valid = false;
+        const int k = slot_of(id);
+        if (k >= 0) {
+            s_owner[k] = (owner_t){.valid = true, .conn = c->idx, .gen = c->gen};
+            rate = s_pool.slot[k].rate;
+            samples = (uint32_t)s_pool.slot[k].samples;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    if (id == 0) {
+        return;
+    }
+    BUMP(s_cnt.announces);
+    if (s_cbs.on_announce_ready != NULL) {
+        s_cbs.on_announce_ready(id, rate, samples, s_cbs.ctx);
+    } else {
+        ma_wyoming_announce_finished(id, false); /* nobody to play it: release at once */
+    }
+}
+
 static void op_event(void *ctx, const ma_wyo_evt_t *e)
 {
-    (void)ctx;
-    if (e->kind == MA_WYO_EVT_RUN_SATELLITE) {
+    wyo_conn_t *c = ctx;
+    switch (e->kind) {
+    case MA_WYO_EVT_RUN_SATELLITE:
         s_run_seen = true;
+        break;
+    case MA_WYO_EVT_AUDIO_START:
+        announce_begin(c, e);
+        break;
+    case MA_WYO_EVT_AUDIO_STOP:
+        announce_end(c);
+        break;
+    case MA_WYO_EVT_TIMER_STARTED:
+    case MA_WYO_EVT_TIMER_UPDATED:
+    case MA_WYO_EVT_TIMER_CANCELLED:
+    case MA_WYO_EVT_TIMER_FINISHED:
+        BUMP(s_cnt.timers);
+        if (s_cbs.on_timer != NULL) {
+            s_cbs.on_timer(e, s_cbs.ctx); /* the callback only posts to the hub and returns */
+        }
+        break;
+    default:
+        break;
     }
 }
 
 static void op_audio(void *ctx, const uint8_t *pcm, size_t bytes)
 {
-    (void)ctx;
-    (void)pcm;
-    (void)bytes;
+    announce_audio(ctx, pcm, bytes);
 }
 
+/* The connection ended: an announcement still filling is aborted, and a READY one it delivered that
+ * never started is withdrawn (one that is PLAYING finishes; its `played` then has no connection). */
 static void conn_closed(wyo_conn_t *c)
 {
+    uint32_t gone[2];
+    int ng = 0;
     __atomic_add_fetch(&s_cnt.unknown, c->core.counters.unknown, __ATOMIC_RELAXED);
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_pool_ready) {
+        if (owns_open(c)) {
+            ma_wyo_ingest_abort(&s_pool);
+            s_open_valid = false;
+        }
+        for (int k = 0; k < 2; k++) {
+            if (s_owner[k].valid && s_owner[k].conn == c->idx && s_owner[k].gen == c->gen &&
+                s_pool.slot[k].state == MA_WYO_SLOT_READY) {
+                gone[ng++] = s_pool.slot[k].id;
+                ma_wyo_ingest_release(&s_pool, s_pool.slot[k].id);
+                s_owner[k].valid = false;
+            }
+        }
+    }
     c->active = false;
     xSemaphoreGive(s_lock);
+    cancel_ids(gone, ng);
 }
 
 static void serve(wyo_conn_t *c)
@@ -236,6 +402,7 @@ static bool wifi_up(void)
 }
 
 static bool s_mdns_ready, s_advertised;
+static void log_counters(void);
 
 static void mdns_up(void)
 {
@@ -269,6 +436,76 @@ static void advertise(bool want)
         mdns_service_remove("_wyoming", "_tcp");
         s_advertised = false;
     }
+}
+
+/* The IPv4 of the Local Home Assistant address, read from the stored config on every call. A literal
+ * is used as is; a name goes through getaddrinfo at most once per REFRESH_S (once per RETRY_S while
+ * it does not resolve) and the answer is cached with its time. 0 when there is no usable address.
+ * Listener task only. */
+#define RETRY_S 5
+static uint32_t local_ip(void)
+{
+    static ma_ha_cfg_view_t view;
+    static struct {
+        char host[64];
+        uint32_t ip;
+        int64_t at_s;
+    } cache;
+    uint32_t ip = 0;
+    char host[64];
+    uint32_t literal = 0;
+    if (ma_ha_cfg_get(&view) == ESP_OK && ma_wyo_url_host(view.url_local, host, sizeof host, &literal)) {
+        if (literal != 0) {
+            ip = literal;
+        } else {
+            const int64_t t = now_s();
+            if (strcmp(host, cache.host) == 0 && t - cache.at_s < (cache.ip != 0 ? REFRESH_S : RETRY_S)) {
+                ip = cache.ip;
+            } else {
+                const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+                struct addrinfo *res = NULL;
+                if (getaddrinfo(host, NULL, &hints, &res) == 0 && res != NULL && res->ai_family == AF_INET) {
+                    ip = ((const struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr;
+                }
+                if (res != NULL) {
+                    freeaddrinfo(res);
+                }
+                snprintf(cache.host, sizeof cache.host, "%s", host);
+                cache.ip = ip;
+                cache.at_s = t;
+            }
+        }
+    }
+    memset(view.url_local, 0, sizeof view.url_local);
+    if (ip != s_ha_ip) {
+        s_run_seen = false; /* a different Home Assistant has not added this device yet */
+        s_ha_ip = ip;
+    }
+    return ip;
+}
+
+/* Wi-Fi, address and advertisement, every REFRESH_S; the counters line once a minute while a
+ * connection is open. Nothing is advertised without a Local address (D-23). */
+static void tick(void)
+{
+    static int64_t last_refresh = -REFRESH_S, last_log;
+    const int64_t t = now_s();
+    if (t - last_refresh >= REFRESH_S) {
+        last_refresh = t;
+        s_wifi_ok = wifi_up();
+        advertise(s_wifi_ok && local_ip() != 0);
+    }
+    if (t - last_log >= 60 && live_count() > 0) {
+        last_log = t;
+        log_counters();
+    }
+}
+
+static void log_counters(void)
+{
+    char line[200];
+    ma_wyoming_format_mawyo(line, sizeof line);
+    ESP_LOGI(TAG, "%s", line);
 }
 
 static int listen_socket(void)
@@ -307,9 +544,11 @@ static void listener_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
     s_listening = true;
-    advertise(true);
     ma_mem_mark("wyo.lis.post");
+    bool marked_conn = false;
+    uint32_t refusals = 0;
     for (;;) {
+        tick();
         const int fd = accept(lfd, NULL, NULL);
         if (fd < 0) {
             if (errno != EAGAIN && errno != EWOULDBLOCK) {
@@ -318,9 +557,20 @@ static void listener_task(void *arg)
             continue;
         }
         BUMP(s_cnt.accepts);
-        if (ma_wyo_admit(live_count(), true) != MA_WYO_ADMIT_OK) {
-            BUMP(s_cnt.refused_full);
+        /* D-23: only the host of the Local address, only IPv4, on every accept */
+        uint32_t peer = 0;
+        struct sockaddr_in pa;
+        socklen_t pl = sizeof pa;
+        if (getpeername(fd, (struct sockaddr *)&pa, &pl) == 0 && pa.sin_family == AF_INET) {
+            peer = pa.sin_addr.s_addr;
+        }
+        const ma_wyo_admit_t verdict = ma_wyo_admit(live_count(), ma_wyo_peer_allowed(peer, local_ip()));
+        if (verdict != MA_WYO_ADMIT_OK) {
+            BUMP(verdict == MA_WYO_ADMIT_PEER ? s_cnt.refused_peer : s_cnt.refused_full);
             close(fd);
+            if (++refusals % 10 == 0) {
+                log_counters();
+            }
             continue;
         }
         const struct timeval rx_to = {.tv_sec = 0, .tv_usec = RECV_POLL_MS * 1000};
@@ -331,6 +581,10 @@ static void listener_task(void *arg)
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); /* a pong is not held back */
         if (dispatch(fd)) {
             BUMP(s_cnt.conns);
+            if (!marked_conn) {
+                marked_conn = true;
+                ma_mem_mark("wyo.conn");
+            }
         } else {
             close(fd);
         }
@@ -364,7 +618,7 @@ esp_err_t ma_wyoming_start(const ma_wyoming_cbs_t *cbs)
 
 ma_wyo_sat_state_t ma_wyoming_state(void)
 {
-    if (!s_listening) {
+    if (!s_listening || !s_wifi_ok || s_ha_ip == 0) {
         return MA_WYO_SAT_OFF;
     }
     return s_run_seen ? MA_WYO_SAT_ADDED : MA_WYO_SAT_WAITING;
@@ -377,10 +631,52 @@ const char *ma_wyoming_device_name(void)
 
 int ma_wyoming_format_mawyo(char *out, size_t cap)
 {
+    uint32_t dropped_samples = 0, dropped_announcements = 0;
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        dropped_samples = s_pool.dropped_samples;
+        dropped_announcements = s_pool.dropped_announcements;
+        xSemaphoreGive(s_lock);
+    }
     return snprintf(out, cap,
                     "MAWYO accepts=%" PRIu32 " refused_peer=%" PRIu32 " refused_full=%" PRIu32 " conns=%" PRIu32
                     " announces=%" PRIu32 " dropped_samples=%" PRIu32 " dropped_announcements=%" PRIu32
                     " timers=%" PRIu32 " unknown=%" PRIu32,
                     s_cnt.accepts, s_cnt.refused_peer, s_cnt.refused_full, s_cnt.conns, s_cnt.announces,
-                    (uint32_t)0, (uint32_t)0, s_cnt.timers, s_cnt.unknown);
+                    dropped_samples, dropped_announcements, s_cnt.timers, s_cnt.unknown);
+}
+
+size_t ma_wyoming_announce_read(uint32_t id, int16_t *out, size_t samples)
+{
+    size_t n = 0;
+    if (s_lock == NULL) {
+        return 0;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_pool_ready) {
+        n = ma_wyo_ingest_read(&s_pool, id, out, samples);
+    }
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
+void ma_wyoming_announce_finished(uint32_t id, bool played)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int k = s_pool_ready ? slot_of(id) : -1;
+    if (k >= 0) {
+        const owner_t o = s_owner[k];
+        if (played && o.valid) {
+            wyo_conn_t *c = s_conn[o.conn];
+            if (c != NULL && c->active && c->gen == o.gen) {
+                __atomic_add_fetch(&c->played_pending, 1u, __ATOMIC_ACQ_REL); /* its task writes it */
+            }
+        }
+        ma_wyo_ingest_release(&s_pool, id);
+        s_owner[k].valid = false;
+    }
+    xSemaphoreGive(s_lock);
 }

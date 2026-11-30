@@ -6,7 +6,7 @@ menu "Mosaico Assist Wyoming satellite"
         help
             Advertises the device as a Wyoming satellite and listens on TCP 10700 for the
             Home Assistant host entered as Local address (D-23: no other host is admitted).
-            Off removes the whole service from the build.
+            Off: main.c does not start the service.
 
     config MA_WYOMING_ANNOUNCE_MAX_S
         int "Longest announcement held in memory, in seconds"
