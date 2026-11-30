@@ -5,11 +5,14 @@
  * before ma_presence_core_sample(); no box, score or frame property is stored, logged or passed on. This file
  * reads no Home Assistant config (main.c passes ma_presence_settings_t) and uses no network API.
  */
+#include "sdkconfig.h"
+
+#if CONFIG_MA_PRESENCE_ENABLE
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
-#include "sdkconfig.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -505,3 +508,5 @@ extern "C" const char *ma_presence_state_name(void)
 {
     return s_state_name;
 }
+
+#endif /* CONFIG_MA_PRESENCE_ENABLE */
