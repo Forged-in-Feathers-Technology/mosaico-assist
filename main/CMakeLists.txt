@@ -21,6 +21,7 @@ idf_component_register(
         ma_ha_tools
         ma_memprobe
         ma_voice
+        ma_wyoming
         mosaico_camera_service
         mosaico_bsp_bmgr_bridge
         mosaico_boot_splash

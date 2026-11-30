@@ -16,6 +16,7 @@
 #include "ma_ha_tools.h"
 #include "ma_memprobe.h"
 #include "ma_voice.h"
+#include "ma_wyoming.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -1229,6 +1230,11 @@ void app_main(void)
                  esp_err_to_name(restore_err));
     }
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
+#if CONFIG_MA_WYOMING_ENABLE
+    ma_mem_mark("wyo.pre");
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(NULL));
+    ma_mem_mark("wyo.post");
+#endif
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK) {
         ESP_ERROR_CHECK(http_server_start());

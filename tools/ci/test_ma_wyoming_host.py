@@ -356,6 +356,18 @@ class Peer(HostCase):
         self.assertEqual(lines, ["NAME Mosaico Assist 9DA4|mosaico-assist-9da4",
                                  "NAME Mosaico Assist 0001|mosaico-assist-0001"])
 
+    def test_the_advertised_instance_name_is_the_name_info_declares(self):
+        # ma_wyoming.c advertises ma_wyo_device_name(MAC) as the mDNS instance and starts every
+        # connection with the same string: build it from a fixed MAC and replay describe and ping.
+        named = self.script("name 7c4fad1b9da4")[0]
+        self.assertEqual(named, "NAME Mosaico Assist 9DA4|mosaico-assist-9da4")
+        instance = named[len("NAME "):].split("|")[0]
+        lines = self.feed_bytes(wire("describe") + wire("ping", {"text": "t"}), "init " + instance)
+        pairs = writes(lines)
+        self.assertEqual([h["type"] for h, _ in pairs], ["info", "pong"])
+        self.assertEqual(pairs[0][1]["satellite"]["name"], instance)
+        self.assertIs(pairs[0][1]["satellite"]["installed"], True)
+
     def test_satellite_state_wire_values(self):
         self.assertEqual(self.script("satstate"), ["SAT off waiting added"])
 
