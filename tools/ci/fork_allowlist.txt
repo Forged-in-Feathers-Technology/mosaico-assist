@@ -33,6 +33,7 @@ requirements.lock
 
 # Upstream-owned files we expect to touch (each needs a row in UPSTREAM.md)
 .gitignore
+CMakeLists.txt
 main/main.c
 main/CMakeLists.txt
 main/idf_component.yml

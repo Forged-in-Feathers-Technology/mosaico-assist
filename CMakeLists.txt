@@ -30,6 +30,12 @@ list(APPEND EXTRA_COMPONENT_DIRS "${MOSAICO_UTILS_ROOT}/ESP-Iris/components/esp_
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
+# Plan 04-19: the firmware is built for size (-Os). At -Os GCC's format-truncation analysis
+# fires on bounded snprintf("%s") copies in upstream code (components/mosaic_ui/.../music_controller.c
+# copy_text), which the IDF -Werror=all default turns into build failures. The truncation is the
+# intended behaviour of those copies, so keep the diagnostic but not as an error.
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=format-truncation" APPEND)
+
 project(Mosaico-Claw VERSION 0.8.1)
 
 if(COMMAND esp_mosaico_build_profile_finalize)
