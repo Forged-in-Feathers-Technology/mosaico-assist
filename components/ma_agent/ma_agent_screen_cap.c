@@ -71,7 +71,7 @@ static esp_err_t screen_show_execute(const char *input_json, const claw_cap_call
         free(spec);
         return ESP_ERR_INVALID_ARG;
     }
-    if (spec->kind != MA_SCR_TEXT) {
+    if (spec->kind != MA_SCR_TEXT && spec->kind != MA_SCR_LIST) {
         /* plan 04-18 draws list, number, chart and homie; until then nothing is drawn and the agent says so */
         (void)put(output, output_size, "not available yet: only text screens can be shown", false);
         free(spec);

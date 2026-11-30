@@ -6,7 +6,7 @@
  * (ma_face_screen_tick): a show builds a new 480 x 480 screen (#000000), loads it through the face's
  * display session and deletes it again on hide; nothing is cached. Every screen is built on one common
  * frame (the static Homie mark of D-25, the optional title and footer, the expiry bar) and then gets
- * its kind's body widget. This plan has the text widget; the other four come in plan 04-18.
+ * its kind's body widget (text from plan 04-17; list, number, chart and homie from plan 04-18).
  *
  * The agent never draws: every string reaches the screen through lv_label_set_text after the
  * validator's sanitizer, and no colour, size, position or font comes from the spec (D-11). The timer
@@ -229,6 +229,39 @@ static void build_text(lv_obj_t *scr, const ma_screen_spec_t *spec)
                      BODY_H, LV_TEXT_ALIGN_LEFT, spec->text);
 }
 
+/* ---- list (D-11): up to 6 rows of 44 px, label left, optional value right, a 4 px rule closing each row ---- */
+
+#define ROW_H 44
+#define ROW_RULE_H 4
+#define ROW_LABEL_Y 6 /* 24 px font, 27 px line */
+#define ROW_VALUE_Y 9 /* 20 px font, 22 px line */
+#define ROW_GAP 12    /* between the label box and the value */
+#define ROW_VALUE_PAD 4 /* the advance table has no kerning: a little room so a value never dots */
+
+static void build_list(lv_obj_t *scr, const ma_screen_spec_t *spec)
+{
+    if (spec->n_items == 0) {
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_MUTED, BODY_X, BODY_Y + (BODY_H - 27) / 2, BODY_W, 27,
+                         LV_TEXT_ALIGN_CENTER, "Nothing to show");
+        return;
+    }
+    const uint32_t n = spec->n_items < MA_SCR_LIST_ITEMS ? spec->n_items : MA_SCR_LIST_ITEMS;
+    for (uint32_t i = 0; i < n; i++) {
+        const ma_scr_item_t *it = &spec->items[i];
+        const int32_t y = BODY_Y + (int32_t)i * ROW_H;
+        int32_t label_w = BODY_W;
+        if (it->value[0] != '\0') {
+            const int32_t vw = (int32_t)ma_face_text_px(20, it->value) + ROW_VALUE_PAD;
+            label_w = BODY_W - vw - ROW_GAP;
+            (void)make_label(scr, &lv_font_montserrat_20, COLOR_MUTED, BODY_X + BODY_W - vw, y + ROW_VALUE_Y, vw, 22,
+                             LV_TEXT_ALIGN_RIGHT, it->value);
+        }
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_TEXT, BODY_X, y + ROW_LABEL_Y, label_w, 27,
+                         LV_TEXT_ALIGN_LEFT, it->label);
+        (void)make_box(scr, BODY_X, y + ROW_H - ROW_RULE_H, BODY_W, ROW_RULE_H, 0, COLOR_TRACK);
+    }
+}
+
 static void box_tick_cb(lv_timer_t *t)
 {
     (void)t;
@@ -271,7 +304,15 @@ static void apply_show(uint32_t seq)
         return;
     }
     build_frame(scr, &s_spec);
-    build_text(scr, &s_spec);
+    switch (s_spec.kind) {
+    case MA_SCR_LIST:
+        build_list(scr, &s_spec);
+        break;
+    case MA_SCR_TEXT:
+    default:
+        build_text(scr, &s_spec);
+        break;
+    }
     s_scr = scr;
     s_seq = seq;
     if (s_session == NULL || display_service_session_load_screen_locked(s_session, scr) != ESP_OK) {
