@@ -86,7 +86,8 @@ void ma_voice_glue_apply_view(const ma_voice_view_t *v, uint32_t turn_id)
     s_view->clear_caption = v->clear_caption;
     s_view->blink_mic_icon = v->blink_mic_icon;
     /* A voice turn is never an announcement: the prompt an announcement left behind must not ride into
-     * the next turn's views. A question's prompt follows the core's view (plan 04-15 refines it). */
+     * the next turn's views. A question's prompt follows the core's view: QUESTION from the ask until the
+     * transcript arrives or the turn ends (plan 04-15; the face shows Layout N, then Layout H). */
     if (v->prompt_kind == MA_VOICE_PROMPT_QUESTION) {
         s_view->prompt_kind = MA_FACE_PROMPT_QUESTION;
         strlcpy(s_view->prompt_text, v->prompt_text != NULL ? v->prompt_text : "", sizeof s_view->prompt_text);

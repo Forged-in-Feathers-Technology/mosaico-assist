@@ -65,6 +65,7 @@ typedef enum {
     IN_ANN_FEED,      /* turn = announcement id, flag = the feed played to the end */
     IN_CFG,           /* the cfg changed: re-read the screen times */
     IN_PRES,          /* val = ma_voice_sat_pres_t, flag = camera stream open */
+    IN_QUESTION,      /* slot->text is a prompt from HA's question helper (plan 04-15) */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -303,6 +304,28 @@ static void on_message(const ma_ha_msg_t *m, const char *json, size_t len, void 
     in_t in = {.kind = IN_MSG, .slot = slot};
     if (!post(&in, pdMS_TO_TICKS(50))) {
         slot_release(slot);
+    }
+}
+
+/* HA-06 (D-21): a prompt in HA's question helper. Runs on the link task: copy into a pool slot and post.
+ * When that cannot be done the HA script must not wait on a prompt the device will never speak, so the
+ * answer is written empty at once (the link's lock is recursive: a callback may send). */
+static void on_question(const char *prompt, void *ctx)
+{
+    (void)ctx;
+    msg_slot_t *slot = NULL;
+    if (prompt == NULL || s_free == NULL || xQueueReceive(s_free, &slot, pdMS_TO_TICKS(50)) != pdTRUE) {
+        s_dropped_in++;
+        (void)ma_ha_link_send_answer("");
+        return;
+    }
+    memset(slot, 0, offsetof(msg_slot_t, conv));
+    strlcpy(slot->text, prompt, sizeof slot->text);
+    in_t in = {.kind = IN_QUESTION, .slot = slot};
+    if (!post(&in, pdMS_TO_TICKS(50))) {
+        memset(slot->text, 0, sizeof slot->text);
+        slot_release(slot);
+        (void)ma_ha_link_send_answer("");
     }
 }
 
@@ -688,6 +711,14 @@ static void exec(const ma_voice_action_t *a, uint32_t now)
     case MA_VOICE_ACT_VIEW:
         ma_voice_glue_apply_view(&a->view, a->turn_id);
         break;
+    case MA_VOICE_ACT_SEND_ANSWER: {
+        /* D-21, D-04: exactly one per question turn; the text may be empty. Never logged. */
+        const esp_err_t aerr = ma_ha_link_send_answer(a->text != NULL ? a->text : "");
+        if (aerr != ESP_OK) {
+            ESP_LOGW(TAG, "q_out send failed: %s", esp_err_to_name(aerr));
+        }
+        break;
+    }
     default:
         break;
     }
@@ -981,6 +1012,22 @@ static void hub_press(uint32_t now)
     drop_stale_tone(was_active);
 }
 
+/* The hub's question ops (plan 04-15): the arbiter started a question item. */
+static bool hub_ask(const char *prompt, uint32_t now)
+{
+    s_turn_tools = 0;
+    refresh_eos();
+    const bool ok = ma_voice_core_ha_ask(s_core, prompt, now);
+    pump();   /* the voice edge inside it hands the arbiter over (ma_arb_voice, never item_done first) */
+    return ok;
+}
+
+static void hub_answer_empty(uint32_t now)
+{
+    (void)now;
+    (void)ma_ha_link_send_answer("");
+}
+
 static void hub_pass(bool press, uint32_t now)
 {
     if (press) {
@@ -1068,6 +1115,13 @@ static void handle(const in_t *in)
         break;
     case IN_PRES:
         ma_voice_sat_presence((ma_voice_sat_pres_t)in->val, in->flag, now);
+        break;
+    case IN_QUESTION:
+        if (in->slot != NULL) {
+            ma_voice_sat_question(in->slot->text, now);
+            memset(in->slot->text, 0, sizeof in->slot->text);   /* the pool slot keeps no prompt */
+            slot_release(in->slot);
+        }
         break;
     }
 }
@@ -1191,7 +1245,8 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         cfg.eos_mode = MA_EOS_QUICK;
     }
     ma_voice_core_init(s_core, &cfg);
-    static const ma_voice_sat_ops_t hub_ops = {.start_turn = hub_press, .pass = hub_pass};
+    static const ma_voice_sat_ops_t hub_ops = {.start_turn = hub_press, .pass = hub_pass,
+                                                .ask = hub_ask, .answer_empty = hub_answer_empty};
     ma_voice_sat_init(&hub_ops, now_ms());
     if (ma_ha_cfg_add_change_cb(cfg_cb, NULL) != ESP_OK) {
         ESP_LOGW(TAG, "cfg callback slot");
@@ -1254,7 +1309,8 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         }
     }
 
-    static const ma_ha_link_cbs_t link_cbs = {.on_status = on_status, .on_message = on_message, .ctx = NULL};
+    static const ma_ha_link_cbs_t link_cbs = {.on_status = on_status, .on_message = on_message,
+                                           .on_question = on_question, .ctx = NULL};
     err = ma_ha_link_start(&link_cbs);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "link: %s", esp_err_to_name(err));

@@ -54,6 +54,7 @@ static const char *TAG = "ma_ha_link";
 #define PAUSE_WAIT_MS     3000
 #define AUTH_MSG_CAP      512
 #define WS_URL_CAP        (MA_HA_BASE_URL_MAX + 40)
+#define MAHA_LOG_MS       60000u                 /* counters line period while UP */
 
 typedef enum {
     Q_WIFI,        /* Wi-Fi state changed: read s_wifi_up */
@@ -63,6 +64,7 @@ typedef enum {
     Q_TEXT,        /* slot, len */
     Q_PAUSE,
     Q_RESUME,
+    Q_APPLY,       /* entities, satellite or occupancy changed: re-apply them to the core (plan 04-15) */
 } q_kind_t;
 
 typedef struct {
@@ -99,6 +101,20 @@ static uint32_t s_gen;
 static bool s_tls_marked;                      /* tls.pre / tls.post done for the first wss connect */
 static bool s_tls_pending;
 static unsigned s_rx_dropped;
+
+/* Plan 04-15: what the face-safe setters (ma_ha_link_sat.h) record. Written by any task under
+ * s_ext_mux (a spinlock held for a copy only, never across a call), read by the link task. */
+static portMUX_TYPE s_ext_mux = portMUX_INITIALIZER_UNLOCKED;
+static char s_sat_name[MA_HA_SAT_NAME_MAX + 1];             /* "" when unset or unusable */
+static bool s_occ_set;
+static bool s_occ_val;
+static void (*s_ctl_hook)(bool on, void *ctx);
+static void *s_ctl_ctx;
+static char s_sat_found[MA_HA_ENTITY_ID_CAP];               /* the discovered id, "" when none */
+static volatile uint32_t s_want_gen;                        /* bumped by every setter and settings change */
+static uint32_t s_done_gen;                                 /* link task only: the generation applied */
+static unsigned s_q_out;                                    /* answers sent (counter only) */
+static uint32_t s_maha_ms;
 
 static uint32_t now_ms(void)
 {
@@ -346,6 +362,7 @@ static bool send_core_text(const ma_ha_link_out_t *o)
     }
     char msg[AUTH_MSG_CAP];
     int n = -1;
+    const char *txt = msg;
     if (o->send_kind == MA_LINK_SEND_AUTH) {
         char token[MA_HA_CFG_TOKEN_CAP];
         if (ma_ha_cfg_copy_token(token, sizeof(token)) == ESP_OK) {
@@ -363,19 +380,51 @@ static bool send_core_text(const ma_ha_link_out_t *o)
         scrub(token, sizeof(token));
     } else {
         /* After auth_ok the core asks for the pipelines; once UP it asks for the conversation
-         * agents (D-09), so the cache fills at every link-up. */
-        if (o->send_kind != MA_LINK_SEND_AGENT_LIST && o->send_kind != MA_LINK_SEND_PIPELINE_LIST) {
-            return true;   /* entity, template and occupancy sends: routed in plan 04-15 */
+         * agents (D-09), so the cache fills at every link-up. Plan 04-15: and for the helper
+         * subscription, the satellite template, the occupancy call and the end of a subscription. */
+        ma_ha_link_cmd_t kind;
+        uint32_t arg = 0;
+        bool own_big = true;   /* the entity texts are built in the link's own buffer, not on the stack */
+        switch (o->send_kind) {
+        case MA_LINK_SEND_AGENT_LIST:
+            kind = MA_LINK_CMD_AGENT_LIST;
+            own_big = false;
+            break;
+        case MA_LINK_SEND_PIPELINE_LIST:
+            kind = MA_LINK_CMD_PIPELINE_LIST;
+            own_big = false;
+            break;
+        case MA_LINK_SEND_SUBSCRIBE_ENTITIES:   kind = MA_LINK_CMD_SUBSCRIBE_ENTITIES; break;
+        case MA_LINK_SEND_RENDER_TEMPLATE:      kind = MA_LINK_CMD_RENDER_TEMPLATE; break;
+        case MA_LINK_SEND_OCCUPANCY:            kind = MA_LINK_CMD_CALL_SERVICE; break;
+        case MA_LINK_SEND_UNSUBSCRIBE_ENTITIES:
+            kind = MA_LINK_CMD_UNSUBSCRIBE;
+            arg = o->arg;
+            break;
+        default:
+            return true;
         }
-        const ma_ha_link_cmd_t kind = o->send_kind == MA_LINK_SEND_AGENT_LIST ? MA_LINK_CMD_AGENT_LIST
-                                                                              : MA_LINK_CMD_PIPELINE_LIST;
-        n = ma_ha_link_core_build(s_core, kind, o->id, NULL, 0, msg, sizeof(msg));
+        if (own_big) {
+            n = ma_ha_link_core_build(s_core, kind, o->id, NULL, arg, s_tx, TX_CAP);
+            if (n <= 0) {
+                /* A text that cannot be built would fail the same way at every reconnect: forget the
+                 * request (its pending slot) and keep the session. */
+                ma_ha_link_core_cmd_abort(s_core, o->id);
+                return true;
+            }
+            txt = s_tx;
+        } else {
+            n = ma_ha_link_core_build(s_core, kind, o->id, NULL, arg, msg, sizeof(msg));
+        }
     }
     int sent = -1;
     if (n > 0) {
-        sent = esp_websocket_client_send_text(s_sess->ws, msg, n, pdMS_TO_TICKS(SEND_TIMEOUT_MS));
+        sent = esp_websocket_client_send_text(s_sess->ws, txt, n, pdMS_TO_TICKS(SEND_TIMEOUT_MS));
     }
     scrub(msg, sizeof(msg));
+    if (txt == s_tx && n > 0) {
+        scrub(s_tx, (size_t)n);
+    }
     return sent > 0;
 }
 
@@ -413,8 +462,33 @@ static bool execute(const ma_ha_link_outs_t *outs)
                 s_cbs.on_message(o->msg, o->json, o->len, s_cbs.ctx);
             }
             break;
+        case MA_LINK_OUT_ENTITY:
+            if (o->entity_kind == MA_LINK_ENTITY_QUESTION) {
+                if (s_cbs.on_question != NULL && o->json != NULL && o->json[0] != '\0') {
+                    s_cbs.on_question(o->json, s_cbs.ctx);
+                }
+            } else if (o->entity_kind == MA_LINK_ENTITY_CONTROL) {
+                void (*hook)(bool, void *) = NULL;
+                void *hctx = NULL;
+                portENTER_CRITICAL(&s_ext_mux);
+                hook = s_ctl_hook;
+                hctx = s_ctl_ctx;
+                portEXIT_CRITICAL(&s_ext_mux);
+                if (hook != NULL) {   /* D-20: exactly "on" is on; anything else is off */
+                    hook(o->json != NULL && strcmp(o->json, "on") == 0, hctx);
+                }
+            }
+            break;
+        case MA_LINK_OUT_SATELLITE:
+            portENTER_CRITICAL(&s_ext_mux);
+            s_sat_found[0] = '\0';
+            if (o->json != NULL && strlen(o->json) < sizeof(s_sat_found)) {
+                memcpy(s_sat_found, o->json, strlen(o->json) + 1);
+            }
+            portEXIT_CRITICAL(&s_ext_mux);
+            break;
         default:
-            break;   /* MA_LINK_OUT_ENTITY and MA_LINK_OUT_SATELLITE: routed in plan 04-15 */
+            break;
         }
     }
     return failed;
@@ -474,6 +548,50 @@ static void feed_settings(void)
     feed(&in);
 }
 
+/* Plan 04-15: give the core the entities, the satellite and the occupancy as the settings and the
+ * setters have them now. Idempotent: the core only acts on a real change (a changed switch entity
+ * resubscribes; an entities-only change never closes the transport). The next step, a tick fed here,
+ * emits the sends. Link task, under the lock. */
+static void apply_extras(void)
+{
+    char name[MA_HA_SAT_NAME_MAX + 1];
+    bool occ_set;
+    bool occ;
+    const uint32_t gen = s_want_gen;   /* read first: a setter racing in makes the next pass run again */
+    portENTER_CRITICAL(&s_ext_mux);
+    memcpy(name, s_sat_name, sizeof(name));
+    occ_set = s_occ_set;
+    occ = s_occ_val;
+    portEXIT_CRITICAL(&s_ext_mux);
+
+    const uint32_t now = now_ms();
+    ma_ha_cfg_view_t v;
+    if (ma_ha_cfg_get(&v) == ESP_OK) {
+        /* D-20: the camera switch is subscribed only when Home Assistant drives presence. */
+        const char *control = v.presence_mode == MA_HA_PRES_MODE_HA ? v.presence_control_entity : "";
+        ma_ha_link_core_set_entities(s_core, control, v.presence_occupied_entity, now);
+        ma_ha_link_core_set_satellite(s_core, name, v.satellite_entity, now);
+    } else {
+        ma_ha_link_core_set_satellite(s_core, name, "", now);
+    }
+    if (occ_set) {
+        ma_ha_link_core_set_occupancy(s_core, occ, now);
+    }
+    s_done_gen = gen;
+    feed_simple(MA_LINK_IN_TICK, false);
+}
+
+static void log_maha(void)
+{
+    const uint32_t now = now_ms();
+    if (!s_core->status_set || s_core->status != MA_LINK_UP || (uint32_t)(now - s_maha_ms) < MAHA_LOG_MS) {
+        return;
+    }
+    s_maha_ms = now;
+    ESP_LOGI(TAG, "MAHA q_in=%u q_out=%u helper_errors=%u template_errors=%u sat=%d", s_core->questions, s_q_out,
+             s_core->helper_errors, s_core->template_errors, s_core->sat_found[0] != '\0' ? 1 : 0);
+}
+
 static void handle(const q_item_t *it)
 {
     bool current = s_sess != NULL && s_sess->gen == it->gen;
@@ -515,6 +633,8 @@ static void handle(const q_item_t *it)
     case Q_RESUME:
         feed_simple(MA_LINK_IN_RESUME, false);
         break;
+    case Q_APPLY:
+        break;   /* link_task applies the generation right after every item */
     }
 }
 
@@ -530,6 +650,10 @@ static void link_task(void *arg)
         } else {
             feed_simple(MA_LINK_IN_TICK, false);
         }
+        if (s_want_gen != s_done_gen) {
+            apply_extras();   /* a dropped Q_APPLY post is healed here at the next tick */
+        }
+        log_maha();
         xSemaphoreGiveRecursive(s_lock);
     }
 }
@@ -549,6 +673,22 @@ static void cfg_cb(void *ctx)
 {
     (void)ctx;
     (void)post(Q_CFG, 0, 0, 0);
+}
+
+/* Any applied settings change (presence mode, helper entities, satellite entity, screen times): the
+ * entities and the satellite are re-applied without a reconnect (plan 04-15). Posts and returns. */
+static void bump_apply(void)
+{
+    portENTER_CRITICAL(&s_ext_mux);
+    s_want_gen++;
+    portEXIT_CRITICAL(&s_ext_mux);
+    (void)post(Q_APPLY, 0, 0, 0);
+}
+
+static void extra_cfg_cb(void *ctx)
+{
+    (void)ctx;
+    bump_apply();
 }
 
 /* ---- public API ------------------------------------------------------------------------- */
@@ -600,6 +740,10 @@ esp_err_t ma_ha_link_start(const ma_ha_link_cbs_t *cbs)
     }
     s_started = true;
     ma_ha_cfg_set_change_cb(cfg_cb, NULL);
+    if (ma_ha_cfg_add_change_cb(extra_cfg_cb, NULL) != ESP_OK) {
+        ESP_LOGW(TAG, "no settings slot for the helper changes");
+    }
+    bump_apply();   /* the first apply: the entities as saved, and the name and occupancy set before start */
     (void)post(Q_CFG, 0, 0, 0);   /* the settings as they are now */
     /* Registering publishes the current Wi-Fi snapshot to this listener at once. */
     esp_err_t err = wifi_manager_register_event_callback(wifi_cb, NULL);
@@ -655,6 +799,9 @@ static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg,
          kind == MA_LINK_CMD_CONVERSATION_TO) && text == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (kind == MA_LINK_CMD_ANSWER && text == NULL) {
+        text = "";   /* an empty answer is a value (D-04) */
+    }
     if (kind == MA_LINK_CMD_CONVERSATION_TO &&
         (text[0] == '\0' || agent_id == NULL || agent_id[0] == '\0')) {
         return ESP_ERR_INVALID_ARG;
@@ -680,7 +827,13 @@ static esp_err_t send_cmd(ma_ha_link_cmd_t kind, const char *text, uint32_t arg,
                 if (out_id != NULL) {
                     *out_id = id;
                 }
+                if (kind == MA_LINK_CMD_ANSWER) {
+                    s_q_out++;
+                }
                 rc = ESP_OK;
+            }
+            if (kind == MA_LINK_CMD_ANSWER && n > 0) {
+                scrub(s_tx, (size_t)n);   /* the spoken answer does not stay in the link's buffer */
             }
         }
     }
@@ -742,6 +895,59 @@ esp_err_t ma_ha_link_first_agent(char *out, size_t cap)
 esp_err_t ma_ha_link_send_run_tts(const char *text, uint32_t *out_id)
 {
     return send_cmd(MA_LINK_CMD_RUN_TTS, text, 0, NULL, NULL, out_id);
+}
+
+esp_err_t ma_ha_link_send_answer(const char *text)
+{
+    return send_cmd(MA_LINK_CMD_ANSWER, text, 0, NULL, NULL, NULL);
+}
+
+/* ---- face-safe setters (ma_ha_link_sat.h): any task, before or after start ---------------- */
+
+void ma_ha_link_set_satellite_name(const char *name)
+{
+    portENTER_CRITICAL(&s_ext_mux);
+    if (name != NULL && strlen(name) <= MA_HA_SAT_NAME_MAX) {
+        memcpy(s_sat_name, name, strlen(name) + 1);
+    } else {
+        s_sat_name[0] = '\0';   /* too long to be a valid name: the core would reject it anyway */
+    }
+    portEXIT_CRITICAL(&s_ext_mux);
+    bump_apply();
+}
+
+bool ma_ha_link_satellite_discovered(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    bool ok = false;
+    portENTER_CRITICAL(&s_ext_mux);
+    const size_t len = strlen(s_sat_found);
+    if (len > 0 && len < cap) {
+        memcpy(out, s_sat_found, len + 1);
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_ext_mux);
+    return ok;
+}
+
+void ma_ha_link_set_occupancy(bool occupied)
+{
+    portENTER_CRITICAL(&s_ext_mux);
+    s_occ_set = true;
+    s_occ_val = occupied;
+    portEXIT_CRITICAL(&s_ext_mux);
+    bump_apply();
+}
+
+void ma_ha_link_set_control_hook(void (*fn)(bool on, void *ctx), void *ctx)
+{
+    portENTER_CRITICAL(&s_ext_mux);
+    s_ctl_hook = fn;
+    s_ctl_ctx = ctx;
+    portEXIT_CRITICAL(&s_ext_mux);
 }
 
 esp_err_t ma_ha_link_send_unsubscribe(uint32_t subscription_id)

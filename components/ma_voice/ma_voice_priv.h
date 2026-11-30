@@ -86,6 +86,11 @@ void ma_voice_glue_set_muted(bool muted);
 typedef struct {
     void (*start_turn)(uint32_t now_ms);          /* the arbiter said START_TURN: the Phase 3 press */
     void (*pass)(bool press, uint32_t now_ms);    /* PASS_TO_VOICE: the Phase 3 press or tap handling */
+    /* Plan 04-15 (D-21): the arbiter started a question item. ask runs ma_voice_core_ha_ask and drains the
+     * core; true = the turn runs (the voice edge hands the arbiter over). answer_empty writes an empty
+     * answer to HA's helper (the core refused, or the item never got to start, D-04). */
+    bool (*ask)(const char *prompt, uint32_t now_ms);
+    void (*answer_empty)(uint32_t now_ms);
 } ma_voice_sat_ops_t;
 
 void ma_voice_sat_init(const ma_voice_sat_ops_t *ops, uint32_t now_ms);
@@ -100,6 +105,9 @@ void ma_voice_sat_input(bool press, uint32_t now_ms);
 void ma_voice_sat_turn_edge(bool in_turn, uint32_t turn_id, uint32_t now_ms);
 void ma_voice_sat_turn_playback(bool started, uint32_t turn_id, uint32_t now_ms);
 void ma_voice_sat_cfg_changed(uint32_t now_ms);
+/* Plan 04-15: a prompt arrived in HA's question helper (service task). At most two wait; a third replaces
+ * the oldest waiting one, which is answered empty. The prompt is copied and wiped when its item ends. */
+void ma_voice_sat_question(const char *prompt, uint32_t now_ms);
 typedef enum { MA_SAT_PRES_WAKE = 0, MA_SAT_PRES_CLEAR, MA_SAT_PRES_CAMERA } ma_voice_sat_pres_t;
 void ma_voice_sat_presence(ma_voice_sat_pres_t kind, bool open, uint32_t now_ms);
 

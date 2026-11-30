@@ -47,9 +47,20 @@ typedef struct {
     uint32_t limit_ms;
 } ann_cur_t;
 
+#define Q_WAIT_MAX 2   /* D-02 analog: prompts held while a turn, ring or announcement owns the speaker */
+
+typedef struct {
+    bool used;
+    uint32_t id;
+    char text[MA_VOICE_PROMPT_MAX];   /* wiped when the item ends (HA-06 privacy) */
+} q_wait_t;
+
 typedef struct {
     uint32_t turn_edges, announces, announce_stops, rings, ring_stops, dropped;
+    uint32_t questions;   /* started (not in the MASAT line: its format is fixed by plan 04-14) */
 } sat_counters_t;
+
+static void settle(uint32_t now);
 
 static ma_arb_t s_arb;
 static ma_timer_core_t s_timer;
@@ -58,6 +69,9 @@ static ma_voice_sat_ops_t s_ops;
 static bool s_ready;
 static bool s_settling;
 static bool s_cur_press;  /* the input being settled: PASS_TO_VOICE carries no press/tap flag of its own */
+
+static q_wait_t s_qw[Q_WAIT_MAX];
+static uint32_t s_qid;
 
 static ann_pend_t s_pend[ANN_PEND_MAX];
 static ann_cur_t s_ann;
@@ -263,6 +277,101 @@ void ma_voice_sat_feed_result(uint32_t id, bool ok, uint32_t now)
     announce_end(id, ok, now);
 }
 
+/* ---- questions (HA-06, D-21) ---- */
+
+/* A write the compiler may not drop: a prompt does not stay in RAM after its item ends. */
+static void wipe(void *p, size_t n)
+{
+    volatile unsigned char *v = (volatile unsigned char *)p;
+    while (n-- > 0) {
+        *v++ = 0;
+    }
+}
+
+static q_wait_t *qw_find(uint32_t id)
+{
+    for (int i = 0; i < Q_WAIT_MAX; i++) {
+        if (s_qw[i].used && s_qw[i].id == id) {
+            return &s_qw[i];
+        }
+    }
+    return NULL;
+}
+
+static void qw_free(q_wait_t *w)
+{
+    wipe(w->text, sizeof w->text);
+    w->used = false;
+}
+
+static void answer_empty(uint32_t now)
+{
+    if (s_ops.answer_empty != NULL) {
+        s_ops.answer_empty(now);
+    }
+}
+
+/* The arbiter starts a prompt: the core speaks it (HA's TTS) and then listens. When the core takes it,
+ * the voice edge raised inside ask calls ma_arb_voice(true), which retires the question item itself: no
+ * item_done here (04-04 contract). When the core refuses, HA's script must not wait: answer empty. */
+static void question_start(uint32_t id, uint32_t now)
+{
+    q_wait_t *w = qw_find(id);
+    if (w == NULL) {
+        ma_arb_item_done(&s_arb, MA_ARB_ITEM_QUESTION, id, now);
+        return;
+    }
+    char prompt[MA_VOICE_PROMPT_MAX];
+    strlcpy(prompt, w->text, sizeof prompt);
+    qw_free(w);
+    wake(now);
+    ma_face_close_card();
+    s_c.questions++;
+    s_any = true;
+    if (s_ops.ask == NULL || !s_ops.ask(prompt, now)) {
+        answer_empty(now);
+        ma_arb_item_done(&s_arb, MA_ARB_ITEM_QUESTION, id, now);
+    }
+    wipe(prompt, sizeof prompt);
+}
+
+void ma_voice_sat_question(const char *prompt, uint32_t now)
+{
+    if (!s_ready || prompt == NULL || prompt[0] == '\0') {
+        answer_empty(now);
+        return;
+    }
+    q_wait_t *slot = NULL;
+    for (int i = 0; i < Q_WAIT_MAX; i++) {
+        if (!s_qw[i].used) {
+            slot = &s_qw[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        /* T-04-41: a third prompt replaces the oldest waiting one, which is answered empty. */
+        slot = &s_qw[0];
+        for (int i = 1; i < Q_WAIT_MAX; i++) {
+            if ((int32_t)(s_qw[i].id - slot->id) < 0) {
+                slot = &s_qw[i];
+            }
+        }
+        ma_arb_item_cancel(&s_arb, MA_ARB_ITEM_QUESTION, slot->id, now);
+        qw_free(slot);
+        s_c.dropped++;
+        answer_empty(now);
+    }
+    if (++s_qid == 0) {
+        s_qid = 1;
+    }
+    slot->used = true;
+    slot->id = s_qid;
+    strlcpy(slot->text, prompt, sizeof slot->text);
+    s_any = true;
+    ma_arb_enqueue(&s_arb, MA_ARB_ITEM_QUESTION, slot->id, now);
+    settle(now);
+}
+
 /* ---- ring ---- */
 
 static void ring_tone(uint32_t now)
@@ -331,8 +440,7 @@ static void exec_arb_act(const ma_arb_act_t *a, uint32_t now)
         } else if (a->item == MA_ARB_ITEM_RING) {
             ring_start(a->id, now);
         } else {
-            /* A question prompt is plan 04-15's: nothing enqueues one here yet. */
-            ma_arb_item_done(&s_arb, a->item, a->id, now);
+            question_start(a->id, now);
         }
         break;
     case MA_ARB_ACT_STOP_ITEM:
@@ -349,6 +457,12 @@ static void exec_arb_act(const ma_arb_act_t *a, uint32_t now)
                 p->used = false;
             }
             finished(a->id, false);  /* answer HA with nothing */
+        } else if (a->item == MA_ARB_ITEM_QUESTION) {
+            q_wait_t *w = qw_find(a->id);
+            if (w != NULL) {
+                qw_free(w);
+            }
+            answer_empty(now);   /* the HA script never waits on a prompt the device will not speak */
         }
         break;
     case MA_ARB_ACT_SHOW_SCREEN:

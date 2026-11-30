@@ -23,6 +23,7 @@
 
 #include "esp_err.h"
 #include "ma_ha_link_core.h"
+#include "ma_ha_link_sat.h"
 #include "ma_ha_proto.h"
 #include "ma_ha_test_core.h"
 
@@ -39,6 +40,9 @@ typedef struct {
      * consumer can run ma_ha_parse_conversation on a conversation result). Only results and
      * events of commands this consumer sent are delivered; both pointers die with the call. */
     void (*on_message)(const ma_ha_msg_t *msg, const char *json, size_t len, void *ctx);
+    /* HA-06: a new prompt in HA's question helper (non-empty, at most 255 bytes, NUL-terminated).
+     * Called on the link task; the pointer dies with the call, so copy and post. NULL: ignored. */
+    void (*on_question)(const char *prompt, void *ctx);
     void *ctx;
 } ma_ha_link_cbs_t;
 
@@ -105,6 +109,16 @@ esp_err_t ma_ha_link_send_end(uint8_t handler);
  */
 esp_err_t ma_ha_link_pause(void);
 void ma_ha_link_resume(void);
+
+/* HA-06: write the answer of a question into HA's answer helper. text may be empty (no answer, D-04)
+ * and NULL reads as empty. ESP_ERR_INVALID_STATE unless the status is UP; ESP_ERR_NO_MEM when 16
+ * commands are in flight; ESP_ERR_INVALID_SIZE when it does not fit; ESP_FAIL when the socket refused
+ * it. The text is scrubbed from the link's buffer after the send and is never logged. */
+esp_err_t ma_ha_link_send_answer(const char *text);
+
+/* The setters of ma_ha_link_sat.h, safe where the face headers are in scope (main.c, the presence glue):
+ *   ma_ha_link_set_satellite_name, ma_ha_link_satellite_discovered, ma_ha_link_set_occupancy
+ *   and the camera-switch hook ma_ha_link_set_control_hook. */
 
 /* Copy the configured base URL (for the TTS rebase). False when none is stored or it does not
  * fit in cap; out is then "". */
