@@ -177,6 +177,8 @@ void ma_voice_post_tap(void)
     (void)post(&in, 0);
 }
 
+static void slot_release(msg_slot_t *slot);
+
 /* ---- hub posts (plan 04-14): any task, copy and return, never call a core from here ---- */
 
 void ma_voice_post_timer_event(const ma_timer_evt_t *e)
