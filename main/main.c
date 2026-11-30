@@ -18,6 +18,7 @@
 #include "ma_voice.h"
 #include "ma_wyoming.h"
 #include "ma_ha_web.h"
+#include "ma_ha_link_sat.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -887,14 +888,16 @@ static esp_err_t main_install_touch_mux(void)
     return ESP_OK;
 }
 
-/* GET /api/ha status (plan 04-13): the satellite state from ma_wyoming; presence_state off and no
- * discovered satellite until plans 04-15 and 04-19 extend it. */
+/* GET /api/ha status (plan 04-13): the satellite state from ma_wyoming; presence_state off until plan
+ * 04-19 extends it; satellite_discovered is the id the link found (plan 04-15), "" when none. */
 static void main_ha_status(ma_ha_web_status_t *out, void *ctx)
 {
     (void)ctx;
     snprintf(out->presence_state, sizeof out->presence_state, "off");
     snprintf(out->satellite_state, sizeof out->satellite_state, "%s", ma_wyo_sat_state_name(ma_wyoming_state()));
-    out->satellite_discovered[0] = '\0';
+    if (!ma_ha_link_satellite_discovered(out->satellite_discovered, sizeof out->satellite_discovered)) {
+        out->satellite_discovered[0] = '\0';
+    }
 }
 
 #if CONFIG_MA_WYOMING_ENABLE
@@ -1284,6 +1287,7 @@ void app_main(void)
                                              .on_announce_ready = main_wyo_on_announce_ready,
                                              .on_announce_cancel = main_wyo_on_announce_cancel};
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(&wyo_cbs));
+    ma_ha_link_set_satellite_name(ma_wyoming_device_name());
     ma_mem_mark("wyo.post");
 #endif
     ma_ha_web_set_status_provider(main_ha_status, NULL);

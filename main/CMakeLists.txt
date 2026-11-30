@@ -18,6 +18,7 @@ idf_component_register(
         gen_bmgr_codes
         ma_agent
         ma_face
+        ma_ha_link
         ma_ha_tools
         ma_ha_web
         ma_memprobe
