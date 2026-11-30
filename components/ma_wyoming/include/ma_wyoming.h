@@ -27,7 +27,7 @@ typedef struct {
      * during the call. May be NULL (events are dropped). */
     void (*on_timer)(const ma_wyo_evt_t *e, void *ctx);
     /* An announcement is held whole in memory: read it with ma_wyoming_announce_read(id, ...) and
-     * end it with ma_wyoming_announce_finished(id, played). May be NULL (the slot is released at
+     * end it with the finished call below. May be NULL (the slot is released at
      * once and nothing is played). */
     void (*on_announce_ready)(uint32_t id, uint32_t rate, uint32_t samples, void *ctx);
     /* A READY announcement that was never started is gone (its connection closed, or a newer
