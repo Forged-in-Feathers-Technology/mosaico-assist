@@ -5,6 +5,9 @@
  *   feed FILE [CHUNK]      raw wire bytes from FILE, fed CHUNK bytes at a time (default all)
  *   played                 ma_wyo_conn_send_played
  *   stats                  STATS unknown=.. oversize=.. chunks=.. audio_bytes=.. bad=..
+ *   pool CAP               restart the announcement pool with a slot cap of CAP samples
+ *   ingest begin R W C | write BYTES [COUNT] | end | read ID SAMPLES | release ID | abort | stats | state
+ *                          drive the pool directly (ING lines); `feed` also routes into it
  * Output: WRITE <json> (header line, then the data when there is some), EVT <kind> ..., AUDIO <bytes>
  * (coalesced, flushed before any other line), FEED OK|CLOSE.
  */
@@ -51,11 +54,104 @@ static void op_audio(void *ctx, const uint8_t *pcm, size_t bytes);
 static ma_wyo_conn_t g_conn;
 static const ma_wyo_conn_ops_t g_ops = {op_write, op_event, op_audio};
 
-/* Task 1 stub: no announcement pool and no peer rules yet. */
-static void extra_init(void) {}
-static void extra_on_event(const ma_wyo_evt_t *e) { (void)e; }
-static void extra_on_audio(const uint8_t *pcm, size_t bytes) { (void)pcm; (void)bytes; }
-static int extra_verb(const char *verb, char *rest) { (void)verb; (void)rest; return 0; }
+/* The announcement pool, wired the way plan 04-13's glue will: AUDIO_START opens a slot, audio
+ * bytes are copied in, AUDIO_STOP closes it. `pool CAP` restarts it with a new slot cap. */
+#include "ma_wyo_ingest.h"
+
+#define DEFAULT_CAP 661500u
+
+static ma_wyo_ingest_t g_pool;
+static int16_t *g_mem[2];
+static uint32_t g_ramp; /* value of the next sample `ingest write` produces */
+
+static void pool_start(size_t cap)
+{
+    free(g_mem[0]);
+    free(g_mem[1]);
+    g_mem[0] = calloc(cap + 1, sizeof(int16_t));
+    g_mem[1] = calloc(cap + 1, sizeof(int16_t));
+    ma_wyo_ingest_init(&g_pool, g_mem, cap);
+}
+
+static void extra_init(void) { pool_start(DEFAULT_CAP); }
+
+static void extra_on_event(const ma_wyo_evt_t *e)
+{
+    if (e->kind == MA_WYO_EVT_AUDIO_START) {
+        printf("ING begin %d\n", (int)ma_wyo_ingest_begin(&g_pool, e->rate, e->width, e->channels));
+    } else if (e->kind == MA_WYO_EVT_AUDIO_STOP) {
+        printf("ING end %u\n", (unsigned)ma_wyo_ingest_end(&g_pool));
+    }
+}
+
+static void extra_on_audio(const uint8_t *pcm, size_t bytes) { ma_wyo_ingest_write(&g_pool, pcm, bytes); }
+
+/* ingest begin R W C | write BYTES [COUNT] | end | read ID SAMPLES | release ID | abort | stats */
+static void ingest_verb(char *rest)
+{
+    char *sub = strtok(rest, " ");
+    char *a1 = strtok(NULL, " ");
+    char *a2 = strtok(NULL, " ");
+    char *a3 = strtok(NULL, " ");
+    if (sub == NULL) {
+        return;
+    }
+    if (strcmp(sub, "begin") == 0) {
+        printf("ING begin %d\n", (int)ma_wyo_ingest_begin(&g_pool, (uint32_t)atol(a1), (uint8_t)atoi(a2), (uint8_t)atoi(a3)));
+    } else if (strcmp(sub, "write") == 0) {
+        const size_t bytes = (size_t)atol(a1);
+        const int count = a2 != NULL ? atoi(a2) : 1;
+        uint8_t *buf = malloc(bytes + 1);
+        for (int c = 0; c < count; c++) {
+            for (size_t k = 0; k + 1 < bytes; k += 2, g_ramp++) {
+                buf[k] = (uint8_t)(g_ramp % 30000u & 0xFF);
+                buf[k + 1] = (uint8_t)(g_ramp % 30000u >> 8);
+            }
+            if (bytes & 1u) {
+                buf[bytes - 1] = 0; /* the odd byte: the next write completes it */
+            }
+            ma_wyo_ingest_write(&g_pool, buf, bytes);
+        }
+        free(buf);
+    } else if (strcmp(sub, "end") == 0) {
+        printf("ING end %u\n", (unsigned)ma_wyo_ingest_end(&g_pool));
+    } else if (strcmp(sub, "read") == 0) {
+        const size_t want = (size_t)atol(a2);
+        int16_t *out = malloc((want + 1) * sizeof(int16_t));
+        const size_t n = ma_wyo_ingest_read(&g_pool, (uint32_t)atol(a1), out, want);
+        int ordered = 1;
+        for (size_t k = 1; k < n; k++) {
+            ordered &= (uint16_t)out[k] == (uint16_t)((out[k - 1] + 1) % 30000);
+        }
+        printf("ING read %zu first=%d last=%d ordered=%d\n", n, n ? out[0] : -1, n ? out[n - 1] : -1, ordered);
+        free(out);
+    } else if (strcmp(sub, "release") == 0) {
+        ma_wyo_ingest_release(&g_pool, (uint32_t)atol(a1));
+    } else if (strcmp(sub, "abort") == 0) {
+        ma_wyo_ingest_abort(&g_pool);
+    } else if (strcmp(sub, "stats") == 0) {
+        printf("ING stats dropped_samples=%u dropped_announcements=%u refused_format=%u refused_busy=%u\n",
+               (unsigned)g_pool.dropped_samples, (unsigned)g_pool.dropped_announcements,
+               (unsigned)g_pool.refused_format, (unsigned)g_pool.refused_busy);
+    } else if (strcmp(sub, "state") == 0) {
+        printf("ING state %d %d\n", (int)g_pool.slot[0].state, (int)g_pool.slot[1].state);
+    }
+}
+
+static int extra_verb(const char *verb, char *rest)
+{
+    if (strcmp(verb, "pool") == 0 && rest != NULL) {
+        pool_start((size_t)atol(rest));
+        g_ramp = 0;
+        return 1;
+    }
+    if (strcmp(verb, "ingest") == 0 && rest != NULL) {
+        flush_audio();
+        ingest_verb(rest);
+        return 1;
+    }
+    return 0;
+}
 
 static void op_event(void *ctx, const ma_wyo_evt_t *e)
 {

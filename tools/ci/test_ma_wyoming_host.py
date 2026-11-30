@@ -233,5 +233,95 @@ class Session(HostCase):
         self.assertEqual(got, {"info", "pong", "played"})
 
 
+class Ingest(HostCase):
+    def test_a_full_announcement_is_held_whole_and_read_in_order(self):
+        lines = self.script("ingest begin 22050 2 1", "ingest write 2048 115", "ingest end",
+                            "ingest read 1 100000", "ingest read 1 100000", "ingest read 1 100000",
+                            "ingest release 1", "ingest read 1 10", "ingest state", "ingest stats")
+        self.assertEqual(lines[0], "ING begin 0")
+        self.assertEqual(lines[1], "ING end 1")
+        self.assertEqual(lines[2], "ING read 100000 first=0 last=%d ordered=1" % (99999 % 30000))
+        self.assertEqual(lines[3], "ING read 17760 first=%d last=%d ordered=1" % (100000 % 30000, 117759 % 30000))
+        self.assertEqual(lines[4], "ING read 0 first=-1 last=-1 ordered=1")
+        self.assertEqual(lines[5], "ING read 0 first=-1 last=-1 ordered=1")
+        self.assertEqual(lines[6], "ING state 0 0")
+        self.assertIn("dropped_samples=0 dropped_announcements=0", lines[7])
+
+    def test_117760_samples_are_stored(self):
+        lines = self.script("ingest begin 22050 2 1", "ingest write 2048 115", "ingest end",
+                            "ingest read 1 1000000")
+        self.assertTrue(lines[2].startswith("ING read 117760 "), lines)
+
+    def test_bytes_beyond_the_cap_are_dropped_and_counted(self):
+        lines = self.script("pool 1000", "ingest begin 22050 2 1", "ingest write 2048 2", "ingest end",
+                            "ingest read 1 5000", "ingest stats")
+        self.assertEqual(lines[1], "ING end 1")
+        self.assertTrue(lines[2].startswith("ING read 1000 "), lines)
+        self.assertIn("dropped_samples=%d " % (2048 - 1000), lines[3])
+
+    def test_a_third_announcement_drops_the_oldest_waiting_never_the_one_playing(self):
+        lines = self.script("pool 500",
+                            "ingest begin 22050 2 1", "ingest write 200", "ingest end",   # id 1
+                            "ingest read 1 10",                                         # id 1 is now playing
+                            "ingest begin 22050 2 1", "ingest write 200", "ingest end",   # id 2 waits
+                            "ingest begin 22050 2 1", "ingest write 200", "ingest end",   # id 3 displaces 2
+                            "ingest read 2 10", "ingest read 1 1000", "ingest read 3 1000", "ingest stats")
+        self.assertEqual([l for l in lines if l.startswith("ING end")], ["ING end 1", "ING end 2", "ING end 3"])
+        reads = [l for l in lines if l.startswith("ING read")]
+        self.assertTrue(reads[0].startswith("ING read 10 "))      # id 1 started playing
+        self.assertTrue(reads[1].startswith("ING read 0 "))       # id 2 is gone
+        self.assertTrue(reads[2].startswith("ING read 90 "), reads)  # id 1 still intact (100 - 10 read)
+        self.assertTrue(reads[3].startswith("ING read 100 "), reads)  # id 3 kept
+        self.assertIn("dropped_announcements=1", lines[-1])
+
+    def test_with_both_waiting_the_oldest_is_dropped(self):
+        lines = self.script("pool 500",
+                            "ingest begin 22050 2 1", "ingest write 20", "ingest end",
+                            "ingest begin 22050 2 1", "ingest write 20", "ingest end",
+                            "ingest begin 22050 2 1", "ingest write 20", "ingest end",
+                            "ingest read 1 5", "ingest read 2 5", "ingest read 3 5", "ingest stats")
+        reads = [l for l in lines if l.startswith("ING read")]
+        self.assertEqual([r.split()[2] for r in reads], ["0", "5", "5"])
+        self.assertIn("dropped_announcements=1", lines[-1])
+
+    def test_other_formats_are_refused_and_their_bytes_ignored(self):
+        for fmt in ("22050 1 1", "22050 2 2", "0 2 1"):
+            lines = self.script("ingest begin " + fmt, "ingest write 100", "ingest end", "ingest stats")
+            self.assertEqual(lines[0], "ING begin -1", fmt)
+            self.assertEqual(lines[1], "ING end 0", fmt)
+            self.assertIn("refused_format=1", lines[2], fmt)
+            self.assertIn("dropped_samples=0", lines[2], fmt)
+
+    def test_abort_frees_the_open_slot_and_issues_no_id(self):
+        lines = self.script("ingest begin 22050 2 1", "ingest write 100", "ingest abort", "ingest end",
+                            "ingest state")
+        self.assertEqual(lines, ["ING begin 0", "ING end 0", "ING state 0 0"])
+
+    def test_an_odd_byte_is_carried_to_the_next_write(self):
+        lines = self.script("ingest begin 22050 2 1", "ingest write 3", "ingest write 3", "ingest end",
+                            "ingest read 1 10")
+        self.assertTrue(lines[-1].startswith("ING read 3 "), lines)
+
+    def test_a_ping_between_announcement_chunks_is_answered_before_the_next_chunk(self):
+        fmt = {"rate": 22050, "width": 2, "channels": 1}
+        pcm = bytes(1024)
+        raw = (wire("audio-start", fmt) + wire("audio-chunk", fmt, payload=pcm)
+               + wire("ping", {"text": "keepalive"}) + wire("audio-chunk", fmt, payload=pcm) + wire("audio-stop"))
+        lines = self.feed_bytes(raw, after=("ingest read 1 100000", "stats"))
+        order = [l.split()[0] + (" " + l.split()[1] if l.startswith(("AUDIO", "ING")) else "") for l in lines
+                 if l.split()[0] in ("AUDIO", "WRITE", "ING")]
+        self.assertEqual(order[:2], ["ING begin", "AUDIO 1024"])
+        self.assertEqual(order[2], "WRITE")
+        self.assertEqual(order[3:6], ["WRITE", "AUDIO 1024", "ING end"])
+        self.assertIn("ING read 1024 first=0 last=0 ordered=0", lines)
+        self.assertIn("STATS unknown=0 oversize=0 chunks=2 audio_bytes=2048 bad=0", lines)
+
+    def test_chunks_outside_an_announcement_are_discarded(self):
+        fmt = {"rate": 22050, "width": 2, "channels": 1}
+        lines = self.feed_bytes(wire("audio-chunk", fmt, payload=bytes(64)))
+        self.assertFalse([l for l in lines if l.startswith("AUDIO")])
+        self.assertIn("STATS unknown=0 oversize=0 chunks=0 audio_bytes=0 bad=0", lines)
+
+
 if __name__ == "__main__":
     unittest.main()
