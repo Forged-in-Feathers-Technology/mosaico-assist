@@ -736,6 +736,44 @@ dependencies:
       path: components/espressif__dhara
       type: git
     version: bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a
+  espressif/dl_fft:
+    component_hash: 965be7152132b365061abf5fc5fc7b85e525f73b94a204cdda61cfe9572c0d77
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 0.8.0
+  espressif/esp-dl:
+    component_hash: bec531351a359de9f49f7bad90038e5328a24d004da56d0a27731f9448ce7af8
+    dependencies:
+    - name: espressif/dl_fft
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=0.8.0'
+    - name: espressif/esp_new_jpeg
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1
+    - name: idf
+      require: private
+      version: '*'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32
+    - esp32c2
+    - esp32c3
+    - esp32c5
+    - esp32c6
+    - esp32p4
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    version: 3.3.15
   espressif/esp-dsp:
     component_hash: ed9ac175b14e0414399a2b33c525579414b5bad19a2a67b12ea212def96f9a98
     dependencies:
@@ -1400,6 +1438,17 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.0.3
+  espressif/human_face_detect:
+    component_hash: 78e59910d978521b75402062adb6496deb8f03b45581c39c748fa15000bf3e28
+    dependencies:
+    - name: espressif/esp-dl
+      registry_url: https://components.espressif.com
+      require: private
+      version: ~3.3.14
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.5.2
   espressif/i2c_bus:
     component_hash: 483112c1619c54c38d0b734fb25f1678733267858a77b7af2f48cc7db6dbbd84
     dependencies:
@@ -2284,6 +2333,7 @@ direct_dependencies:
 - espressif/esp_tinyusb
 - espressif/esp_websocket_client
 - espressif/gmf_io
+- espressif/human_face_detect
 - espressif/mdns
 - espressif/ramfs
 - espressif/spi_nand_flash
@@ -2340,6 +2390,6 @@ direct_dependencies:
 - weather_service
 - wechat_binding_service
 - wifi_manager
-manifest_hash: 3c94cfe644910b02fbc29f7e85e92eaa9939a71b637c290c9a08c0b1d5faa0e9
+manifest_hash: f5c438540cb37aaec2e4fa5ee8acaec85b20a29c98a081665fa1585053b89aeb
 target: esp32s31
 version: 3.0.0
