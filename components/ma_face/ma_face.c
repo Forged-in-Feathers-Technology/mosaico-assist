@@ -100,6 +100,8 @@ static bool s_dirty;
 static ma_face_cbs_t s_cbs;
 static int s_pend_volume = -1; /* set by ma_face_set_volume, -1 = none */
 static int s_pend_muted = -1;  /* set by ma_face_set_muted, -1 = none */
+static ma_face_timers_t s_timers_shared; /* newest timer snapshot (plan 04-12), guarded by s_mutex */
+static bool s_timers_dirty;
 
 /* touch events: single producer (the display_service touch observer), single consumer (the tick) */
 static ma_touch_rec_t s_rec;
@@ -207,6 +209,43 @@ void ma_face_set_muted(bool muted)
     }
     s_pend_muted = muted ? 1 : 0;
     xSemaphoreGive(s_mutex);
+}
+
+void ma_face_set_timers(const ma_face_timers_t *t)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    if (t != NULL) {
+        s_timers_shared = *t;
+        s_timers_shared.e[0].name[MA_FACE_TIMER_NAME_MAX - 1] = '\0';
+        s_timers_shared.e[1].name[MA_FACE_TIMER_NAME_MAX - 1] = '\0';
+        s_timers_shared.e[2].name[MA_FACE_TIMER_NAME_MAX - 1] = '\0';
+        s_timers_shared.ring_name[MA_FACE_TIMER_NAME_MAX - 1] = '\0';
+        if (s_timers_shared.n > 3) {
+            s_timers_shared.n = 3;
+        }
+    } else {
+        memset(&s_timers_shared, 0, sizeof(s_timers_shared));
+    }
+    s_timers_dirty = true;
+    xSemaphoreGive(s_mutex);
+}
+
+/* LVGL task: the newest timer snapshot, once per change. */
+static bool take_timers(ma_face_timers_t *out)
+{
+    bool had = false;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
+        return false;
+    }
+    if (s_timers_dirty) {
+        *out = s_timers_shared;
+        s_timers_dirty = false;
+        had = true;
+    }
+    xSemaphoreGive(s_mutex);
+    return had;
 }
 
 static ma_face_cbs_t get_cbs(void)
@@ -1024,6 +1063,10 @@ static void tick_cb(lv_timer_t *t)
     if (pend_muted >= 0) {
         ma_face_strip_set_muted(pend_muted != 0);
     }
+    static ma_face_timers_t in_timers;
+    if (take_timers(&in_timers)) {
+        ma_face_overlay_set_timers(&in_timers, now);
+    }
     process_touch(now);
     if (changed) {
         s_cur = in_view;
@@ -1151,6 +1194,9 @@ static esp_err_t build_screen_locked(void)
     lv_display_t *disp = display_service_session_display(s_session);
     if (disp != NULL) {
         lv_display_add_event_cb(disp, render_ready_cb, LV_EVENT_RENDER_READY, NULL);
+    }
+    if (!ma_face_overlay_build(disp)) {
+        ESP_LOGW(TAG, "no overlay: the timer chip is unavailable");
     }
     esp_err_t err = display_service_session_load_screen_locked(s_session, screen);
     if (err == ESP_OK) {

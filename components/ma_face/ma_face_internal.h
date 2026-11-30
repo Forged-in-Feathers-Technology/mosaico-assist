@@ -7,6 +7,7 @@
 #include "esp_err.h"
 #include "lvgl.h"
 
+#include "ma_face.h"
 #include "ma_face_model.h"
 
 /** Skip mode: start the stub baseline producer. D-08 mode: no-op. */
@@ -28,6 +29,18 @@ void ma_face_anim_enter(ma_face_state_t state, uint32_t now_ms);
 void ma_face_anim_tick(uint32_t now_ms);
 /* One blink now (cancel: "eyes return to idle with one 200 ms blink"); idle only. */
 void ma_face_anim_blink_now(void);
+
+/* The ring view's eyes are MA_FACE_RINGING: 96 x 136 #F2F6F8 with the wobble burst. */
+#define MA_FACE_RING_CYCLE_MS 1500
+#define MA_FACE_RING_BURST_MS 1050
+#define MA_FACE_RING_WOBBLE_PX 12
+
+/* Presence glance: both eyes up 16 px over 200 ms, hold 1,500 ms, back over 400 ms. No-op unless the eyes
+ * are idle and showing (not held, not paused). Returns whether it started. */
+bool ma_face_anim_look_up(void);
+/* Stage pause (OFF, DOT_ONLY): stop every eye animation and ignore state entries; resuming re-enters the
+ * last state. Independent of ma_face_anim_hold (Homie). */
+void ma_face_anim_pause(bool pause, uint32_t now_ms);
 
 /* While Homie shows, the eyes are hidden: stop their animations and ignore state entries. Releasing
  * closes the eyes to pills and opens them to `state` over 160 ms. LVGL task only. */
@@ -101,3 +114,27 @@ void ma_face_strip_tick(uint32_t now_ms);
 /* Update the widgets without calling back. */
 void ma_face_strip_set_volume(int pct);
 void ma_face_strip_set_muted(bool muted);
+
+/* ---- ma_face_overlay.c: timer chip and card, camera dot, sleep stages (LVGL task only) ---- */
+
+/* Create the chip, the camera dot and the stage cover on the top layer of `disp`, all hidden, and the 1 s
+ * lv_timer. Wrapped in the overlay.pre / overlay.post memory marks. False when an object could not be made. */
+bool ma_face_overlay_build(lv_display_t *disp);
+/* A new timer snapshot: shows or hides the chip, rebuilds the card when its row count changed, closes it
+ * when no timer is left. `now_ms` is lv_tick_get(). */
+void ma_face_overlay_set_timers(const ma_face_timers_t *t, uint32_t now_ms);
+/* The camera stream state. */
+void ma_face_overlay_set_dot(bool stream_open);
+/* Burn-in minutes of the dot, the card's 5,000 ms timeout; call from the 16 ms tick. */
+void ma_face_overlay_tick(uint32_t now_ms);
+/* Is (x, y) inside the visible chip plus its 12 px extended click area (and its top edge)? */
+bool ma_face_overlay_chip_hit(int32_t x, int32_t y);
+/* Open the card (needs a tracked timer), or close it. Opening restarts the 5,000 ms timeout. */
+void ma_face_overlay_card_set(bool open, uint32_t now_ms);
+bool ma_face_overlay_card_is_open(void);
+/* Render a stage: brightness ramps, panel, cover, chip. The face's own animation pause is the caller's
+ * (ma_face_overlay_stage_pauses_face). */
+void ma_face_overlay_set_stage(ma_face_stage_t s);
+ma_face_stage_t ma_face_overlay_stage(void);
+/* True while the face must not draw or animate: DOT_ONLY from the start, OFF once its fade has ended. */
+bool ma_face_overlay_stage_pauses_face(void);
