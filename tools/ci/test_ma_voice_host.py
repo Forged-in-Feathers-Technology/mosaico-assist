@@ -23,8 +23,10 @@ SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", COMP / "ma_reply.c", 
 INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include", PROTO / "include", CJSON]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
-VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) ans=(\w+) handoff=(\d) '
-                  r'tools=(\d+) first=(\S+) last=(\S+) req="(.*?)" resp="(.*)"$')
+VIEW = re.compile(r'state=(?P<state>\w+) muted=(?P<muted>\d) link=(?P<link>\d) err=(?P<err>\w+) blink=(?P<blink>\d) '
+                  r'clear=(?P<clear>\d) origin=(?P<origin>\w+) prompt=(?P<prompt>\d) ans=(?P<ans>\w+) '
+                  r'handoff=(?P<handoff>\d) tools=(?P<tools>\d+) first=(?P<first>\S+) last=(?P<last>\S+) '
+                  r'req="(?P<req>.*?)" resp="(?P<resp>.*)"$')
 CONVERSATION = re.compile(r'^"(.*)" agent=(\S*) conv=(\S*)$')
 
 
@@ -56,6 +58,8 @@ class Result:
         self.mapriv = None
         self.fwd = []
         self.routes = []    # (route, fail) from every CONV_JSON
+        self.inturn = []    # every INTURN line, in order
+        self.asks = []      # every ASK line (1 when ma_voice_core_ha_ask took the question)
         for ln in self.lines:
             m = ACTION.match(ln)
             if m:
@@ -69,6 +73,10 @@ class Result:
             elif ln.startswith("ROUTE "):
                 kv = dict(x.split("=") for x in ln.split()[1:])
                 self.routes.append((int(kv["route"]), int(kv["fail"])))
+            elif ln.startswith("INTURN "):
+                self.inturn.append(int(ln.split()[1]))
+            elif ln.startswith("ASK "):
+                self.asks.append(int(ln.split()[1]))
             elif ln.startswith("F t="):
                 self.fwd.append(ln.endswith("fwd=1"))
 
@@ -77,10 +85,10 @@ class Result:
         t, turn, kind, rest = act
         if kind == "VIEW":
             v = VIEW.match(rest)
-            return "VIEW(%s)" % v.group(1)
+            return "VIEW(%s)" % v.group("state")
         if kind == "SEND_CONVERSATION":
             return "SEND_CONVERSATION(%s)" % CONVERSATION.match(rest).group(1)
-        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT"):
+        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT", "SEND_ANSWER"):
             return "%s(%s)" % (kind, rest.strip('"'))
         if kind == "PLAY_URL":
             return "PLAY_URL"
@@ -88,10 +96,11 @@ class Result:
 
     def view(self, act):
         m = VIEW.match(act[3])
-        return {"state": m.group(1), "muted": m.group(2) == "1", "link": m.group(3) == "1", "err": m.group(4),
-                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "ans": m.group(7),
-                "handoff": m.group(8) == "1", "tools": int(m.group(9)), "first": m.group(10), "last": m.group(11),
-                "req": m.group(12), "resp": m.group(13)}
+        return {"state": m.group("state"), "muted": m.group("muted") == "1", "link": m.group("link") == "1",
+                "err": m.group("err"), "blink": m.group("blink") == "1", "clear": m.group("clear") == "1",
+                "origin": m.group("origin"), "prompt": m.group("prompt") == "1", "ans": m.group("ans"),
+                "handoff": m.group("handoff") == "1", "tools": int(m.group("tools")), "first": m.group("first"),
+                "last": m.group("last"), "req": m.group("req"), "resp": m.group("resp")}
 
     def conversation(self, act):
         """(text, agent_id, conversation_id) of a SEND_CONVERSATION action."""
@@ -933,6 +942,79 @@ class GoldenRouting(VoiceBase):
                         self.assertNotIn("Sorry", a[3])
                     self.assertTrue(r.where("HANDOFF_AGENT") or r.where("SEND_CONVERSATION")[1:])
         self.assertEqual(seen, {0, 1, 2, 3}, "the corpus must exercise every route")
+
+
+# ---- HA question turns (HA-06, D-03, D-04, D-21) ----
+
+Q_PROMPT = "Do you want the porch light on?"
+Q_ASK = "link 1 0\ninturn\nask 0 %s\ninturn\nevent RUN_STARTED 20 3 1\n" % Q_PROMPT
+Q_PLAYING = Q_ASK + "event TTS_URL 300 /api/tts_proxy/q.mp3\nevent RUN_END 301\nevent PLAYBACK_STARTED 400\n"
+Q_PROMPT_DONE = Q_PLAYING + "event PLAYBACK_DONE 2400\n"
+Q_LISTENING = Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\nevent RUN_STARTED 2610 4 1\nframes 2620 5 1000\n"
+Q_ANSWERED = Q_LISTENING + "event VAD_END 3000\nevent STT_TEXT 3100 yes please\nevent RUN_END 3101\ninturn\n"
+Q_SILENT = Q_LISTENING + "event VAD_END 3000\nevent STT_TEXT 3100    \ninturn\n"
+ROUTING_KINDS = ("SEND_CONVERSATION", "HANDOFF_AGENT", "CANCEL_AGENT")
+
+
+class QuestionTurn(VoiceBase):
+    def test_a_question_is_spoken_listened_to_and_answered_on_the_press_sequence(self):
+        r = self.run_script(Q_ANSWERED)
+        start = next(i for i, a in enumerate(r.acts) if a[2] == "SEND_RUN_TTS")
+        kinds = [r.compact(a) for a in r.acts[start - 1:]]
+        self.assertEqual(kinds, [
+            "VIEW(thinking)", "SEND_RUN_TTS(%s)" % Q_PROMPT, "PLAY_URL", "VIEW(speaking)",
+            # the same listening sequence as a press: view, listen tone, run request, capture
+            "VIEW(listening)", "PLAY_TONE(LISTEN)", "SEND_RUN_STT", "OPEN_CAPTURE",
+            "CLOSE_CAPTURE", "SEND_END_OF_AUDIO", "PLAY_TONE(END)", "VIEW(thinking)",
+            "VIEW(thinking)", "SEND_UNSUBSCRIBE", "SEND_ANSWER(yes please)", "VIEW(idle)"])
+        self.assertEqual(r.where("SEND_ANSWER")[0][3], '"yes please"')
+
+    def test_question_views_carry_the_origin_and_the_prompt_until_the_transcript(self):
+        r = self.run_script(Q_ANSWERED)
+        views = [r.view(a) for a in r.where("VIEW")][1:]  # the first is the link-up view
+        self.assertTrue(all(v["origin"] == "question" for v in views))
+        self.assertEqual([v["prompt"] for v in views], [True, True, True, True, False, False])
+        self.assertEqual(views[-3]["req"], "")      # end of audio: nothing heard yet
+        self.assertEqual(views[-2]["req"], "yes please")  # Layout H: the transcript is the request
+        self.assertEqual(views[-1]["state"], "idle")
+
+    def test_d03_the_mic_opens_only_after_the_prompt_has_played_and_the_tone_and_guard(self):
+        r = self.run_script(Q_ANSWERED)
+        opens = r.where("OPEN_CAPTURE")
+        self.assertEqual(len(opens), 1)
+        self.assertGreaterEqual(opens[0][0], 2560 + 40)  # PLAYBACK_DONE 2400, tone done 2560, guard 40
+        kinds = r.kinds()
+        self.assertLess(kinds.index("PLAY_URL"), kinds.index("OPEN_CAPTURE"))
+        self.assertLess(kinds.index("PLAY_TONE(LISTEN)"), kinds.index("OPEN_CAPTURE"))
+        # while the prompt is still playing nothing opens, however long it takes
+        r2 = self.run_script(Q_PLAYING + "tone_done LISTEN 900\ntick 1000\ntick 2000\n")
+        self.assertEqual(r2.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r2.cnt["opens"], 0)
+
+    def test_hs06_the_transcript_is_never_routed(self):
+        r = self.run_script(Q_ANSWERED)
+        for kind in ROUTING_KINDS:
+            self.assertEqual(r.where(kind), [], kind)
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)  # the prompt only: no second TTS run
+        self.assertEqual(len(r.where("SEND_ANSWER")), 1)
+
+    def test_in_turn_is_true_from_ask_until_idle(self):
+        r = self.run_script(Q_ANSWERED)
+        self.assertEqual(r.inturn, [0, 1, 0])
+
+    def test_ask_is_refused_without_emitting_anything(self):
+        script = "ask 0 hi\nlink 1 0\nask 5 \nask 6    \npress 10\nask 20 hi\ninturn\n"
+        r = self.run_script(script)
+        self.assertEqual(r.asks, [0, 0, 0, 0])
+        self.assertEqual([a[2] for a in r.acts if a[0] in (0, 5, 6, 20)], ["VIEW"])  # only the link-up view at 0
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertEqual(r.inturn, [1])  # the press turn runs on, untouched
+
+    def test_the_prompt_is_cut_on_a_utf8_boundary_to_255_bytes(self):
+        r = self.run_script("link 1 0\nask 0 " + "\u00e9" * 200)
+        text = r.where("SEND_RUN_TTS")[0][3].strip('"')
+        self.assertEqual(len(text.encode("utf-8")), 254)
+        self.assertEqual(text, "\u00e9" * 127)
 
 
 class SourceRules(unittest.TestCase):

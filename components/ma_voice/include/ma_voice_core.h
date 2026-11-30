@@ -12,8 +12,14 @@
  * actions point into core-owned buffers and stay valid only until the next core call, so drain
  * before calling again.
  *
- * Privacy (VOX-02, D-21 leg b): OPEN_CAPTURE is emitted only inside a turn that a press started,
- * so with no press the capture subscriber is never opened. counters.subscriber_opens counts
+ * Two things start a turn (the turn origin): the AI button press, and a Home Assistant question
+ * (a question from the HA helper bridge, D-21). A question speaks its prompt with HA's TTS, then listens exactly as
+ * after a press (D-03) and returns the transcript, or an empty answer (D-04), through exactly one
+ * SEND_ANSWER; the transcript of a question is never routed to a brain.
+ *
+ * Privacy (VOX-02, D-21 leg b, D-03): OPEN_CAPTURE is emitted only inside a turn that a press or a
+ * question started, a question only after its prompt finished playing and never while muted, so
+ * with neither the capture subscriber is never opened. counters.subscriber_opens counts
  * OPEN_CAPTURE actions and is reported by the MAPRIV line.
  *
  * Events carry the turn_id the request was sent under. An event whose turn_id is not the current
@@ -43,6 +49,7 @@ extern "C" {
 #define MA_VOICE_TEXT_MAX 1024  /* request and response text, with the NUL (same cap as ma_ha_proto) */
 #define MA_VOICE_URL_MAX  2049  /* reply URL, with the NUL */
 #define MA_VOICE_ACTIONS_MAX 16 /* queue depth; one call emits at most 8 */
+#define MA_VOICE_PROMPT_MAX  256 /* a question prompt, with the NUL (cut on a UTF-8 boundary to 255 bytes) */
 
 typedef enum {
     MA_EOS_DEFAULT = 0,  /* HA's VAD ends the audio (stt-vad-end) */
@@ -112,6 +119,18 @@ typedef struct {
     char outcome[24];
 } ma_voice_tool_t;
 
+/* What started the turn. */
+typedef enum {
+    MA_VOICE_ORIGIN_PRESS = 0,
+    MA_VOICE_ORIGIN_HA_QUESTION = 1,
+} ma_voice_origin_t;
+
+/* A prompt in the view: NONE, or the question of a Home Assistant question turn. */
+typedef enum {
+    MA_VOICE_PROMPT_NONE = 0,
+    MA_VOICE_PROMPT_QUESTION = 1,
+} ma_voice_prompt_t;
+
 /* What the face shows. turn_state is IDLE, LISTENING, THINKING or SPEAKING only (TONE_IN is shown
  * as LISTENING, ENDING as THINKING). request_text and response_text are never NULL. */
 typedef struct {
@@ -128,6 +147,9 @@ typedef struct {
     uint8_t tool_count;            /* tool calls seen this turn, saturating at 255 */
     ma_voice_tool_t tool_first;    /* the first call; valid when tool_count > 0 */
     ma_voice_tool_t tool_last;     /* the latest call shown; frozen once the reply text is there */
+    ma_voice_origin_t origin;      /* what started this turn; the idle view that ends it carries it too */
+    ma_voice_prompt_t prompt_kind; /* QUESTION from ask until the transcript arrives or the turn ends */
+    const char *prompt_text;       /* never NULL; "" when prompt_kind is NONE */
 } ma_voice_view_t;
 
 typedef enum {
@@ -144,6 +166,7 @@ typedef enum {
     MA_VOICE_ACT_VIEW,
     MA_VOICE_ACT_HANDOFF_AGENT,  /* text: give this request to the ESP-Claw agent */
     MA_VOICE_ACT_CANCEL_AGENT,   /* abandon the in-flight ESP-Claw request */
+    MA_VOICE_ACT_SEND_ANSWER,    /* text (may be empty): the answer of a question turn, once per question turn */
 } ma_voice_action_kind_t;
 
 typedef struct {
@@ -151,7 +174,7 @@ typedef struct {
     uint32_t turn_id;
     ma_tone_id_t tone;      /* PLAY_TONE */
     uint32_t run_id;        /* SEND_UNSUBSCRIBE (0: run-start not seen yet) */
-    const char *text;       /* SEND_CONVERSATION, SEND_RUN_TTS, HANDOFF_AGENT */
+    const char *text;       /* SEND_CONVERSATION, SEND_RUN_TTS, HANDOFF_AGENT, SEND_ANSWER */
     const char *agent_id;   /* SEND_CONVERSATION: step 1 is MA_ROUTER_BUILTIN_AGENT, a handoff names its agent */
     const char *conversation_id;  /* SEND_CONVERSATION: "" for none (never NULL) */
     const char *url;        /* PLAY_URL */
@@ -240,7 +263,8 @@ typedef struct ma_voice_core {
     bool pending_mute;
     bool link_up;
     ma_voice_error_t error;
-    uint32_t press_ms;
+    uint32_t press_ms;      /* the turn's start: press or ask; MALAT stages count from here */
+    uint32_t stt_start_ms;  /* the STT run's request: the run-start timeout counts from here */
     bool tone_done_seen;
     uint32_t open_at_ms;
     bool capture_open;
@@ -288,6 +312,13 @@ typedef struct ma_voice_core {
     ma_voice_tool_t tool_last;
     char agent_text[MA_VOICE_TEXT_MAX];  /* the HANDOFF_AGENT text */
     ma_reply_carry_t carry;  /* D-07: the last brain turn, RAM only, dropped after followup_window_ms */
+    /* HA question turn (D-21) */
+    ma_voice_origin_t origin;
+    bool q_prompting;       /* the prompt is being spoken: its PLAYBACK_DONE opens the listening */
+    bool prompt_active;
+    bool answer_sent;
+    char prompt_text[MA_VOICE_PROMPT_MAX];
+    char answer_text[MA_VOICE_TEXT_MAX];  /* the transcript for SEND_ANSWER; "" on every other path */
     ma_voice_action_t queue[MA_VOICE_ACTIONS_MAX];
     size_t queue_len;
     uint32_t actions_lost;
@@ -300,7 +331,12 @@ void ma_voice_core_cfg_default(ma_voice_core_cfg_t *cfg);
 void ma_voice_core_init(ma_voice_core_t *c, const ma_voice_core_cfg_t *cfg);
 
 /* Inputs. All take now_ms. */
-void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms);  /* AI button: the only thing that starts a turn */
+void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms);  /* AI button: starts a press turn */
+/** A Home Assistant question (D-21): speak `prompt` with HA's TTS, then listen as after a press and
+ *  answer with exactly one SEND_ANSWER. Returns false, emits nothing and starts nothing when a turn
+ *  runs, the prompt is NULL or blank, or the link is down. The prompt is copied and cut on a UTF-8
+ *  boundary to 255 bytes. The mic opens only after the prompt's PLAYBACK_DONE and never while muted. */
+bool ma_voice_core_ha_ask(ma_voice_core_t *c, const char *prompt, uint32_t now_ms);
 void ma_voice_core_tap(ma_voice_core_t *c, uint32_t now_ms);    /* screen tap: cancels, never starts */
 void ma_voice_core_set_mute(ma_voice_core_t *c, bool muted, uint32_t now_ms);
 void ma_voice_core_set_link(ma_voice_core_t *c, bool up, uint32_t now_ms);
@@ -322,6 +358,9 @@ size_t ma_voice_core_take_actions(ma_voice_core_t *c, ma_voice_action_t *out, si
 bool ma_voice_core_take_malat(ma_voice_core_t *c, ma_voice_malat_t *out);
 
 ma_voice_turn_state_t ma_voice_core_state(const ma_voice_core_t *c);
+/** True from a press or an accepted ask until the turn is idle again. The error hold that follows a
+ *  failed turn belongs to the face: the core is idle (and in_turn false) from the failing instant. */
+bool ma_voice_core_in_turn(const ma_voice_core_t *c);
 uint32_t ma_voice_core_turn_id(const ma_voice_core_t *c);
 const ma_voice_counters_t *ma_voice_core_counters(const ma_voice_core_t *c);
 
