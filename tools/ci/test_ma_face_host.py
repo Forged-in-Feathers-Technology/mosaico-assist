@@ -6,6 +6,7 @@ It checks the state precedence, the caption sanitiser (golden strings, bounded A
 the touch recogniser thresholds and the device error copy against the UI-SPEC text. It does not run
 on the board.
 """
+import json
 import re
 import shutil
 import subprocess
@@ -594,6 +595,103 @@ class FaceModelCases(unittest.TestCase):
     def test_an_older_turn_prompt_is_dropped(self):
         a, b = self.prompt((5, PROMPT_QUESTION, "", "Newer?"), (4, PROMPT_ANNOUNCE, "", "Older"))
         self.assertEqual((b["verdict"], b["kind"], b["text"]), ("DROP", PROMPT_QUESTION, "Newer?"))
+
+    # ---- timers, ring and camera dot (plan 04-09, HA-04, PRES-03) ----
+    def clock(self, seconds):
+        return self.run_h(["clock", seconds]).rstrip("\n")
+
+    def chip(self, *timers):
+        """timers: (name, remaining_s, due)."""
+        args = ["chip", len(timers)] + ["%s:%d:%d" % t for t in timers]
+        return self.run_h(args).rstrip("\n")
+
+    def test_clock_formats(self):
+        self.assertEqual([self.clock(s) for s in (272, 9, 0, 59, 600, 3599, 3600, 3725, 36000)],
+                         ["4:32", "0:09", "0:00", "0:59", "10:00", "59:59", "1:00:00", "1:02:05", "10:00:00"])
+
+    def test_chip_text_named_more_and_unnamed(self):
+        self.assertEqual(self.chip(("pasta", 272, 0)), "pasta 4:32")
+        self.assertEqual(self.chip(("pasta", 272, 0), ("tea", 400, 0), ("eggs", 900, 0)), "pasta 4:32 +2")
+        self.assertEqual(self.chip(("pasta", 272, 0), ("tea", 400, 0)), "pasta 4:32 +1")
+        self.assertEqual(self.chip(("", 9, 0)), "Timer 0:09")
+        self.assertEqual(self.chip(("pasta", 3725, 0)), "pasta 1:02:05")
+
+    def test_chip_due_timer_waiting_during_a_turn_reads_zero(self):
+        self.assertEqual(self.chip(("pasta", 0, 1)), "pasta 0:00")
+        self.assertEqual(self.chip(("pasta", 17, 1)), "pasta 0:00")
+
+    def test_chip_with_no_timer_is_empty(self):
+        self.assertEqual(self.run_h(["chip", 0]).rstrip("\n"), "")
+
+    def test_names_are_cut_to_nine_plus_dots_on_the_chip_and_eleven_on_the_card(self):
+        self.assertEqual(self.chip(("abcdefghijklmnopqrst", 272, 0)), "abcdefghi... 4:32")
+        self.assertEqual(self.run_h(["card", "abcdefghijklmnopqrst", 1]).rstrip("\n"), "abcdefghijk...")
+        self.assertEqual(self.chip(("exactly12chr", 272, 0)), "exactly12chr 4:32")  # 12 characters stay
+        self.assertEqual(self.run_h(["card", "exactly14chars", 1]).rstrip("\n"), "exactly14chars")
+
+    def test_card_unnamed_slot_reads_timer_k(self):
+        self.assertEqual(self.run_h(["card", "", 2]).rstrip("\n"), "Timer 2")
+
+    def test_hostile_timer_names_are_sanitised(self):
+        self.assertEqual(self.chip(("K\u00fcche\x1b\u65e5", 5, 0)), "Kuche ? 0:05")
+        self.assertEqual(self.run_h(["card", "%s%n", 1]).rstrip("\n"), "%s%n")
+
+    def ring(self, ringing, generic, name):
+        return self.run_h(["ring", ringing, generic, name]).split("\n")[:2]
+
+    def test_ring_lines(self):
+        self.assertEqual(self.ring(1, 0, "pasta"), ["pasta is done", ""])
+        self.assertEqual(self.ring(3, 0, "pasta"), ["pasta is done", "+2 more done"])
+        self.assertEqual(self.ring(1, 1, "pasta"), ["Timer done", ""])
+        self.assertEqual(self.ring(1, 0, ""), ["Timer done", ""])
+        self.assertEqual(self.ring(2, 0, "a" * 30)[0], "aaaaaaaaa... is done")
+        self.assertEqual(self.ring(2, 1, "x")[1], "+1 more done")
+        self.assertIn('MA_FACE_RING_HINT "Tap or press to stop"', MODEL_H.read_text())
+
+    def test_camera_dot_follows_the_stream_and_burn_in_cycle(self):
+        self.assertEqual((self.run_h(["dot", 1]), self.run_h(["dot", 0])), ("1\n", "0\n"))
+        self.assertEqual([int(self.run_h(["doty", m])) for m in (0, 9, 10, 20, 30, 40, 50, 60)],
+                         [240, 240, 248, 232, 240, 240, 248, 232])
+
+    # ---- golden widths: the worst case never leaves its box ----
+    ADVANCES = json.loads((HERE / "ma_face_host" / "montserrat_advances.json").read_text())
+
+    def px(self, font, text):
+        adv = self.ADVANCES["fonts"][str(font)]
+        return sum((adv[str(ord(c))] + 8) >> 4 for c in text)
+
+    def test_the_c_width_tables_equal_the_committed_advance_table(self):
+        for font in (20, 24, 32):
+            for code in range(0x20, 0x7F):
+                self.assertEqual(int(self.run_h(["px", font, chr(code)])), self.px(font, chr(code)), (font, code))
+
+    def test_golden_widths(self):
+        limits = {"chip": 304, "ring": 384, "card": 200, "label": 384}
+        worst = []
+        for letter in ("W", "M", "w", "m", "@", "%"):
+            for n in (3, 9, 11, 12, 14, 20, 47):
+                name = letter * n
+                for timers in (1, 2, 3):
+                    for remaining in (0, 599, 3600, 36000):
+                        entries = [(name, remaining, 0)] * timers
+                        text = self.chip(*entries)
+                        worst.append(("chip", text, self.px(24, text)))
+                worst.append(("card", self.run_h(["card", name, 1]).rstrip("\n"), None))
+                ring = self.ring(3, 0, name)[0]
+                worst.append(("ring", ring, self.px(32, ring)))
+        for kind, text, width in worst:
+            if kind == "card":
+                width = self.px(24, text)
+            self.assertLessEqual(width, limits[kind], (kind, text, width))
+        for kind, font, text in (("label", 20, "Home Assistant asks"), ("label", 20, "Announcement"),
+                                 ("ring", 32, "Timer done"), ("ring", 24, "+2 more done"),
+                                 ("ring", 24, "Tap or press to stop")):
+            self.assertLessEqual(self.px(font, text), limits[kind], text)
+
+    def test_the_cap_still_wins_for_narrow_names(self):
+        # a name of narrow letters is cut by the 12 character rule, not by the width rule
+        self.assertEqual(self.chip(("i" * 20, 272, 0)), "i" * 9 + "... 4:32")
+        self.assertEqual(self.ring(1, 0, "i" * 20)[0], "i" * 9 + "... is done")
 
     # ---- Homie (plan 04-09, D-09, D-25) ----
     def homie_wanted(self, state, answerer):

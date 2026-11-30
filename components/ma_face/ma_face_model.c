@@ -633,3 +633,211 @@ void ma_face_homie_geom(ma_face_homie_size_t size, ma_face_homie_geom_t *out)
     }
     out->roof_w = q4_min2(full.roof_w);
 }
+
+/* ---- timers, ring, dot ---- */
+
+static void strlcpy_safe(char *dst, const char *src, size_t cap)
+{
+    if (cap == 0) {
+        return;
+    }
+    size_t n = strlen(src);
+    if (n > cap - 1) {
+        n = cap - 1;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+/* ---- text width (Montserrat advances, LVGL 9.5.0) ---- */
+
+/* Advance of every ASCII glyph 0x20..0x7E in 1/16 px, decoded from the LVGL font sources and kept in
+ * tools/ci/ma_face_host/montserrat_advances.json, which the host test compares with these tables. */
+static const uint16_t k_adv20[95] = {
+    86, 86, 125, 225, 199, 270, 220, 67, 108, 108, 128, 186,
+    73, 123, 73, 113, 213, 118, 184, 183, 214, 184, 197, 191,
+    206, 197, 73, 73, 186, 186, 186, 183, 331, 234, 242, 231,
+    264, 214, 203, 247, 260, 99, 164, 230, 190, 306, 260, 269,
+    231, 269, 233, 199, 188, 253, 228, 360, 215, 207, 210, 107,
+    113, 107, 187, 160, 192, 191, 218, 183, 218, 196, 113, 221,
+    218, 89, 91, 197, 89, 338, 218, 203, 218, 218, 131, 160,
+    132, 217, 179, 288, 177, 179, 167, 112, 96, 112, 186,
+};
+static const uint16_t k_adv24[95] = {
+    103, 103, 150, 270, 238, 324, 263, 81, 129, 130, 154, 223,
+    87, 147, 87, 135, 256, 142, 220, 220, 257, 220, 237, 230,
+    247, 237, 87, 87, 223, 223, 223, 220, 397, 281, 291, 278,
+    317, 257, 244, 296, 312, 119, 197, 276, 228, 367, 312, 323,
+    277, 323, 279, 238, 225, 304, 273, 432, 258, 248, 252, 128,
+    135, 128, 224, 192, 230, 230, 262, 219, 262, 235, 136, 265,
+    262, 107, 109, 237, 107, 406, 262, 244, 262, 262, 157, 192,
+    159, 260, 215, 345, 212, 215, 200, 135, 115, 135, 223,
+};
+static const uint16_t k_adv32[95] = {
+    138, 137, 200, 360, 318, 432, 351, 108, 173, 173, 205, 298,
+    116, 196, 116, 180, 342, 189, 294, 293, 343, 294, 316, 306,
+    330, 316, 116, 116, 298, 298, 298, 293, 529, 375, 388, 370,
+    423, 343, 325, 395, 416, 159, 263, 368, 304, 489, 416, 430,
+    370, 430, 372, 318, 301, 405, 365, 577, 345, 331, 336, 170,
+    180, 170, 298, 256, 307, 306, 349, 292, 349, 313, 181, 353,
+    349, 143, 145, 315, 143, 541, 349, 325, 349, 349, 210, 257,
+    212, 347, 286, 460, 283, 286, 267, 180, 153, 180, 298,
+};
+
+unsigned ma_face_text_px(int font_px, const char *s)
+{
+    const uint16_t *adv = font_px == 20 ? k_adv20 : (font_px == 32 ? k_adv32 : k_adv24);
+    unsigned w = 0;
+    for (; s != NULL && *s != '\0'; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c >= 0x20 && c <= 0x7E) {
+            w += (unsigned)((adv[c - 0x20] + 8) >> 4); /* LVGL rounds each advance to whole pixels */
+        }
+    }
+    return w;
+}
+
+/* The name that fits: `sane` is sanitised; it is cut to `max` characters (max - 3 plus "..."), then
+ * shortened further until name + `rest` fits `budget` px in `font_px`. Kerning is not counted. */
+static void fit_name(const char *sane, size_t max, int font_px, unsigned budget, const char *rest,
+                     char *out, size_t cap)
+{
+    char tmp[MA_FACE_TIMER_NAME_MAX + 8];
+    const size_t len = strlen(sane);
+    const unsigned rest_px = ma_face_text_px(font_px, rest);
+    size_t k;
+
+    if (len <= max) {
+        strlcpy_safe(tmp, sane, sizeof(tmp));
+        if (ma_face_text_px(font_px, tmp) + rest_px <= budget) {
+            strlcpy_safe(out, tmp, cap);
+            return;
+        }
+        k = len > 3 ? len - 1 : 0;
+    } else {
+        k = max - 3;
+    }
+    for (;; k--) {
+        memcpy(tmp, sane, k);
+        memcpy(tmp + k, "...", 4);
+        if (ma_face_text_px(font_px, tmp) + rest_px <= budget || k == 0) {
+            break;
+        }
+    }
+    strlcpy_safe(out, tmp, cap);
+}
+
+
+size_t ma_face_fmt_clock(uint32_t seconds, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    int n;
+    if (seconds >= 3600) {
+        n = snprintf(out, cap, "%u:%02u:%02u", (unsigned)(seconds / 3600),
+                     (unsigned)((seconds / 60) % 60), (unsigned)(seconds % 60));
+    } else {
+        n = snprintf(out, cap, "%u:%02u", (unsigned)(seconds / 60), (unsigned)(seconds % 60));
+    }
+    if (n < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
+size_t ma_face_chip_text(const ma_face_timers_t *t, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    out[0] = '\0';
+    if (t == NULL || t->n == 0) {
+        return 0;
+    }
+    const unsigned n = t->n > 3 ? 3 : t->n;
+    char sane[MA_FACE_TIMER_NAME_MAX + 8];
+    char name[MA_FACE_TIMER_NAME_MAX + 8];
+    char rest[32];
+    char clock[16];
+    (void)ma_face_sanitize(t->e[0].name, sane, sizeof(sane));
+    (void)ma_face_fmt_clock(t->e[0].due ? 0 : t->e[0].remaining_s, clock, sizeof(clock));
+    if (n > 1) {
+        (void)snprintf(rest, sizeof(rest), " %s +%u", clock, n - 1);
+    } else {
+        (void)snprintf(rest, sizeof(rest), " %s", clock);
+    }
+    if (sane[0] == '\0') {
+        strlcpy_safe(name, "Timer", sizeof(name));
+    } else {
+        fit_name(sane, 12, 24, MA_FACE_CHIP_TEXT_PX, rest, name, sizeof(name));
+    }
+    int len = snprintf(out, cap, "%s%s", name, rest);
+    if (len < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)len < cap ? (size_t)len : cap - 1;
+}
+
+size_t ma_face_card_name(const char *name, unsigned slot_1_based, char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return 0;
+    }
+    char sane[MA_FACE_TIMER_NAME_MAX + 8];
+    char n[MA_FACE_TIMER_NAME_MAX + 8];
+    (void)ma_face_sanitize(name != NULL ? name : "", sane, sizeof(sane));
+    int len;
+    if (sane[0] == '\0') {
+        len = snprintf(out, cap, "Timer %u", slot_1_based);
+    } else {
+        fit_name(sane, 14, 24, MA_FACE_CARD_NAME_PX, "", n, sizeof(n));
+        len = snprintf(out, cap, "%s", n);
+    }
+    if (len < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)len < cap ? (size_t)len : cap - 1;
+}
+
+void ma_face_ring_lines(const ma_face_timers_t *t, char *name_line, size_t c1, char *more_line,
+                        size_t c3)
+{
+    if (name_line != NULL && c1 > 0) {
+        name_line[0] = '\0';
+    }
+    if (more_line != NULL && c3 > 0) {
+        more_line[0] = '\0';
+    }
+    if (t == NULL) {
+        return;
+    }
+    if (name_line != NULL && c1 > 0) {
+        char sane[MA_FACE_TIMER_NAME_MAX + 8];
+        char n[MA_FACE_TIMER_NAME_MAX + 8];
+        (void)ma_face_sanitize(t->ring_name, sane, sizeof(sane));
+        if (t->ring_generic || sane[0] == '\0') {
+            (void)snprintf(name_line, c1, "Timer done");
+        } else {
+            fit_name(sane, 12, 32, MA_FACE_RING_LINE_PX, " is done", n, sizeof(n));
+            (void)snprintf(name_line, c1, "%s is done", n);
+        }
+    }
+    if (more_line != NULL && c3 > 0 && t->ringing > 1) {
+        (void)snprintf(more_line, c3, "+%u more done", (unsigned)t->ringing - 1);
+    }
+}
+
+bool ma_face_dot_visible(bool stream_open)
+{
+    return stream_open;
+}
+
+int32_t ma_face_dot_y(uint32_t lit_minutes)
+{
+    static const int32_t k_y[4] = {240, 248, 232, 240};
+    return k_y[(lit_minutes / 10) % 4];
+}

@@ -293,6 +293,56 @@ void ma_face_homie_geom(ma_face_homie_size_t size, ma_face_homie_geom_t *out);
 #define MA_FACE_MARK_X 32  /* top-left of the Homie mark on an agent screen */
 #define MA_FACE_MARK_Y 70
 
+/* ---- timers, ring and camera dot text and position rules (plan 04-09, HA-04, PRES-03) ---- */
+
+#define MA_FACE_RING_HINT "Tap or press to stop"
+
+/* The boxes the strings must fit (UI-SPEC): chip max width 336 less 2 x 16 padding at 24 px; ring name
+ * line 384 at 32 px; card name 200 at 24 px; Layout N label 384 at 20 px. */
+#define MA_FACE_CHIP_TEXT_PX 304
+#define MA_FACE_RING_LINE_PX 384
+#define MA_FACE_CARD_NAME_PX 200
+#define MA_FACE_LABEL_PX 384
+
+/* Width of an ASCII string in px in Montserrat 20, 24 or 32 (anything else counts as 24), from the
+ * LVGL 9.5.0 glyph advances, each rounded to whole pixels as LVGL does. Kerning is not counted.
+ * Non-printable bytes count 0. */
+unsigned ma_face_text_px(int font_px, const char *ascii);
+#define MA_FACE_TIMER_NAME_MAX 48
+
+typedef struct {
+    char name[MA_FACE_TIMER_NAME_MAX];  /* "" = unnamed */
+    uint32_t remaining_s;
+    bool due;                           /* reached zero and waiting to ring: shown as 0:00 */
+} ma_face_timer_t;
+
+typedef struct {
+    uint8_t n;                          /* tracked timers shown, 0..3, soonest first */
+    ma_face_timer_t e[3];
+    uint8_t ringing;                    /* timers ringing now */
+    bool ring_generic;                  /* the ringing timer is not tracked: "Timer done" */
+    char ring_name[MA_FACE_TIMER_NAME_MAX];
+} ma_face_timers_t;
+
+/* "m:ss", or "h:mm:ss" from one hour. Always NUL terminated; returns the length. */
+size_t ma_face_fmt_clock(uint32_t seconds, char *out, size_t cap);
+/* The chip: "{name} {m:ss}" with " +{N}" for N further tracked timers; "Timer {m:ss}" unnamed; the
+ * name is sanitised and cut to 12 characters (9 plus "..."), and cut further when the whole text would
+ * be wider than MA_FACE_CHIP_TEXT_PX (a name of wide letters), so the countdown is never the part that
+ * is cut off. "" when no timer is tracked. */
+size_t ma_face_chip_text(const ma_face_timers_t *t, char *out, size_t cap);
+/* A card row name: sanitised, cut to 14 (11 plus "...") and to MA_FACE_CARD_NAME_PX; empty gives
+ * "Timer {slot}". */
+size_t ma_face_card_name(const char *name, unsigned slot_1_based, char *out, size_t cap);
+/* The ring view: name_line "{name} is done" (name cut to 12 and to MA_FACE_RING_LINE_PX) or "Timer done"; more_line "+{N} more done"
+ * for N other ringing timers, else "". The hint line is MA_FACE_RING_HINT. */
+void ma_face_ring_lines(const ma_face_timers_t *t, char *name_line, size_t c1, char *more_line,
+                        size_t c3);
+/* The camera dot is visible exactly when the stream is open. */
+bool ma_face_dot_visible(bool stream_open);
+/* Dot centre y after `lit_minutes` lit: 240, 248, 232, 240, repeating every 10 minutes. */
+int32_t ma_face_dot_y(uint32_t lit_minutes);
+
 /* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
 
 typedef struct {
