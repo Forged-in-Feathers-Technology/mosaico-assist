@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <new>
 
 #include "esp_check.h"
 #include "esp_log.h"
@@ -225,11 +226,11 @@ static void refresh_camera(bool force)
 static bool pix_type_of(uint32_t fourcc, dl::image::pix_type_t *out)
 {
     if (fourcc == V4L2_PIX_FMT_UYVY) {
-        *out = DL_IMAGE_PIX_TYPE_UYVY;
+        *out = dl::image::DL_IMAGE_PIX_TYPE_UYVY;
         return true;
     }
     if (fourcc == V4L2_PIX_FMT_RGB565) {
-        *out = DL_IMAGE_PIX_TYPE_RGB565LE;
+        *out = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE;
         return true;
     }
     return false;
