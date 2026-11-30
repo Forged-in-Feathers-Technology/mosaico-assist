@@ -64,6 +64,11 @@ bool ma_face_homie_visible(void);
 void ma_face_homie_set_home(lv_obj_t *face_screen);
 /* Idle blink schedule (idle-hold and screen modes only); call from the 16 ms tick. */
 void ma_face_homie_tick(uint32_t now_ms);
+/* The agent screen's homie widget is up: the face must not move or hide Homie meanwhile (ma_face_screen.c). */
+bool ma_face_screen_homie_active(void);
+/* The agent screen gave Homie back (ma_face_homie_hide): if the face still wants it, put it on the face again
+ * (ma_face.c, LVGL task). */
+void ma_face_homie_restore(void);
 
 /* ---- ma_face_icons.c: the microphone, drawn from primitives ---- */
 

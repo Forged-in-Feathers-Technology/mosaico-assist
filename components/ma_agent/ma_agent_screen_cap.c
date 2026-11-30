@@ -71,12 +71,6 @@ static esp_err_t screen_show_execute(const char *input_json, const claw_cap_call
         free(spec);
         return ESP_ERR_INVALID_ARG;
     }
-    if (spec->kind == MA_SCR_HOMIE) {
-        /* plan 04-18 draws list, number, chart and homie; until then nothing is drawn and the agent says so */
-        (void)put(output, output_size, "not available yet: only text screens can be shown", false);
-        free(spec);
-        return ESP_OK;
-    }
     const bool cut = (flags & MA_SCR_FLAG_TRUNCATED) != 0;
     if (cut) {
         s_truncated++;

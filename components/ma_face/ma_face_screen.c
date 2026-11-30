@@ -79,6 +79,7 @@ static uint32_t s_seq;
 static uint32_t s_box_ms;
 static uint32_t s_box_t0;
 static lv_point_precise_t s_mark_pts[3];
+static bool s_homie_widget; /* the homie widget holds Homie's six parts (they sit on the agent screen) */
 
 void ma_face_screen_attach(display_service_session_handle_t session, lv_obj_t *face_screen)
 {
@@ -406,6 +407,41 @@ static void build_chart(lv_obj_t *scr, const ma_screen_spec_t *spec)
     }
 }
 
+/* ---- homie (D-09, D-25): the face's Homie on the agent screen, idle blink only, with a caption ---- */
+
+#define HOMIE_X 160
+#define HOMIE_Y 120
+#define HOMIE_CAPTION_Y 288
+#define HOMIE_CAPTION_H 84 /* three 24 px lines */
+
+bool ma_face_screen_homie_active(void)
+{
+    return s_homie_widget;
+}
+
+/* Give Homie's six parts back to the face screen. Must run before the agent screen is deleted, or they go with it. */
+static void release_homie(void)
+{
+    if (!s_homie_widget) {
+        return;
+    }
+    s_homie_widget = false;
+    ma_face_homie_hide(); /* moves the parts back to the face screen first */
+    ma_face_homie_restore(); /* and back on the face if an answer still wants it there */
+}
+
+static void build_homie(lv_obj_t *scr, const ma_screen_spec_t *spec)
+{
+    /* the static mark of build_frame stays in the title row; this is the full-size Homie */
+    if (ma_face_homie_show(scr, HOMIE_X, HOMIE_Y, MA_FACE_HOMIE_SCREEN)) {
+        s_homie_widget = true;
+    }
+    if (spec->caption[0] != '\0') {
+        (void)make_label(scr, &lv_font_montserrat_24, COLOR_TEXT, BODY_X, HOMIE_CAPTION_Y, BODY_W, HOMIE_CAPTION_H,
+                         LV_TEXT_ALIGN_CENTER, spec->caption);
+    }
+}
+
 static void box_tick_cb(lv_timer_t *t)
 {
     (void)t;
@@ -432,6 +468,7 @@ static void destroy_screen(void)
     if (s_face_screen != NULL && s_session != NULL) {
         (void)display_service_session_load_screen_locked(s_session, s_face_screen); /* back to the face, no fade */
     }
+    release_homie(); /* before the delete: Homie's parts must not go with the screen */
     lv_obj_delete(s_scr);
     s_scr = NULL;
     s_bar_fill = NULL;
@@ -458,6 +495,9 @@ static void apply_show(uint32_t seq)
     case MA_SCR_CHART:
         build_chart(scr, &s_spec);
         break;
+    case MA_SCR_HOMIE:
+        build_homie(scr, &s_spec);
+        break;
     case MA_SCR_TEXT:
     default:
         build_text(scr, &s_spec);
@@ -467,6 +507,7 @@ static void apply_show(uint32_t seq)
     s_seq = seq;
     if (s_session == NULL || display_service_session_load_screen_locked(s_session, scr) != ESP_OK) {
         ESP_LOGW(TAG, "agent screen: load failed");
+        release_homie();
         lv_obj_delete(scr);
         s_scr = NULL;
         s_bar_fill = NULL;

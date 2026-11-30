@@ -1071,8 +1071,18 @@ static void eyes_shown(bool shown)
 /* Show or hide Homie for the resolved state. Homie shows when the on-device agent answers in thinking,
  * speaking or idle-hold (idle only while the caption of the turn is still held); an error, a cancel or
  * the end of the hold hides it and the eyes open to the state. Every tick, cheap. */
+void ma_face_homie_restore(void)
+{
+    if (s_homie_on) {
+        (void)ma_face_homie_show(s_screen, HOMIE_X, HOMIE_Y, s_homie_mode);
+    }
+}
+
 static void homie_sync(const apply_t *a, ma_face_state_t st, uint32_t now)
 {
+    if (ma_face_screen_homie_active()) {
+        return; /* the agent screen's homie widget owns the six parts until it closes (plan 04-18) */
+    }
     if (st == MA_FACE_ERROR) {
         s_homie_off_turn = a->turn_id;
         s_homie_off_valid = true;
