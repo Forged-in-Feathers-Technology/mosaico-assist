@@ -323,5 +323,42 @@ class Ingest(HostCase):
         self.assertIn("STATS unknown=0 oversize=0 chunks=0 audio_bytes=0 bad=0", lines)
 
 
+class Peer(HostCase):
+    def test_url_host_splits_literal_and_named_hosts(self):
+        lines = self.script("peer http://192.168.1.10:8123 192.168.1.10",
+                            "peer http://homeassistant.local:8123/ 192.168.1.10",
+                            "peer HTTPS://10.0.0.5/path?x=1 10.0.0.5",
+                            "peer http://192.168.1.10 192.168.1.11")
+        self.assertEqual(lines[0], "URL 1 host=192.168.1.10 ipv4=1")
+        self.assertEqual(lines[1], "PEER 1")
+        self.assertEqual(lines[2], "URL 1 host=homeassistant.local ipv4=0")
+        self.assertEqual(lines[3], "PEER 0")  # a name needs DNS in the glue: nobody is allowed here
+        self.assertEqual(lines[4], "URL 1 host=10.0.0.5 ipv4=1")
+        self.assertEqual(lines[5], "PEER 1")
+        self.assertEqual(lines[7], "PEER 0")  # another host on the LAN
+
+    def test_unusable_urls_are_refused(self):
+        for url in ("ftp://x", "ws://192.168.1.10", "http://", "http://[fe80::1]:8123", "http://u@192.168.1.10",
+                    "http://192.168.1.10:abc", "http://192.168.1.10:123456", "http:192.168.1.10", "x"):
+            lines = self.script("peer %s 192.168.1.10" % url)
+            self.assertTrue(lines[0].startswith("URL 0 "), url)
+            self.assertEqual(lines[1], "PEER 0", url)
+
+    def test_zero_is_never_allowed(self):
+        self.assertEqual(self.script("peer http://0.0.0.0 0.0.0.0")[1], "PEER 0")
+
+    def test_admission_refuses_a_third_connection_and_a_stranger(self):
+        lines = self.script("admit 0 1", "admit 1 1", "admit 2 1", "admit 0 0", "admit 2 0")
+        self.assertEqual(lines, ["ADMIT 0", "ADMIT 0", "ADMIT 2", "ADMIT 1", "ADMIT 1"])
+
+    def test_device_name_uses_the_last_two_mac_bytes(self):
+        lines = self.script("name 7c4fad1b9da4", "name 7c4fad1b0001")
+        self.assertEqual(lines, ["NAME Mosaico Assist 9DA4|mosaico-assist-9da4",
+                                 "NAME Mosaico Assist 0001|mosaico-assist-0001"])
+
+    def test_satellite_state_wire_values(self):
+        self.assertEqual(self.script("satstate"), ["SAT off waiting added"])
+
+
 if __name__ == "__main__":
     unittest.main()

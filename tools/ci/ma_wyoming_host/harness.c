@@ -6,6 +6,8 @@
  *   played                 ma_wyo_conn_send_played
  *   stats                  STATS unknown=.. oversize=.. chunks=.. audio_bytes=.. bad=..
  *   pool CAP               restart the announcement pool with a slot cap of CAP samples
+ *   peer URL IPV4|v6       URL host split and the D-23 peer check (URL / PEER lines; peer v6 = no IPv4)
+ *   admit LIVE 0|1         ADMIT code; name MAC-HEX: NAME name|host; satstate: SAT off waiting added
  *   ingest begin R W C | write BYTES [COUNT] | end | read ID SAMPLES | release ID | abort | stats | state
  *                          drive the pool directly (ING lines); `feed` also routes into it
  * Output: WRITE <json> (header line, then the data when there is some), EVT <kind> ..., AUDIO <bytes>
@@ -16,6 +18,7 @@
 #include <string.h>
 
 #include "ma_wyo_conn.h"
+#include "ma_wyo_peer.h"
 
 static size_t g_audio_pending;
 
@@ -143,6 +146,45 @@ static int extra_verb(const char *verb, char *rest)
     if (strcmp(verb, "pool") == 0 && rest != NULL) {
         pool_start((size_t)atol(rest));
         g_ramp = 0;
+        return 1;
+    }
+    if (strcmp(verb, "peer") == 0 && rest != NULL) { /* peer URL PEER-IPV4: the Local HA URL and the peer */
+        char *url = strtok(rest, " ");
+        char *peer = strtok(NULL, " ");
+        char host[64];
+        uint32_t ha = 0, pe = 0;
+        const bool ok = ma_wyo_url_host(url, host, sizeof host, &ha);
+        if (peer != NULL && strcmp(peer, "v6") != 0) {
+            unsigned a, b, c, d;
+            if (sscanf(peer, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+                const uint8_t q[4] = {(uint8_t)a, (uint8_t)b, (uint8_t)c, (uint8_t)d};
+                memcpy(&pe, q, 4);
+            }
+        }
+        printf("URL %d host=%s ipv4=%u\n", ok ? 1 : 0, host, (unsigned)(ha != 0));
+        printf("PEER %d\n", ma_wyo_peer_allowed(pe, ha) ? 1 : 0);
+        return 1;
+    }
+    if (strcmp(verb, "admit") == 0 && rest != NULL) {
+        const unsigned live = (unsigned)atoi(strtok(rest, " "));
+        printf("ADMIT %d\n", (int)ma_wyo_admit(live, atoi(strtok(NULL, " ")) != 0));
+        return 1;
+    }
+    if (strcmp(verb, "name") == 0 && rest != NULL) {
+        uint8_t mac[6];
+        for (int k = 0; k < 6; k++) {
+            unsigned v = 0;
+            sscanf(rest + 2 * k, "%2x", &v);
+            mac[k] = (uint8_t)v;
+        }
+        char name[40], host[40];
+        ma_wyo_device_name(mac, name, sizeof name, host, sizeof host);
+        printf("NAME %s|%s\n", name, host);
+        return 1;
+    }
+    if (strcmp(verb, "satstate") == 0) {
+        printf("SAT %s %s %s\n", ma_wyo_sat_state_name(MA_WYO_SAT_OFF), ma_wyo_sat_state_name(MA_WYO_SAT_WAITING),
+               ma_wyo_sat_state_name(MA_WYO_SAT_ADDED));
         return 1;
     }
     if (strcmp(verb, "ingest") == 0 && rest != NULL) {
