@@ -2,11 +2,33 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# mosaico-assist (plan 05-04, D-01): only the apps named here are built into the
+# module table and the ui_apps image. The face build (CONFIG_MA_FACE_SKIP_VENDOR_UI)
+# never shows the vendor launcher apps, and their artwork has no licence record.
+# Names are the app directory under apps/ ("hub" for the launcher). Default: none.
+set(MA_MOSAIC_UI_APPS "" CACHE STRING
+    "mosaic_ui apps (directory names under apps/, or hub) compiled into the module table and ui_apps image")
+
+# Keep only the manifests named in MA_MOSAIC_UI_APPS. Used by every glob of
+# app.cmake manifests so the module table and the bundle build agree.
+function(mosaic_filter_app_manifests out_var)
+    set(kept)
+    foreach(manifest IN LISTS ${out_var})
+        get_filename_component(_dir "${manifest}" DIRECTORY)
+        get_filename_component(_slug "${_dir}" NAME)
+        if(_slug IN_LIST MA_MOSAIC_UI_APPS)
+            list(APPEND kept "${manifest}")
+        endif()
+    endforeach()
+    set(${out_var} "${kept}" PARENT_SCOPE)
+endfunction()
+
 function(mosaic_collect_app_modules root binary_dir)
     file(GLOB app_manifests CONFIGURE_DEPENDS
         "${root}/hub/app.cmake"
         "${root}/apps/*/app.cmake")
     list(SORT app_manifests)
+    mosaic_filter_app_manifests(app_manifests)
     set(_hub_manifest "${root}/hub/app.cmake")
     if("${_hub_manifest}" IN_LIST app_manifests)
         list(REMOVE_ITEM app_manifests "${_hub_manifest}")

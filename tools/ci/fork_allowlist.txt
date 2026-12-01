@@ -64,6 +64,8 @@ components/http_server/frontend_source/dist/index.html.gz
 fatfs_image/system/.recovery/music/
 fatfs_image/system/.recovery/photos/
 fatfs_image/system/apps/flappybird/
+components/mosaic_ui/common/mosaic_app_modules.cmake
+components/mosaic_ui/common/mosaic_scene_build.cmake
 
 # Phase 5 release, flasher site, Ideas listing and build profiles
 .github/workflows/release.yml
