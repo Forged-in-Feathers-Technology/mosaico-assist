@@ -622,6 +622,12 @@ class StatusFields(HostCase):
         _, body = self.get(BASE, True, "", "default", extras=("presence_state=frame_0xFF",))
         self.assertNotIn("frame_0xFF", body)
 
+    def test_malformed_consent_names_read_as_off(self):
+        # D-13: `asking` is not a wire name; an over-long value (past the 12-byte field) and an
+        # empty one collapse to off too.
+        for bad in ("asking", "denied_by_user_0123456789", ""):
+            self.assertEqual(self.status(bad, "off", "")["presence_state"], "off", bad)
+
     def test_the_get_body_has_no_camera_data_key(self):
         d = self.status("occupied", "added", "assist_satellite.x")
         for key in d:

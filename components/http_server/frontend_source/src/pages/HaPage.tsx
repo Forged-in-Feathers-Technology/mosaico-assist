@@ -989,7 +989,7 @@ export const HaPage: Component = () => {
         }
       >
         <p class="m-0 px-5 pb-4 text-[0.85rem] leading-relaxed text-[var(--color-text-secondary)]">
-          {t('haPresenceModalBody')}
+          {t('haPresenceModalBody')} {t('haPresenceModalDevice')}
         </p>
       </Modal>
       <SavePanel

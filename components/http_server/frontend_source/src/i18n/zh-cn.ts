@@ -202,6 +202,7 @@ export const zhCn: Dict = {
   haPresenceStAsk: '正在等待设备上的回应',
   haPresenceStDenied: '已在设备上拒绝。请将存在检测设为关闭后再重新开启，以再次询问。',
   haPresenceModalTitle: '开启在场检测？',
+  haPresenceModalDevice: '摄像头启动前，设备也会在屏幕上询问您。',
   haPresenceModalBody:
     '摄像头将持续运行，每秒检测几次人脸。画面仅在本设备上处理，不会被保存或发送到任何地方。Home Assistant 只会得知房间是否有人。摄像头运行时，屏幕上会显示红点。',
   haPresenceModalOk: '开启在场检测',
