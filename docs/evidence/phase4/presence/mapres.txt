@@ -1,0 +1,49 @@
+# Presence evidence, plan 04-20 bench (2026-12-01). Counters only: no frame, box, score or image leaves the device.
+# Raw logs stay in the local evidence directory; the lines below were scrubbed (scrub.py --mode serial).
+
+## Detector input fixes found at the bench (MAORI / MALUMA are temporary diagnostics)
+# p4-19-pres fed raw UYVY: 0 faces with the user in view.
+# a43e60a/22d7567: PPA UYVY->RGB888 (BGR order), rotate 90, half scale: ~8 faces in 180 samples, never occupied.
+# 8e3aa93 MAORI (rotation cycled 0/90/270 every 20 s, ~6.6 h):
+MAORI r0=0/23829 r90=13/23818 r270=0/23814
+# -> 90 degrees is the only orientation that finds a face (the vendor camera preview also rotates 90).
+# 068f26c: the model input is 160x120 and is stretched without keeping the aspect; the rotated portrait frame
+#          squashed faces to ~70 % height. Crop a centred 4:3 landscape block before the PPA. MALUMA per minute:
+MALUMA faces=0  luma_min=100 luma_avg=123 luma_max=138
+MALUMA faces=0  luma_min=126 luma_avg=134 luma_max=138
+MALUMA faces=21 luma_min=120 luma_avg=125 luma_max=134
+MALUMA faces=0  luma_min=109 luma_avg=125 luma_max=131
+# -> exposure fine (mid-grey); hits only while the user looked toward the camera.
+# 3037008: a run survives misses up to cfg.miss_ms (5 s); a single miss used to reset the 1 s occupy run.
+# a73659b: the screen wakes on the first face of a run (same 10 s wake gap); occupied still waits occupy_ms.
+
+## Walk-up and clear (HA helper polled every 1 s from the bench host; times are host clock)
+# p4-20-glance: "walked up" 06:26:18 -> helper on 06:26:37; "left" 06:28:43 -> helper off 06:30:33 (clear 120 s after the last face).
+# p4-20-wake:  from Off (dot only) the screen came on "more quickly" (user); helper on 08:12:00.
+# Empty room, 20+ min (p4-20-glance): faces counter unchanged (11) -> no false hit.
+MAPRES boot_s=306 samples=901 faces=11 paused_ignored=0 stream_starts=1 stream_stops=0 discards=0 occupied=1 clear=0 wakes=2
+MAPRES boot_s=1869 samples=5581 faces=11 paused_ignored=0 stream_starts=1 stream_stops=0 discards=0 occupied=1 clear=1 wakes=2
+
+## Pause during voice turns (PRES-04, D-24). Three question turns each (HA question script), p4-20-touch.
+# stop:  before stream_starts=8 stream_stops=7 discards=5 -> after stream_starts=11 stream_stops=10 discards=8 (3 stops, 3 starts)
+MAPRES boot_s=1090 samples=1871 faces=0 paused_ignored=0 stream_starts=11 stream_stops=10 discards=8 occupied=0 clear=0 wakes=0
+# hold:  stream_starts/stops unchanged, discards 8 -> 11 (the stream stays open; frames from the turn are dropped)
+MAPRES boot_s=1210 samples=2171 faces=0 paused_ignored=0 stream_starts=11 stream_stops=10 discards=11 occupied=0 clear=0 wakes=0
+# camera-off window per stop turn (stream stopped -> started, log timestamps): 6.3 s, 6.6 s, 7.6 s.
+# Stop/start latency against the turn edges: not measured (no turn-edge timestamp line in this build).
+# PSRAM/internal delta stop vs hold and MAFPS stream on vs off: not measured separately.
+# Decision: default stays stop (D-24); hold looked no different to the user apart from the dot staying lit.
+
+## Memory cost of presence (MAMEM, p4-20-wake boot)
+MAMEM label=pres.start.pre  int_free=114467 int_largest=50176 psram_free=24088052
+MAMEM label=pres.start.post int_free=114059 int_largest=49152 psram_free=24074568
+MAMEM label=pres.stream     int_free=119687 int_largest=48128 psram_free=21854996
+MAMEM label=pres.pre        int_free=119687 int_largest=48128 psram_free=21854996
+MAMEM label=pres.post       int_free=118899 int_largest=48128 psram_free=21270840
+# model load (pres.pre -> pres.post): -788 B internal, -584,156 B PSRAM.
+
+## A7: detector cost and rate
+# Camera options in the resolved sdkconfig: CONFIG_MOSAICO_CAMERA_EQUIVALENT_ROI=y (the driver's equivalent-ROI
+# profile; the sdkconfig names no frame size), CONFIG_MA_PRESENCE_RATE_HZ=3.
+# MADET over the one-hour soak (66 windows): mean avg_ms 28.9, worst max_ms 95 (crop + PPA + both model stages).
+# 3 x 28.9 = 87 ms per second <= 250 ms: 3 Hz stays.
