@@ -1,0 +1,8 @@
+# Bench build defaults (D-15). Appended after sdkconfig.defaults and the board defaults by
+# tools/cmake/profiles/bench.cmake; nothing here is read by a release build.
+#
+# The bench switch and the diagnostics that depend on it. MALUMA (CONFIG_MA_PRESENCE_BENCH_LUMA)
+# stays a separate opt-in and is not set here.
+CONFIG_MA_BENCH_BUILD=y
+CONFIG_MA_SOAK_MARKS=y
+CONFIG_MA_TOUCH_TRACE=y
