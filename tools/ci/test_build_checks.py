@@ -465,6 +465,8 @@ class BuildInsideCases(TreeCase):
         self.assertIn("check_sdkconfig_safe.py", body)
         self.assertIn('--sdkconfig "$ROOT/sdkconfig"', body)
         self.assertIn("components/app_claw/Kconfig", body)
+        for comp in ("ma_memprobe", "ma_face", "ma_presence"):  # D-15 bench diagnostics
+            self.assertIn("components/%s/Kconfig" % comp, body)
         self.assertIn('if [[ -n "$PROJECT_DIR" ]]', body)
         self.assertRegex(body, r"safe_rc=\$\?")
         self.assertRegex(body, r"exit 26\b")

@@ -185,7 +185,9 @@ void ma_voice_post_tap(void)
 {
     in_t in = {.kind = IN_TAP};
     if (!post(&in, 0)) {
+#if CONFIG_MA_TOUCH_TRACE
         ESP_LOGW(TAG, "MATOUCH tap dropped: voice queue full");  /* R1 diagnosis; a tap is rare */
+#endif
     }
 }
 

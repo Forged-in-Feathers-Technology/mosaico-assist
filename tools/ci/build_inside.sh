@@ -200,9 +200,12 @@ else
     safe_rc=0
     logged python "$ROOT/tools/ci/check_sdkconfig_safe.py" --sdkconfig "$ROOT/sdkconfig" \
         --kconfig "$ROOT/components/app_claw/Kconfig" \
+        --kconfig "$ROOT/components/ma_memprobe/Kconfig" \
+        --kconfig "$ROOT/components/ma_face/Kconfig" \
+        --kconfig "$ROOT/components/ma_presence/Kconfig" \
         --json-out "$build_abs/sdkconfig-safe.json" || safe_rc=$?
     if [[ $safe_rc -ne 0 ]]; then
-        echo "::error::build_inside: check_sdkconfig_safe.py failed with status $safe_rc (output above): the resolved sdkconfig no longer has every IM, image and HTTP fetch symbol off, or a guarded symbol was renamed. Fix sdkconfig.defaults or the checker's symbol list; never relax the check to pass a build." >&2
+        echo "::error::build_inside: check_sdkconfig_safe.py failed with status $safe_rc (output above): the resolved sdkconfig no longer has every IM, image and HTTP fetch symbol off, a bench diagnostic is on without CONFIG_MA_BENCH_BUILD (D-15), or a guarded symbol was renamed. Fix sdkconfig.defaults or the checker's symbol list; never relax the check to pass a build." >&2
         exit 26
     fi
 fi

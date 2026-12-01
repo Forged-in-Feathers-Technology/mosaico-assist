@@ -27,4 +27,13 @@ menu "Mosaico Assist face"
             target. Vibe Mode entry (AI held low at reset, decided in the retained
             bootloader) is not affected.
 
+    config MA_TOUCH_TRACE
+        bool "Bench only: MATOUCH touch tracing and the MASAT taps fields"
+        default n
+        depends on MA_BENCH_BUILD
+        help
+            D-15: logs the MATOUCH counters (touch-downs, events, taps by outcome) and adds taps and
+            taps_wake_only to the MASAT line, for touch bench work. Counters only, but they follow
+            where and when the user touches, so release builds keep it off.
+
 endmenu

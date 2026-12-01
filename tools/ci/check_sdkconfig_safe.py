@@ -23,10 +23,18 @@ Rules (each failure prints `<sdkconfig>: [rule] message`):
   symbol-renamed    a forbidden or required symbol has no `config NAME` in the Kconfig file
                     (the guard would pass vacuously on a renamed symbol)
   required-off      a required symbol (D-14 keeps) is not =y
+  diagnostic-on     a bench diagnostic (soak marks, touch trace, luma summary) is =y while
+                    CONFIG_MA_BENCH_BUILD is not =y (D-15), or has no line while it is =y
+
+A bench build (CONFIG_MA_BENCH_BUILD=y, bench profile) may turn the diagnostics on; the report
+says `"bench": true` for it. A release build must have all of them off or hidden by their
+`depends on MA_BENCH_BUILD`.
 
 Exit codes: 0 PASS, 1 FAIL, 2 an input cannot be read, 64 bad command line.
 
-  check_sdkconfig_safe.py --sdkconfig FILE --kconfig FILE [--json-out FILE]
+  check_sdkconfig_safe.py --sdkconfig FILE --kconfig FILE [--kconfig FILE ...] [--json-out FILE]
+
+--kconfig repeats; the declared symbols are the union of every file given.
 
 Standard library only. Run it on the product's resolved sdkconfig; tools/ci/build_inside.sh
 does so after every product build (exit 26).
@@ -56,6 +64,16 @@ REQUIRED = (
     ("CONFIG_APP_CLAW_CAP_LUA", "D-14"),
     ("CONFIG_APP_CLAW_CAP_SKILL_MGR", "D-14"),
     ("CONFIG_APP_CLAW_CAP_WEB_SEARCH", "D-14"),
+)
+
+# Bench diagnostics (D-15): off in a release build, allowed only when BENCH_SWITCH is =y.
+# Each is declared `depends on MA_BENCH_BUILD`, so with the switch off its line is absent from
+# the resolved sdkconfig or `is not set`; with the switch on it must have its own line.
+BENCH_SWITCH = "CONFIG_MA_BENCH_BUILD"
+DIAGNOSTICS = (
+    ("CONFIG_MA_SOAK_MARKS", "D-15"),
+    ("CONFIG_MA_TOUCH_TRACE", "D-15"),
+    ("CONFIG_MA_PRESENCE_BENCH_LUMA", "D-15"),
 )
 
 # A forbidden symbol may have no line when Kconfig hides it. Each entry is reasoned: the symbol
@@ -115,7 +133,7 @@ def is_on(state, symbol):
 def judge(sdkconfig_path, state, declared):
     """Return a list of (rule, symbol, message) failures."""
     failures = []
-    for symbol, why in FORBIDDEN + REQUIRED:
+    for symbol, why in FORBIDDEN + REQUIRED + DIAGNOSTICS + ((BENCH_SWITCH, "D-15"),):
         if symbol not in declared:
             failures.append(("symbol-renamed", symbol,
                              "%s is not declared in the Kconfig file (%s); a rename on an "
@@ -135,6 +153,18 @@ def judge(sdkconfig_path, state, declared):
             failures.append(("forbidden-absent", symbol, detail))
         elif value != "n":
             failures.append(("forbidden-on", symbol, "%s=%s (%s)" % (symbol, value, why)))
+    bench = is_on(state, BENCH_SWITCH)
+    for symbol, why in DIAGNOSTICS:
+        value = state.get(symbol)
+        if bench:
+            if value is None:
+                failures.append(("diagnostic-on", symbol,
+                                 "%s has no line in the resolved config although %s=y (%s); the "
+                                 "bench profile did not resolve it" % (symbol, BENCH_SWITCH, why)))
+        elif value is not None and value != "n":
+            failures.append(("diagnostic-on", symbol,
+                             "%s=%s without %s=y (%s): release builds carry no bench diagnostics"
+                             % (symbol, value, BENCH_SWITCH, why)))
     for symbol, why in REQUIRED:
         if not is_on(state, symbol):
             shown = state.get(symbol)
@@ -155,14 +185,17 @@ def main(argv=None):
     ap = _Parser(prog="check_sdkconfig_safe.py",
                  description="Check a resolved sdkconfig for the safe-by-default guarantees.")
     ap.add_argument("--sdkconfig", required=True, metavar="FILE", help="the resolved sdkconfig")
-    ap.add_argument("--kconfig", required=True, metavar="FILE",
-                    help="components/app_claw/Kconfig (the symbols must still exist there)")
+    ap.add_argument("--kconfig", required=True, action="append", metavar="FILE",
+                    help="a Kconfig file declaring guarded symbols (repeatable; the symbols "
+                         "must still exist in the union of the files)")
     ap.add_argument("--json-out", metavar="FILE", help="also write the JSON report to FILE")
     args = ap.parse_args(argv)
 
     try:
         state = parse_sdkconfig(read_text(args.sdkconfig))
-        declared = kconfig_symbols(read_text(args.kconfig))
+        declared = set()
+        for path in args.kconfig:
+            declared |= kconfig_symbols(read_text(path))
     except InputError as exc:
         sys.stderr.write("check_sdkconfig_safe: %s\n" % exc)
         return EXIT_BAD
@@ -171,8 +204,11 @@ def main(argv=None):
         return EXIT_BAD
 
     failures = judge(args.sdkconfig, state, declared)
+    bench = is_on(state, BENCH_SWITCH)
     report = {
         "verdict": "FAIL" if failures else "PASS",
+        "bench": bench,
+        "diagnostics": {s: state.get(s, "missing") for s, _ in DIAGNOSTICS},
         "forbidden": {s: state.get(s, "missing") for s, _ in FORBIDDEN},
         "required": {s: state.get(s, "missing") for s, _ in REQUIRED},
         "failures": [{"rule": r, "symbol": s, "message": m} for r, s, m in failures],
@@ -190,8 +226,8 @@ def main(argv=None):
     if failures:
         sys.stdout.write("check_sdkconfig_safe: FAIL (%d)\n" % len(failures))
         return EXIT_FAIL
-    sys.stdout.write("check_sdkconfig_safe: PASS (%d symbols off, %d required on)\n"
-                     % (len(FORBIDDEN), len(REQUIRED)))
+    sys.stdout.write("check_sdkconfig_safe: PASS (%d symbols off, %d required on, bench %s)\n"
+                     % (len(FORBIDDEN), len(REQUIRED), "on" if bench else "off"))
     return EXIT_PASS
 
 
