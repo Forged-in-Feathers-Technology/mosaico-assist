@@ -2,7 +2,9 @@
  * Presence glue (plan 04-19): camera stream, face detection, the pure core and its callbacks.
  *
  * One task owns everything below. The camera frame never leaves it: a detection pass is reduced to ONE boolean
- * before ma_presence_core_sample(); no box, score or frame property is stored, logged or passed on. This file
+ * before ma_presence_core_sample(); no box, score or pixel is stored, logged or passed on. The only frame-derived
+ * numbers that leave the task are bench aggregates in the device log: per-minute face-hit counts and the min/avg/max
+ * of per-frame mean luma (MALUMA), plus detection timing (MADET) (review WR-01). This file
  * reads no Home Assistant config (main.c passes ma_presence_settings_t) and uses no network API.
  */
 #include "sdkconfig.h"
@@ -63,6 +65,11 @@ static mosaico_camera_handle_t s_cam;
 static bool s_streaming;     /* the stream really runs: the dot follows this */
 static bool s_stop_pending;  /* a stop_stream failed: retry on the next wake */
 static bool s_paused;        /* a voice turn is active */
+/* Newest turn and remote state from the callers, written before the queue post: a dropped post (timeout 0)
+ * or a remote change before start is applied by reconcile() (review WR-02). -1 none. */
+static volatile int8_t s_turn_latest = -1;
+static volatile int8_t s_remote_latest = -1;
+static int8_t s_remote_applied = -1;
 static bool s_cam_err;       /* a start failed or the frames are unusable: no retry loop */
 static int s_cam_rep = -1;   /* last camera availability told to the core: -1 none, else ma_pres_cam_t */
 static uint32_t s_next_sample_ms;
@@ -197,6 +204,9 @@ static void do_start(void)
         err = mosaico_camera_get_pipeline_stats(cam, &st);
         if (err == ESP_OK && !st.streaming) {
             err = ESP_ERR_INVALID_STATE;
+        }
+        if (err != ESP_OK) {
+            /* the stream may be running: never leave it on without the dot (review CR-01) */
             (void)mosaico_camera_stop_stream(cam);
             (void)mosaico_camera_close(cam);
         }
@@ -480,6 +490,7 @@ static void handle_msg(const msg_t *m)
         ma_presence_core_turn(&s_core, m->flag, now_ms());
         break;
     case MSG_REMOTE:
+        s_remote_applied = m->flag ? 1 : 0;
         if (m->flag) {
             refresh_camera(true);
         }
@@ -513,6 +524,26 @@ static void log_periodic(uint32_t now)
     s_luma_max = 0;
 }
 
+static void reconcile(void)
+{
+    const int8_t turn = s_turn_latest;
+    if (turn >= 0 && (turn == 1) != s_paused) {
+        msg_t m = {};
+        m.kind = MSG_TURN;
+        m.flag = turn == 1;
+        handle_msg(&m);
+        drain_actions();
+    }
+    const int8_t remote = s_remote_latest;
+    if (remote >= 0 && remote != s_remote_applied) {
+        msg_t m = {};
+        m.kind = MSG_REMOTE;
+        m.flag = remote == 1;
+        handle_msg(&m);
+        drain_actions();
+    }
+}
+
 static void presence_task(void *arg)
 {
     (void)arg;
@@ -529,6 +560,7 @@ static void presence_task(void *arg)
             handle_msg(&m);
             drain_actions();
         }
+        reconcile();
         const uint32_t now = now_ms();
         if (s_core.mode != MA_PRES_MODE_OFF) {
             refresh_camera(false);
@@ -598,11 +630,14 @@ extern "C" void ma_presence_apply_settings(const ma_presence_settings_t *setting
     msg_t m = {};
     m.kind = MSG_SETTINGS;
     m.settings = *settings;
-    (void)xQueueSend(s_q, &m, 0);
+    if (xQueueSend(s_q, &m, pdMS_TO_TICKS(100)) != pdTRUE) {
+        ESP_LOGW(TAG, "settings dropped: queue full");
+    }
 }
 
 extern "C" void ma_presence_set_turn(bool in_turn)
 {
+    s_turn_latest = in_turn ? 1 : 0;
     if (!s_started) {
         return;
     }
@@ -614,6 +649,7 @@ extern "C" void ma_presence_set_turn(bool in_turn)
 
 extern "C" void ma_presence_set_remote(bool on)
 {
+    s_remote_latest = on ? 1 : 0;   /* kept before start too: the first reconcile() applies it */
     if (!s_started) {
         return;
     }

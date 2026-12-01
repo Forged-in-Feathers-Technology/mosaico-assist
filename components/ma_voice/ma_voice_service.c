@@ -122,6 +122,8 @@ static ma_ha_link_status_t s_link_status = MA_LINK_UNCONFIGURED;   /* last appli
  * s_link_status on every pass and applies the difference (WR-04). */
 static volatile ma_ha_link_status_t s_link_latest = MA_LINK_UNCONFIGURED;
 static volatile bool s_link_reported;   /* the link has reported at least once */
+static volatile int8_t s_cam_latest = -1;  /* newest camera stream state posted: -1 none (review CR-02) */
+static int8_t s_cam_applied = -1;          /* the state the hub has; a dropped post is healed by sync_cam() */
 static bool s_link_applied;             /* s_link_status holds a reported value */
 static uint32_t s_stt_id, s_conv_id, s_tts_id, s_run_cmd;
 static char s_mime[MA_HA_MIME_MAX];
@@ -243,6 +245,7 @@ void ma_voice_post_presence_clear(void)
 
 void ma_voice_post_camera_stream(bool open)
 {
+    s_cam_latest = open ? 1 : 0;   /* before the post: a dropped post is healed by sync_cam() */
     post_pres(MA_SAT_PRES_CAMERA, open);
 }
 
@@ -1123,6 +1126,9 @@ static void handle(const in_t *in)
         ma_voice_sat_cfg_changed(now);
         break;
     case IN_PRES:
+        if ((ma_voice_sat_pres_t)in->val == MA_SAT_PRES_CAMERA) {
+            s_cam_applied = in->flag ? 1 : 0;
+        }
         ma_voice_sat_presence((ma_voice_sat_pres_t)in->val, in->flag, now);
         break;
     case IN_SCREEN:
@@ -1140,9 +1146,21 @@ static void handle(const in_t *in)
 
 /* ---- periodic work between inputs ---- */
 
+/* Apply the newest camera stream state if the hub missed it (a dropped IN_PRES post). Idempotent. */
+static void sync_cam(void)
+{
+    const int8_t latest = s_cam_latest;
+    if (latest < 0 || latest == s_cam_applied) {
+        return;
+    }
+    s_cam_applied = latest;
+    ma_voice_sat_presence(MA_SAT_PRES_CAMERA, latest == 1, now_ms());
+}
+
 static void periodic(void)
 {
     sync_link();
+    sync_cam();
     uint32_t now = now_ms();
 
     for (int i = 0; i < 8 && s_capturing; i++) {

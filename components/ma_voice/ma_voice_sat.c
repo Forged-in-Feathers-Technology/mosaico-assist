@@ -71,6 +71,8 @@ static ma_timer_core_t s_timer;
 static ma_screen_power_t s_pwr;
 static ma_voice_sat_ops_t s_ops;
 static bool s_ready;
+static int8_t s_dot_want = -1;  /* last camera stream state for the dot: -1 none */
+static bool s_dot_ok = true;    /* the face accepted s_dot_want; else retried on the tick (review CR-02) */
 static bool s_settling;
 static bool s_cur_press;  /* the input being settled: PASS_TO_VOICE carries no press/tap flag of its own */
 
@@ -752,7 +754,8 @@ void ma_voice_sat_presence(ma_voice_sat_pres_t kind, bool open, uint32_t now)
         break;
     case MA_SAT_PRES_CAMERA:
         ma_screen_power_camera(&s_pwr, open, now);
-        ma_face_set_camera_dot(open);
+        s_dot_want = open ? 1 : 0;
+        s_dot_ok = ma_face_set_camera_dot(open);
         apply_stage();
         break;
     }
@@ -794,6 +797,9 @@ void ma_voice_sat_tick(uint32_t now)
 {
     if (!s_ready) {
         return;
+    }
+    if (!s_dot_ok && s_dot_want >= 0) {
+        s_dot_ok = ma_face_set_camera_dot(s_dot_want == 1);
     }
     ma_timer_core_tick(&s_timer, now);
     ma_arb_tick(&s_arb, now);

@@ -80,9 +80,10 @@ void ma_face_set_timers(const ma_face_timers_t *t);
 /**
  * The camera indicator (PRES-03, D-16): true exactly while the camera stream is open, false when it is
  * truly stopped. Pass the stream state, never the presence setting. The dot lives on the display's top
- * layer, so no screen, card, ring view or sleep stage covers it. Callable from any task.
+ * layer, so no screen, card, ring view or sleep stage covers it. Callable from any task. Returns false when
+ * the request could not be queued (face busy); the caller retries.
  */
-void ma_face_set_camera_dot(bool stream_open);
+bool ma_face_set_camera_dot(bool stream_open);
 
 /** The sleep stages (D-18). The face only renders them; the schedule belongs to the caller. */
 typedef enum {

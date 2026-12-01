@@ -263,13 +263,14 @@ bool ma_face_card_open(void)
     return ma_face_overlay_card_is_open();
 }
 
-void ma_face_set_camera_dot(bool stream_open)
+bool ma_face_set_camera_dot(bool stream_open)
 {
     if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
-        return;
+        return false;
     }
     s_pend_dot = stream_open ? 1 : 0;
     xSemaphoreGive(s_mutex);
+    return true;
 }
 
 void ma_face_set_stage(ma_face_stage_t s)
