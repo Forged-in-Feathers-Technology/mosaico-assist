@@ -3,8 +3,9 @@
  *
  * One task owns everything below. The camera frame never leaves it: a detection pass is reduced to ONE boolean
  * before ma_presence_core_sample(); no box, score or pixel is stored, logged or passed on. The only frame-derived
- * numbers that leave the task are bench aggregates in the device log: per-minute face-hit counts and the min/avg/max
- * of per-frame mean luma (MALUMA), plus detection timing (MADET) (review WR-01). This file
+ * numbers that leave the task are counters and timing in the device log (MAPRES face-hit counts, MADET); the
+ * per-minute luma summary (MALUMA) exists only in bench builds with CONFIG_MA_PRESENCE_BENCH_LUMA (default off,
+ * security audit T-04-51). This file
  * reads no Home Assistant config (main.c passes ma_presence_settings_t) and uses no network API.
  */
 #include "sdkconfig.h"
@@ -94,13 +95,15 @@ static size_t s_conv_size;
 #define CROP_NUM 3u
 #define CROP_DEN 4u
 
-/* MALUMA: per-window face hits and the average luma of sampled frames (min/avg/max of per-frame means).
- * Numbers only; no pixels leave the task. */
+#if CONFIG_MA_PRESENCE_BENCH_LUMA
+/* MALUMA (bench only, default off; security audit T-04-51): per-window face hits and the min/avg/max of the
+ * per-frame mean luma. Numbers only; no pixels leave the task. */
 #define LUMA_STEP 16u
 static uint32_t s_win_faces;
 static uint32_t s_luma_n;
 static uint64_t s_luma_sum;
 static uint8_t s_luma_min = 255, s_luma_max;
+#endif
 
 /* MADET: the whole detection call, preprocess included. Durations and a count only. */
 static uint32_t s_det_n;
@@ -339,6 +342,7 @@ static void detect_pass(void)
         }
     }
     (void)esp_cache_msync((void *)frame.data, frame.size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+#if CONFIG_MA_PRESENCE_BENCH_LUMA
     {
         /* MALUMA: mean of the Y bytes (UYVY: odd offsets) on a coarse grid of the crop */
         const uint8_t *px = (const uint8_t *)frame.data;
@@ -358,6 +362,7 @@ static void detect_pass(void)
             s_luma_max = m > s_luma_max ? m : s_luma_max;
         }
     }
+#endif
 
     const int64_t t0 = esp_timer_get_time();
     ppa_srm_oper_config_t op = {};
@@ -401,9 +406,11 @@ static void detect_pass(void)
         auto &results = s_det->run(img);
         face = !results.empty();
     }
+#if CONFIG_MA_PRESENCE_BENCH_LUMA
     if (face) {
         s_win_faces++;
     }
+#endif
     const int64_t dt = esp_timer_get_time() - t0;
 
     if (!s_det_loaded) {
@@ -514,6 +521,7 @@ static void log_periodic(uint32_t now)
     s_det_n = 0;
     s_det_sum_us = 0;
     s_det_max_us = 0;
+#if CONFIG_MA_PRESENCE_BENCH_LUMA
     ESP_LOGI(TAG, "MALUMA faces=%u luma_min=%u luma_avg=%u luma_max=%u", (unsigned)s_win_faces,
              (unsigned)(s_luma_n != 0 ? s_luma_min : 0), (unsigned)(s_luma_n != 0 ? s_luma_sum / s_luma_n : 0),
              (unsigned)s_luma_max);
@@ -522,6 +530,7 @@ static void log_periodic(uint32_t now)
     s_luma_sum = 0;
     s_luma_min = 255;
     s_luma_max = 0;
+#endif
 }
 
 static void reconcile(void)
