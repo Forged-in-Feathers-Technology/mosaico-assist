@@ -4,7 +4,7 @@ This file lists the licence of every component that can end up in a firmware bui
 repository, with the file the statement was read from. It answers one question: what do we
 know, and what do we not know, before anything is published. It is not legal advice.
 
-159 locked components and 23 other items are listed. 12 rows say UNKNOWN (licence not established from a file) and 24 rows are under an ESPRESSIF licence that limits use to Espressif products.
+154 locked components and 23 other items are listed. 11 rows say UNKNOWN (licence not established from a file) and 20 rows are under an ESPRESSIF licence that limits use to Espressif products.
 
 Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 
@@ -101,10 +101,8 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/esp_cam_sensor | 2.4.0 | Apache-2.0 | managed_components/espressif__esp_cam_sensor/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_codec_dev | 1.6.2 | Apache-2.0; source headers also say CC0-1.0 (1) | managed_components/espressif__esp_codec_dev/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_display_present | 1.2.2 | Apache-2.0 | managed_components/espressif__esp_display_present/license.txt | permitted by the licence text (keep the notice with any binary) |
-| espressif/esp_extractor | 1.0.7 | UNKNOWN (the LICENSE file is ESPRESSIF Modified MIT but 22 source headers say LicenseRef-Espressif-Proprietary) | managed_components/espressif__esp_extractor/LICENSE and the SPDX headers of its source files | UNKNOWN: ask Espressif which of the two governs, and whether redistribution is allowed, before publishing a binary that links it |
+| espressif/esp_extractor | 1.0.7 | UNKNOWN (the LICENSE file is ESPRESSIF Modified MIT but 22 source headers say LicenseRef-Espressif-Proprietary) | managed_components/espressif__esp_extractor/LICENSE and the SPDX headers of its source files; it is an unconditional dependency of esp_player (TTS and announcement playback), so it stays in the lock when HLS and video playback are off (plan 05-04) | UNKNOWN: ask Espressif which of the two governs, and whether redistribution is allowed, before publishing a binary that links it |
 | espressif/esp_h264 | 1.5.1 | Apache-2.0; source headers also say CC0-1.0 (2) | managed_components/espressif__esp_h264/LICENSE | permitted by the licence text (keep the notice with any binary) |
-| espressif/esp_hls_stream | 1.0.4 | UNKNOWN (the LICENSE file is ESPRESSIF Modified MIT but 8 source headers say LicenseRef-Espressif-Proprietary) | managed_components/espressif__esp_hls_stream/LICENSE and the SPDX headers of its source files | UNKNOWN: ask Espressif which of the two governs, and whether redistribution is allowed, before publishing a binary that links it |
-| espressif/esp_image_effects | 1.1.0 | ESPRESSIF MIT (Espressif products only); source headers also say CC0-1.0 (1) | managed_components/espressif__esp_image_effects/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/esp_lcd_co5300 | 2.2.0 | Apache-2.0 | managed_components/espressif__esp_lcd_co5300/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_lcd_touch | 1.2.1 | Apache-2.0 | managed_components/espressif__esp_lcd_touch/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_lcd_touch_cst9220 | 0.1.2 | Apache-2.0 | managed_components/espressif__esp_lcd_touch_cst9220/license.txt | permitted by the licence text (keep the notice with any binary) |
@@ -117,15 +115,12 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/esp_sccb_intf | 1.0.0 | Apache-2.0 | managed_components/espressif__esp_sccb_intf/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_tinyusb | 2.4.0 | Apache-2.0; source headers also say MIT (1) | managed_components/espressif__esp_tinyusb/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_video | 2.4.1 | UNKNOWN (the component is in the lock but its source was not downloaded by the pinned build: camera support is off, so no licence file was read) | none read; dependencies.lock lists espressif/esp_video 2.4.1 as a conditional dependency of esp_board_manager | UNKNOWN: read its LICENSE when camera support is first enabled (phase 4) and before any binary containing it is published |
-| espressif/esp_video_codec | 0.5.7 | ESPRESSIF MIT (Espressif products only); source headers also say Apache-2.0 (3) | managed_components/espressif__esp_video_codec/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
-| espressif/esp_video_render | 1.0.0~2 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (38) | managed_components/espressif__esp_video_render/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/esp_websocket_client | 1.8.0 | Apache-2.0; source headers also say Unlicense OR CC0-1.0 (8) | managed_components/espressif__esp_websocket_client/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/freetype | 2.15.0 | FreeType License (FTL) OR GPL-2.0-or-later (dual; the LICENSE file says the user must choose one, and this project has not recorded a choice); source headers also say Unlicense OR CC0-1.0 (2), CC0-1.0 (2) | managed_components/espressif__freetype/LICENSE | permitted under either option by the licence text; the choice is not recorded yet (the FTL option requires crediting FreeType in the product documentation) |
 | espressif/gmf_audio | 1.0.1~1 | ESPRESSIF Modified MIT (Espressif products only) | managed_components/espressif__gmf_audio/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/gmf_core | 1.0.2 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (36) | managed_components/espressif__gmf_core/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/gmf_fft | 1.0.0 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (16) | managed_components/espressif__gmf_fft/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/gmf_io | 1.0.0 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Unlicense OR CC0-1.0 (1) | managed_components/espressif__gmf_io/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
-| espressif/gmf_video | 1.0.3 | ESPRESSIF Modified MIT (Espressif products only) | managed_components/espressif__gmf_video/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/human_face_detect | 0.5.2 | MIT | managed_components/espressif__human_face_detect/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/i2c_bus | 1.5.2 | Apache-2.0 | managed_components/espressif__i2c_bus/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/led_strip | 3.1.1 | Apache-2.0; source headers also say Unlicense OR CC0-1.0 (2) | managed_components/espressif__led_strip/LICENSE | permitted by the licence text (keep the notice with any binary) |
@@ -248,8 +243,9 @@ answer to the rows concerned, when there is one.
 > 2. Several Espressif components in the dependency lock are under "Espressif Modified MIT"
 >    ("use EXCLUSIVELY with Espressif Systems products"). Is distributing a firmware image
 >    that contains them, built for the ESP-Mosaico, within those terms?
-> 3. `LicenseRef-Espressif-Proprietary` appears in the source headers of `esp_extractor` and
->    `esp_hls_stream` while their LICENSE file is the Modified MIT text. Which governs?
+> 3. `LicenseRef-Espressif-Proprietary` appears in the source headers of `esp_extractor`
+>    (still linked by the audio player) while its LICENSE file is the Modified MIT text.
+>    Which governs? (`esp_hls_stream` had the same conflict and left the build in plan 05-04.)
 > 4. `esp-mosaico-utils` has no repository-level licence (its `LICENSES.md` says a maintainer
 >    must choose one). Which licence applies to Vibe Mode (`vibe-mode.bin`), `mosaico-tools`,
 >    `esp_mosaico_boot` and `esp_mosaico_app_recovery`, and may a third-party release bundle
