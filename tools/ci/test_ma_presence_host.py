@@ -61,11 +61,12 @@ class WalkUpAndLeaveTracer(HostCase):
     def test_someone_walks_up_and_leaves_gives_one_occupied_one_wake_one_clear(self):
         start = ["mode 0 on", "stream 50 1", "cam 50 ok"]
         self.assertEqual(self.run_script(start), ["ACT START_STREAM", "STATE clear"])
-        # four samples are not yet 1,000 ms; the fifth, exactly 1,000 ms after the first, confirms
+        # the first face wakes the screen at once; four samples are not yet 1,000 ms, the fifth (exactly
+        # 1,000 ms after the first) confirms and publishes
         self.assertEqual(self.run_script(start + ["face 20000 1", "face 20300 1", "face 20600 1", "face 20900 1"]),
-                         ["ACT START_STREAM", "STATE clear"])
+                         ["ACT START_STREAM", "STATE clear", "ACT WAKE"])
         out = self.run_script(start + ["face 20000 1", "face 20300 1", "face 20600 1", "face 20900 1", "face 21000 1"])
-        self.assertEqual(out, ["ACT START_STREAM", "STATE clear", "ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+        self.assertEqual(out, ["ACT START_STREAM", "STATE clear", "ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])
         # no face from 21250: the last face is 21000, CLEAR comes clear_ms (120,000) after it and only once
         gone = start + ["face 20000 1", "face 20300 1", "face 20600 1", "face 20900 1", "face 21000 1",
                         "face 21250 0", "tick 140999"]
@@ -78,19 +79,19 @@ class WalkUpAndLeaveTracer(HostCase):
         # a gap over miss_ms (5,000) restarts the run at 7000: 7900 is only 900 ms into it
         out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 1900 1", "face 4000 0", "face 6901 0",
                                       "face 7000 1", "face 7500 1", "face 7900 1"])
-        self.assertEqual(out, ["ACT START_STREAM", "STATE clear"])
+        self.assertEqual(out, ["ACT START_STREAM", "STATE clear", "ACT WAKE"])  # the wake at 1000 only
         out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 1900 1", "face 4000 0", "face 6901 0",
                                       "face 7000 1", "face 7500 1", "face 8000 1"])
-        # faces 5.1 s earlier: occupied, but no wake (wake_gap 10 s)
-        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "STATE occupied"])
+        # the run from 7000 confirms; faces 5.1 s earlier, so no second wake (wake_gap 10 s)
+        self.assertEqual(out[2:], ["ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])
         out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 2000 1", "face 2300 1", "face 5000 1"])
-        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])  # once, then nothing more
+        self.assertEqual(out[2:], ["ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])  # once, then nothing more
 
     def test_glances_with_misses_between_confirm(self):
         # 04-20 bench: the model fires only while the person looks at the camera; misses inside miss_ms keep the run
         out = self.run_script(["mode 0 on", "face 1000 1", "face 1300 0", "face 1600 0", "face 2500 0",
                                "face 3000 1"])
-        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+        self.assertEqual(out[2:], ["ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])
         out = self.run_script(["cfg 1000 120000 10000 stop 1000", "mode 0 on", "face 1000 1", "face 2500 0",
                                "face 3000 1"])
         self.assertNotIn("ACT PUBLISH occupied", out)  # a shorter miss window ends the run at 2500
@@ -99,14 +100,14 @@ class WalkUpAndLeaveTracer(HostCase):
         first = ["mode 0 on"] + faces(1000, 2000, 500)
         # next run starts 5,000 ms after the last face: occupied already, no WAKE
         out = self.run_script(first + ["face 2500 0"] + faces(7000, 8000, 500))
-        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+        self.assertEqual(out[2:], ["ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])
         out = self.run_script(first + ["face 2500 0", "face 11999 0"] + faces(12000, 13000, 500))
         self.assertEqual(out[5:], ["ACT WAKE"])
 
 
 # streaming and occupied at 21000 (stream open, camera ok), default cfg (stop strategy)
 OCC = ["mode 0 on", "stream 50 1", "cam 50 ok"] + faces(20000, 21000, 250)
-OCC_OUT = ["ACT START_STREAM", "STATE clear", "ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"]
+OCC_OUT = ["ACT START_STREAM", "STATE clear", "ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"]
 LINE_RE = re.compile(r"^(ACT (START_STREAM|STOP_STREAM|DISCARD|PUBLISH (occupied|clear)|WAKE)"
                      r"|STATE (off|wait|clear|occupied|nocam|error)|MAPRES( [a-z_]+=\d+)+)$")
 SHAPE_SCRIPTS = [
@@ -231,7 +232,7 @@ class ClearDelayAndDefaults(HostCase):
 
     def test_set_cfg_keeps_the_other_settings_working(self):
         out = self.run_script(["cfg 500 120000 2000 stop", "mode 0 on", "face 100 1", "face 600 1"])
-        self.assertEqual(out[-3:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+        self.assertEqual(out[-3:], ["ACT WAKE", "ACT PUBLISH occupied", "STATE occupied"])
 
     def test_default_off_d19(self):
         script = ["state", "wants", "mapres"]

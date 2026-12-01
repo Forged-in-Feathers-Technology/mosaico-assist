@@ -232,21 +232,22 @@ void ma_presence_core_sample(ma_presence_core_t *p, bool face, uint32_t now_ms)
         p->run_start = now_ms;
         p->run_gap_valid = p->last_face_valid;
         p->run_gap_ref = p->last_face;
+        /* the screen wakes on the first face of a run (04-20 bench: waiting for the confirmation left the screen
+         * black for seconds); only the published state waits for occupy_ms */
+        if (!p->run_gap_valid || (uint32_t)(p->run_start - p->run_gap_ref) >= p->cfg.wake_gap_ms) {
+            p->k.wakes++;
+            push(p, MA_PRES_ACT_WAKE, false);
+        }
     }
     p->last_face = now_ms;
     p->last_face_valid = true;
     p->clear_ref = now_ms;
     if (!p->run_confirmed && (uint32_t)(now_ms - p->run_start) >= p->cfg.occupy_ms) {
         p->run_confirmed = true;
-        bool wake = !p->run_gap_valid || (uint32_t)(p->run_start - p->run_gap_ref) >= p->cfg.wake_gap_ms;
         if (!p->occupied) {
             p->occupied = true;
             p->k.occupied++;
             push(p, MA_PRES_ACT_PUBLISH, true);
-        }
-        if (wake) {
-            p->k.wakes++;
-            push(p, MA_PRES_ACT_WAKE, false);
         }
     }
     finish(p);

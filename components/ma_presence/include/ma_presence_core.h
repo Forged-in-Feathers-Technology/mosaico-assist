@@ -40,7 +40,7 @@ typedef struct {
     uint32_t miss_ms;      /* a run survives misses until no face for longer than this (default 5000): the
                             * face model only fires while someone looks toward the camera (04-20 bench) */
     uint32_t clear_ms;     /* no face for this long publishes CLEAR (default 120000) */
-    uint32_t wake_gap_ms;  /* no face sample for this long before a confirmed face wakes the screen (10000) */
+    uint32_t wake_gap_ms;  /* no face sample for this long before a new face wakes the screen (10000) */
     ma_pres_pause_t pause; /* default STOP */
 } ma_pres_cfg_t;
 
