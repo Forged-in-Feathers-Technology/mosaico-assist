@@ -4,7 +4,7 @@ This file lists the licence of every component that can end up in a firmware bui
 repository, with the file the statement was read from. It answers one question: what do we
 know, and what do we not know, before anything is published. It is not legal advice.
 
-154 locked components and 23 other items are listed. 11 rows say UNKNOWN (licence not established from a file) and 20 rows are under an ESPRESSIF licence that limits use to Espressif products.
+154 locked components and 27 other items are listed. 11 rows say UNKNOWN (licence not established from a file) and 20 rows are under an ESPRESSIF licence that limits use to Espressif products.
 
 Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 
@@ -25,10 +25,14 @@ Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 - "Source headers also say" lists other SPDX identifiers found in the same component's files,
   so a mixed component is visible rather than summarised away.
 
-Espressif question status: not asked as of 2026-11-26
+Espressif question status: not asked as of 2026-12-01
 
 The user said on 2026-11-26 that Espressif has not been asked yet. Espressif's stated aim for the Mosaico is broad
 developer access, which is a reason to expect a yes but is not an answer.
+
+`python3 tools/ci/check_ship_licenses.py` (plan 05-07) reads the line above against the components a real build
+links. A release tag `vX.Y.Z` is blocked while the line is not `asked YYYY-MM-DD, replied YYYY-MM-DD` or while a
+linked component's row says UNKNOWN; `vX.Y.Z-rc.N` only prints warnings.
 
 ## Locked components
 
@@ -114,7 +118,7 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/esp_player | 1.0.7 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (18) | managed_components/espressif__esp_player/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/esp_sccb_intf | 1.0.0 | Apache-2.0 | managed_components/espressif__esp_sccb_intf/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp_tinyusb | 2.4.0 | Apache-2.0; source headers also say MIT (1) | managed_components/espressif__esp_tinyusb/LICENSE | permitted by the licence text (keep the notice with any binary) |
-| espressif/esp_video | 2.4.1 | UNKNOWN (the component is in the lock but its source was not downloaded by the pinned build: camera support is off, so no licence file was read) | none read; dependencies.lock lists espressif/esp_video 2.4.1 as a conditional dependency of esp_board_manager | UNKNOWN: read its LICENSE when camera support is first enabled (phase 4) and before any binary containing it is published |
+| espressif/esp_video | 2.4.1 | UNKNOWN (the registry component is in the lock but was never downloaded: the pinned build resolves `esp_video` to the override stub third-party/esp-claw/components/common/esp_video, which holds only CMakeLists.txt and idf_component.yml and no licence file; camera support is off) | project_description.json `dir` of the pinned build p5-04-ship: /work/third-party/esp-claw/components/common/esp_video (no archive, not linked); dependencies.lock lists espressif/esp_video 2.4.1 as a conditional dependency of esp_board_manager | UNKNOWN: not linked and in no binary today; read the registry component's LICENSE when camera support is first enabled (phase 4) and before any binary containing it is published |
 | espressif/esp_websocket_client | 1.8.0 | Apache-2.0; source headers also say Unlicense OR CC0-1.0 (8) | managed_components/espressif__esp_websocket_client/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/freetype | 2.15.0 | FreeType License (FTL) OR GPL-2.0-or-later (dual; the LICENSE file says the user must choose one, and this project has not recorded a choice); source headers also say Unlicense OR CC0-1.0 (2), CC0-1.0 (2) | managed_components/espressif__freetype/LICENSE | permitted under either option by the licence text; the choice is not recorded yet (the FTL option requires crediting FreeType in the product documentation) |
 | espressif/gmf_audio | 1.0.1~1 | ESPRESSIF Modified MIT (Espressif products only) | managed_components/espressif__gmf_audio/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
@@ -200,7 +204,8 @@ named in one row because they are never shipped.
 | component | version | licence | source of the statement | redistribution status |
 | --- | --- | --- | --- | --- |
 | Python and npm tool packages (requirements.lock, tools/host/requirements-*.lock, tools/ci/requirements-iris.lock) | - [not-in-lock: build and host tools, hash-locked, never part of a redistributed artifact] | UNKNOWN (not inventoried: the packages are tools that run on the build or developer machine and are not shipped) | none read; the sets and their hashes are in tools/host/PACKAGES.md | UNKNOWN: if any of these ends up inside something we ship (an installer, a container image, the web flasher page), inventory it first |
-| components/http_server/frontend_source/dist/index.html.gz (and frontend_source/public/favicon.ico) | - [not-in-lock: built web UI bundle checked into the esp-claw fork] | UNKNOWN (the app says Apache-2.0 in package.json; the bundle contains JavaScript from the npm dependencies in pnpm-lock.yaml, which are not inventoried) | components/http_server/frontend_source/package.json license field (read); the bundled npm packages and the icon were not inspected | UNKNOWN: inventory the npm packages in pnpm-lock.yaml (the bundle includes them) and the favicon source before a public binary |
+| components/http_server/frontend_source/dist/index.html.gz | - [not-in-lock: built web UI bundle checked into the esp-claw fork] | Apache-2.0 (the app, package.json license field) plus the licences of the production npm packages bundled into it: MIT, Apache-2.0, ISC and 0BSD (29 packages) | docs/THIRD-PARTY-NOTICES.md: the licence text of every production package of the frozen pnpm-lock.yaml, read from the installed packages by tools/release/collect_npm_notices.py (plan 05-07); components/http_server/frontend_source/package.json license field (read) | permitted by the licence texts (keep docs/THIRD-PARTY-NOTICES.md with any binary that serves the bundle); the list is every production dependency, which includes packages tree-shaking may leave out of the bundle |
+| components/http_server/frontend_source/public/favicon.ico | - [not-in-lock: icon file of the web UI source] | Apache-2.0 (no per-file notice; the licence of the esp-claw repository it was copied from) | byte-equal to third-party/esp-claw/application/edge_agent/components/http_server/frontend_source/public/favicon.ico (cmp, plan 05-07); third-party/esp-claw/LICENSE (Apache License 2.0 text); authorship of the icon itself is not stated | permitted by the licence text (keep the notice with any binary) |
 | components/mosaic_ui (ui_apps image: only common-fonts.gspb ships) | - [not-in-lock: the one mosaic_ui file in the ui_apps partition] | Derived from the font files named in the rows below (DejaVu Sans, DejaVu Sans Bold and Noto Sans from components/mosaic_ui/common/fonts; apps/settings/scene/settings_font.ttf when the settings scene is compiled), so it carries their licences: Bitstream Vera/DejaVu and OFL-1.1 | build output of plan 05-04 (p5-04-ship): esp-idf/mosaic_ui/ui_apps holds only common-fonts.gspb (100,160 B) and ui_apps.bin is 100,288 B; components/mosaic_ui/common/font_paths.py names the source fonts; the file itself does not record them | permitted by the font licences (keep the notices with any binary). It stays because the ui_apps partition (0x9e0000) must exist and be valid for the Iris bundle contract, and `gspc font-link` always writes this catalog. The 176 PNG and 12 SVG artwork files of the vendor apps (no licence evidence) are NOT in any image: MA_MOSAIC_UI_APPS is empty, so no app bundle is staged (plan 05-04, D-01). They remain only as source files in the tree; add a row and answer the artwork question before listing an app in MA_MOSAIC_UI_APPS |
 | components/mosaic_ui/apps/settings/scene/settings_font.ttf | - [not-in-lock: bundled font file of the mosaic_ui component] | OFL-1.1 (Noto Sans CJK SC) | font name table read: id 13 says SIL Open Font License 1.1; no OFL.txt sits next to this file | permitted by the licence text, but the OFL text must travel with the font and this directory has no copy: add it before a public binary |
 | components/mosaic_ui/common/fonts/DejaVuSans.ttf and DejaVuSans-Bold.ttf | - [not-in-lock: bundled font files of the mosaic_ui component] | Bitstream Vera licence with DejaVu changes in the public domain | components/mosaic_ui/common/fonts/LICENSE-DejaVu.txt, fonts/README.md, and font name table ids 0, 13, 14 (read) | permitted by the licence text (keep the notice with any binary); the licence forbids selling the fonts by themselves and renaming rules apply to modified versions |
@@ -209,9 +214,12 @@ named in one row because they are never shipped.
 | components/mosaico_boot_splash/assets/mosaic_boot_logo.png | - [not-in-lock: bundled logo of the boot splash component] | UNKNOWN (no notice; the logo is an Espressif Mosaico mark) | tree search: no licence or provenance statement | UNKNOWN: may a third-party firmware show the Mosaico logo, and under which terms? Ask Espressif |
 | esp-web-tools | 10.5.2 [not-in-lock: web flasher page served from .local/webflash on localhost, never part of the firmware; fetched by spikes/07-web-flasher/scripts/fetch_vendor.py, files not tracked] | Apache-2.0 | LICENSE (Apache License 2.0 text) and the license field of package.json, both read from the integrity-verified npm tarball | permitted by the licence text (keep the LICENSE with the vendored files; fetch_vendor.py copies it) |
 | esptool-js | 0.7.1 [not-in-lock: web flasher page served from .local/webflash on localhost, never part of the firmware; fetched by spikes/07-web-flasher/scripts/fetch_vendor.py, files not tracked] | Apache-2.0 | LICENSE (Apache License 2.0 text) and the license field of package.json, both read from the integrity-verified npm tarball | permitted by the licence text (keep the LICENSE with the vendored files; fetch_vendor.py copies it) |
-| Dependencies bundled into esp-web-tools dist/web: lit, lit-html, lit-element, @lit/reactive-element, @lit/context, @material/web, @improv-wifi/serial-sdk, tslib, pako, atob-lite | resolved when esp-web-tools was built, not recorded in the bundle [not-in-lock: bundled into the minified installer of the web flasher page, never part of the firmware] | UNKNOWN (the license field in the npm registry metadata says BSD-3-Clause for the lit packages, Apache-2.0 for @material/web and @improv-wifi/serial-sdk, 0BSD for tslib, MIT AND Zlib for pako, MIT for atob-lite; no LICENSE file was read and the minified bundle carries no licence banner) | npm registry metadata for the versions named in tools/host/PACKAGES.md section 4 (lit-html, lit-element, @lit/reactive-element and @lit/context were read at their latest release) | UNKNOWN: read the LICENSE file of each before the page is hosted anywhere but localhost; BSD-3-Clause and Apache-2.0 need their notices to travel with a redistributed copy and the bundle carries none |
+| Dependencies bundled into esp-web-tools dist/web: @improv-wifi/serial-sdk, @lit-labs/ssr-dom-shim, @lit/context, @lit/reactive-element, @material/web, @types/trusted-types, atob-lite, esptool-js, lit, lit-element, lit-html, pako, tslib | the 13 production entries of the package-lock.json of esp-web-tools 10.5.2 [not-in-lock: bundled into the minified installer of the web flasher page, never part of the firmware] | BSD-3-Clause (lit packages), Apache-2.0 (@material/web, @improv-wifi/serial-sdk, esptool-js), 0BSD (tslib), MIT AND Zlib (pako), MIT (atob-lite, @types/trusted-types) | web/THIRD-PARTY-NOTICES.md: the licence text of each package, read from its npm tarball after the sha512 integrity of the lock matched (tools/release/collect_npm_notices.py --from-package-lock, plan 05-07); the lock lists esptool-js 0.7.0 where the vendored page uses 0.7.1 (same Apache-2.0 row above); @lit-labs/ssr-dom-shim 1.2.0 ships no licence file, so only its declared BSD-3-Clause is recorded | permitted by the licence texts (keep web/THIRD-PARTY-NOTICES.md and vendor/esp-web-tools-10.5.2/LICENSE with the hosted page) |
+| first-party components without a row of their own | - [not-in-lock: main, components/ma_* and the other components of this repository that dependencies.lock does not list] | Apache-2.0 (no per-file notice on some files; the repository LICENSE applies) | LICENSE at the repository root (Apache License 2.0 text); SPDX Apache-2.0 headers in main and in components such as ma_wyoming, app_settings_service, cmd_wifi; check_ship_licenses.py maps every linked component under main/, components/ or boards/ that has no row of its own to this row | permitted by the licence text (keep the notice with any binary) |
+| components/mosaic_ui/apps (176 PNG and 12 SVG artwork files of the vendor apps) | - [not-in-lock: vendor artwork inherited from esp-mosaico-claw; compiled into no image since plan 05-04] | UNKNOWN (no licence or provenance statement for the artwork) | tree search: no licence file beside the artwork; build output of plan 05-04 shows none of it staged (MA_MOSAIC_UI_APPS is empty) | UNKNOWN: not in any binary, but it sits in the source tree we publish; ask Espressif whether it may stay there, or remove it before the repository is public |
+| fatfs_image/system/.recovery/music (Canon.mp3, HAPPY MUSIC - Simon More - Happy Vibes.mp3), .recovery/photos (demo_picture.jpg, self-portrait-with-straw-hat.jpg), apps/flappybird (3 files) | - [not-in-lock: files removed from the tree in plan 05-04 (commit fd7dd98) that remain in git history] | UNKNOWN (no licence or provenance statement; they came with the esp-mosaico-claw fork base) | git show fd7dd98 --stat names the paths; none of them is in the tree or in any image | UNKNOWN: not in the tree or any binary, but a public clone of the history contains them; ask Espressif whether that is acceptable or whether the history must be rewritten before the repository is public |
 | esp-mosaico-claw | 1074bac0b11b23c27d2b9953c7205b57122d62be [not-in-lock: fork base of this repository, not a component-manager dependency] | Apache-2.0 | LICENSE at the repository root (Apache License 2.0 text) | permitted by the licence text (keep the notice with any binary) |
-| espressif/esp-sr | 2.6.1 [not-in-lock: not resolved by the product build yet; the lock gains it when the wake-word work starts (spike S1/S6)] | ESPRESSIF MIT (Espressif hardware only) | LICENSE of the esp-sr 2.6.1 archive (sha256 7d916fb0), read in the component tree that the wake-word spike (plan 01-15) and the resolver spike (plan 01-12) resolve under .local/build (not committed; same wording as the ESPRESSIF MIT License files of the locked components, e.g. managed_components/espressif__esp_new_jpeg/LICENSE) | redistribution in a public binary not confirmed; question to Espressif not asked as of 2026-11-24 unless the user reports otherwise |
+| espressif/esp-sr | 2.6.1 [not-in-lock: not resolved by the product build yet; the lock gains it when the wake-word work starts (spike S1/S6)] | ESPRESSIF MIT (Espressif hardware only) | LICENSE of the esp-sr 2.6.1 archive (sha256 7d916fb0), read in the component tree that the wake-word spike (plan 01-15) and the resolver spike (plan 01-12) resolve under .local/build (not committed; same wording as the ESPRESSIF MIT License files of the locked components, e.g. managed_components/espressif__esp_new_jpeg/LICENSE) | not shipped: no wake model in v1 (push-to-talk, Phase 1 D-03); redistribution would need Espressif's agreement first, which is not asked |
 | esptool | 5.6.0 [not-in-lock: host flashing tool installed from the hash-locked board set, never bundled or redistributed] | GPL-2.0-or-later | esptool-5.6.0.dist-info/licenses/LICENSE (GPL version 2 text) and METADATA License-Expression: GPL-2.0-or-later (read in the board environment); its stub flashers carry LICENSE-APACHE and LICENSE-MIT | not redistributed: used to flash the board only. Do not copy it into a firmware package or an installer |
 | fatfs_image/system (Lua scripts, SKILL.md files and JSON under .recovery: skills, memory, router_rules, scheduler) | - [not-in-lock: bundled SYSTEM image text assets] | Apache-2.0 (no per-file notice; the repository LICENSE applies) | LICENSE at the repository root (Apache License 2.0 text); these files carry no SPDX header (grep for SPDX under fatfs_image found none) | permitted by the licence text (keep the notice with any binary); authorship of the individual files is not stated |
 | fatfs_image/system/fonts/NotoSansSC-Regular-sub.ttf | - [not-in-lock: bundled SYSTEM image asset (font subset)] | UNKNOWN (the name table has an Adobe copyright and a Reserved Font Name, which is SIL Open Font License terminology, but no licence description and no licence file ships with the subset) | font name table read (name ids 0, 1, 3, 4, 5; no id 13 or 14); the same family in components/mosaic_ui/apps/settings/scene/settings_font.ttf does carry an OFL 1.1 statement, but that is a different file | UNKNOWN: confirm with the font source that the subset is under SIL OFL 1.1 and ship OFL.txt with it; the OFL requires its text to travel with the font |
@@ -220,41 +228,62 @@ named in one row because they are never shipped.
 | third-party/esp-mosaico-utils | be151ae047014e79a9c7ae0092dd203844499003 [not-in-lock: git submodule; the components taken from it are listed above] | UNKNOWN (no repository-level licence; its own LICENSES.md says a maintainer must select and add one before publishing for third-party use) | third-party/esp-mosaico-utils/LICENSES.md (read in this tree); no LICENSE file at the root | UNKNOWN: ask the esp-mosaico-utils maintainers at Espressif which licence applies to everything except ESP-Iris; nothing from it except ESP-Iris may be redistributed until answered |
 | third-party/esp-mosaico-utils/ESP-Iris/components/esp_iris | be151ae047014e79a9c7ae0092dd203844499003 [not-in-lock: subtree of the esp-mosaico-utils submodule] | Apache-2.0 | ESP-Iris/components/esp_iris/LICENSE in the submodule (Apache License 2.0 text); third-party/esp-mosaico-utils/LICENSES.md says ESP-Iris is Apache-2.0 | permitted by the licence text (keep the notice with any binary); applies to this subtree only |
 | third-party/esp-mosaico-utils/esp-mosaico-vibe-mode/firmware/vibe-mode/prebuilt/recovery (vibe-mode.bin, bootloader.bin, partition-table.bin, ota_data_initial.bin) | be151ae047014e79a9c7ae0092dd203844499003 [not-in-lock: vendor binaries inside the submodule; not part of our build output] | UNKNOWN (precompiled Vibe Mode firmware; no licence file for the binaries and none at the repository level) | third-party/esp-mosaico-utils/LICENSES.md; no licence file beside the binaries | UNKNOWN: not bundled in Phase 1: the device already holds Vibe Mode at 0x20000 and neither our build nor our packages contain it. Ask Espressif whether vibe-mode.bin may be redistributed before any bootstrap manifest or release ships it |
-| wn10_hiesp | unresolved [not-in-lock: model of esp-sr 2.6.1 (wake word "Hi,ESP"); the model package is not resolved or downloaded yet] | ESPRESSIF MIT (Espressif hardware only) | the esp-sr 2.6.1 repository LICENSE is the only licence text; the model directory model/wakenet_model/wn10_hiesp of the archive holds only _MODEL_INFO_p*/wn10_data_p* (searched again in plan 01-15, no licence file), so whether that LICENSE covers the model data is UNKNOWN. Plan 01-15 stages the model into a local SYSTEM image under .local (written to one board by its owner, never committed or published) | redistribution in a public binary not confirmed; question to Espressif not asked as of 2026-11-24 unless the user reports otherwise; models must not be committed |
-| wn10_mosaico | unresolved [not-in-lock: model of esp-sr 2.6.1 (wake word "Mosaico"); the model package is not resolved or downloaded yet] | ESPRESSIF MIT (Espressif hardware only) | the esp-sr 2.6.1 repository LICENSE is the only licence text; the model directory model/wakenet_model/wn10_mosaico of the archive holds only _MODEL_INFO_p*/wn10_data_p* (searched again in plan 01-15, no licence file), so whether that LICENSE covers the model data is UNKNOWN. Plan 01-15 stages the model into a local SYSTEM image under .local (written to one board by its owner, never committed or published) | redistribution in a public binary not confirmed; question to Espressif not asked as of 2026-11-24 unless the user reports otherwise; models must not be committed |
+| wn10_hiesp | unresolved [not-in-lock: model of esp-sr 2.6.1 (wake word "Hi,ESP"); the model package is not resolved or downloaded yet] | ESPRESSIF MIT (Espressif hardware only) | the esp-sr 2.6.1 repository LICENSE is the only licence text; the model directory model/wakenet_model/wn10_hiesp of the archive holds only _MODEL_INFO_p*/wn10_data_p* (searched again in plan 01-15, no licence file), so whether that LICENSE covers the model data is UNKNOWN. Plan 01-15 stages the model into a local SYSTEM image under .local (written to one board by its owner, never committed or published) | not shipped: no wake model in v1 (push-to-talk, Phase 1 D-03); models must not be committed |
+| wn10_mosaico | unresolved [not-in-lock: model of esp-sr 2.6.1 (wake word "Mosaico"); the model package is not resolved or downloaded yet] | ESPRESSIF MIT (Espressif hardware only) | the esp-sr 2.6.1 repository LICENSE is the only licence text; the model directory model/wakenet_model/wn10_mosaico of the archive holds only _MODEL_INFO_p*/wn10_data_p* (searched again in plan 01-15, no licence file), so whether that LICENSE covers the model data is UNKNOWN. Plan 01-15 stages the model into a local SYSTEM image under .local (written to one board by its owner, never committed or published) | not shipped: no wake model in v1 (push-to-talk, Phase 1 D-03); models must not be committed |
 
-## Question for Espressif (draft, not sent)
+## Question for Espressif (ready to send)
 
-The project owner sends this; nothing in this repository sends it. The status line near the
-top of this file records the date it was asked, or `not asked`. Update that line, and add the
-answer to the rows concerned, when there is one.
+The project owner sends this from their own account; nothing in this repository sends it. It
+names only public files and components, no account, device or network detail. Update the
+status line near the top of this file to `asked YYYY-MM-DD` on the day it is sent and to
+`asked YYYY-MM-DD, replied YYYY-MM-DD` when the answer arrives, and add the answer to the
+rows concerned. A release tag `vX.Y.Z` stays blocked until the second form is on file.
 
-> Subject: Redistribution of ESP-SR wake-word models and the Vibe Mode recovery firmware in a
-> third-party ESP-Mosaico firmware
+> Subject: Licence questions before the first public release of a third-party ESP-Mosaico firmware
 >
-> We are building an open-source voice-assistant firmware for the ESP-Mosaico
-> (ESP32-S31 Vision Combo Kit), based on esp-mosaico-claw, and we plan to publish source and
-> installable `.irisfw` / flash images publicly. Please tell us:
+> We are preparing an open-source voice-assistant firmware for the ESP-Mosaico (ESP32-S31 Vision
+> Combo Kit), forked from esp-mosaico-claw. Before we publish its source and the first installable
+> binary (an `.irisfw` System Update bundle for the Mosaico Ideas Center and a browser-flash image)
+> we want to be sure that redistribution is allowed, because a published binary cannot be taken
+> back. The firmware is push-to-talk and ships no wake-word model. A short answer per number is
+> enough:
 >
-> 1. The ESP-SR 2.6.1 models `wn10_mosaico` and `wn10_hiesp` are under the "ESPRESSIF MIT
->    License" (permission "for use on all ESPRESSIF SYSTEMS products"). May we include the
->    model data in a firmware image that we publish for the ESP-Mosaico, and may users flash
->    it, provided the licence notice travels with it? Is a separate agreement needed?
-> 2. Several Espressif components in the dependency lock are under "Espressif Modified MIT"
->    ("use EXCLUSIVELY with Espressif Systems products"). Is distributing a firmware image
->    that contains them, built for the ESP-Mosaico, within those terms?
-> 3. `LicenseRef-Espressif-Proprietary` appears in the source headers of `esp_extractor`
->    (still linked by the audio player) while its LICENSE file is the Modified MIT text.
->    Which governs? (`esp_hls_stream` had the same conflict and left the build in plan 05-04.)
-> 4. `esp-mosaico-utils` has no repository-level licence (its `LICENSES.md` says a maintainer
->    must choose one). Which licence applies to Vibe Mode (`vibe-mode.bin`), `mosaico-tools`,
->    `esp_mosaico_boot` and `esp_mosaico_app_recovery`, and may a third-party release bundle
->    `vibe-mode.bin` in a bootstrap manifest?
-> 5. May a third-party firmware show the Mosaico boot logo (`components/mosaico_boot_splash`)?
->    (The esp-mosaico-claw UI artwork of `components/mosaic_ui` is no longer in any image,
->    plan 05-04.)
-> 6. Are there rules for listing a third-party firmware in the Mosaico Ideas Center that
->    affect any of the above?
+> 1. Several linked components are under the "ESPRESSIF Modified MIT" or "ESPRESSIF MIT" text
+>    ("use EXCLUSIVELY with Espressif Systems products"): esp_player, esp_audio_codec,
+>    esp_audio_render, esp_asrc, gmf_core, gmf_audio, gmf_io, media_lib_sal, esp_board_manager and
+>    tda-2030/claw_video. Is publishing a firmware image that links them, built for the ESP-Mosaico,
+>    together with our source and their licence files, within those terms? Is a separate agreement
+>    needed?
+> 2. `esp_extractor` 1.0.7 (a dependency of esp_player that stays linked) has a LICENSE file with
+>    the Modified MIT text, but 22 of its source headers say `LicenseRef-Espressif-Proprietary`.
+>    Which one governs, and may we redistribute it in a binary?
+> 3. `esp-mosaico-utils` has no repository-level licence (its `LICENSES.md` says a maintainer must
+>    choose one). Which licence applies to `esp_mosaico_boot` and `esp_mosaico_app_recovery`,
+>    whose headers say Apache-2.0 and which our firmware links, and to the rest of
+>    `mosaico-tools` and `esp-mosaico-vibe-mode` apart from ESP-Iris?
+> 4. May a third-party release bundle the Vibe Mode recovery images (`vibe-mode.bin`,
+>    `bootloader.bin`, `partition-table.bin`, `ota_data_initial.bin` under
+>    `esp-mosaico-vibe-mode/firmware/vibe-mode/prebuilt/recovery`) in a bootstrap manifest that
+>    brings a blank board to a bootable state, and in which version?
+> 5. Our firmware shows the Mosaico mark at boot from
+>    `components/mosaico_boot_splash/assets/mosaic_boot_logo.png`, which sits in the source tree we
+>    publish. May a third-party firmware show it, and under which terms?
+> 6. The 176 PNG and 12 SVG artwork files under `components/mosaic_ui/apps` and the font files
+>    under `components/mosaic_ui/common/fonts` and `apps/settings/scene` came with esp-mosaico-claw
+>    and have no licence statement beyond the font files' own texts. The artwork is in no image of
+>    ours but stays in the published source. May it stay there, or should we remove it?
+> 7. `fatfs_image/system/fonts/NotoSansSC-Regular-sub.ttf` (a Noto Sans SC subset that came with
+>    esp-mosaico-claw; its name table has an Adobe copyright and a Reserved Font Name but no
+>    licence text) is in our SYSTEM image. Where does the subset come from, and is it under the
+>    SIL OFL 1.1? We will ship the OFL text with it if so.
+> 8. We removed `Canon.mp3`, `HAPPY MUSIC - Simon More - Happy Vibes.mp3`, `demo_picture.jpg`,
+>    `self-portrait-with-straw-hat.jpg` and the `flappybird` demo from `fatfs_image/system`
+>    because we found no licence for them. They remain in our git history. Is that acceptable, or
+>    must we rewrite the history before the repository is public?
+> 9. Are there rules for listing a third-party firmware in the Mosaico Ideas Center (naming, use
+>    of the Mosaico name and logo in the listing, review criteria) that affect any of the above?
+>
+> Thank you for your time and for the Mosaico platform.
 
 ## Bundled files that need a decision before a public binary
 
