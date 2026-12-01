@@ -14,7 +14,11 @@ the log counts only for the floor rule. The verdict:
                     (judged only with at least --min-marks marks)
   drift-int_free    the median int_free of the last five soak marks differs from the median of
   drift-int_largest the first five by more than --drift (2048) bytes; the same for the median
-                    largest internal free block (int_largest)
+                    largest internal free block (int_largest). With --warmup-marks N the first
+                    five are counted from mark N: the marks before the load starts carry the
+                    one-time cost of first use (04-20 bench: -3 KB at the first agent screen,
+                    then flat for an hour), which is not a leak. Duration, floor and reboot
+                    still judge every mark.
   floor             the lowest int_free of any MAMEM mark from the first soak mark on is below
                     --floor (20480)
   reboot            a boot banner (ESP-ROM, rst:0x, boot: ESP-IDF, Calling app_main) appears
@@ -29,6 +33,7 @@ Exit codes: 0 PASS, 1 FAIL, 2 the log cannot be read, has no MAMEM line or no so
 MAMEM line is malformed, 3 INCOMPLETE, 64 bad command line.
 
   check_soak.py LOG [--floor 20480] [--drift 2048] [--min-seconds 3600] [--min-marks 10]
+                    [--warmup-marks 0]
                     [--json-out FILE]
 
 Standard library only.
@@ -68,7 +73,7 @@ def scan_log(text, first_soak_line):
     return reboot, heap
 
 
-def judge(text, floor=20480, drift=2048, min_seconds=3600.0, min_marks=10):
+def judge(text, floor=20480, drift=2048, min_seconds=3600.0, min_marks=10, warmup=0):
     """The verdict dict. Raises parse_mem.ParseError for a malformed line and ValueError when
     the log holds no soak mark."""
     fail, rebooted = set(), False
@@ -107,12 +112,12 @@ def judge(text, floor=20480, drift=2048, min_seconds=3600.0, min_marks=10):
     span = (soak_rows[-1]["t_us"] - t_first) / 1e6
 
     drifts = {}
-    enough = len(soak_rows) >= min_marks
+    enough = len(soak_rows) >= min_marks and len(soak_rows) - warmup >= 2 * EDGE
     if enough:
         if span < min_seconds:
             fail.add("duration")
         for field in DRIFT_FIELDS:
-            head = statistics.median(r[field] for r in soak_rows[:EDGE])
+            head = statistics.median(r[field] for r in soak_rows[warmup:warmup + EDGE])
             tail = statistics.median(r[field] for r in soak_rows[-EDGE:])
             drifts[field] = {"first5_median": head, "last5_median": tail, "change": tail - head}
             if abs(tail - head) > drift:
@@ -122,7 +127,7 @@ def judge(text, floor=20480, drift=2048, min_seconds=3600.0, min_marks=10):
     return {"verdict": verdict, "reasons": sorted(fail) + (incomplete if not fail else []),
             "marks": len(soak_rows), "span_s": round(span, 1), "floor_seen": low,
             "floor": floor, "drift_limit": drift, "min_seconds": min_seconds,
-            "drift": drifts}
+            "warmup_marks": warmup, "drift": drifts}
 
 
 EXIT_FOR = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INCOMPLETE": EXIT_INCOMPLETE}
@@ -142,8 +147,12 @@ def main(argv=None):
     ap.add_argument("--drift", type=int, default=2048, help="largest median drift in bytes (2048)")
     ap.add_argument("--min-seconds", type=float, default=3600.0, help="shortest soak (3600)")
     ap.add_argument("--min-marks", type=int, default=10, help="fewest soak marks (10)")
+    ap.add_argument("--warmup-marks", type=int, default=0, metavar="N",
+                    help="leave the first N soak marks out of the drift baseline (0)")
     ap.add_argument("--json-out", metavar="FILE", help="also write the JSON verdict to FILE")
     args = ap.parse_args(argv)
+    if args.warmup_marks < 0:
+        ap.error("--warmup-marks must not be negative")
     try:
         if args.log == "-":
             text = sys.stdin.read()
@@ -154,7 +163,7 @@ def main(argv=None):
         sys.stderr.write("check_soak: cannot read %s: %s\n" % (args.log, exc.strerror))
         return EXIT_BAD
     try:
-        report = judge(text, args.floor, args.drift, args.min_seconds, args.min_marks)
+        report = judge(text, args.floor, args.drift, args.min_seconds, args.min_marks, args.warmup_marks)
     except (parse_mem.ParseError, ValueError) as exc:
         sys.stderr.write("check_soak: %s\n" % exc)
         return EXIT_BAD

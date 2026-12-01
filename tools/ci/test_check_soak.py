@@ -32,12 +32,12 @@ def soak_log(count=70, tail_drop=0, low_at=None, extra="", banner=BANNER):
     return out + extra
 
 
-def judge(text):
+def judge(text, *args):
     with tempfile.TemporaryDirectory() as tmp:
         log, out = os.path.join(tmp, "soak.log"), os.path.join(tmp, "v.json")
         with open(log, "w", encoding="utf-8") as handle:
             handle.write(text)
-        proc = subprocess.run([sys.executable, str(SCRIPT), log, "--json-out", out],
+        proc = subprocess.run([sys.executable, str(SCRIPT), log, "--json-out", out, *args],
                               capture_output=True, text=True, timeout=60)
         report = None
         if os.path.exists(out):
@@ -52,6 +52,27 @@ class SoakCases(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(report["verdict"], "PASS")
         self.assertEqual(report["marks"], 70)
+
+    def test_warmup_step_fails_strict_and_passes_with_warmup_marks(self):
+        # 04-20 bench shape: flat, a one-time 3 KB step at mark 6 (first load), then flat
+        text = BANNER + "".join(mark(i, i, i, int_free=60000 if i < 6 else 57000) for i in range(66))
+        code, _, report = judge(text)
+        self.assertEqual((code, report["reasons"]), (1, ["drift-int_free"]))
+        code, out, report = judge(text, "--warmup-marks", "6")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((report["verdict"], report["warmup_marks"]), ("PASS", 6))
+        self.assertEqual(report["drift"]["int_free"]["change"], 0)
+
+    def test_a_leak_after_the_warmup_still_fails(self):
+        text = BANNER + "".join(mark(i, i, i, int_free=60000 if i < 6 else 57000 - 60 * i) for i in range(66))
+        code, _, report = judge(text, "--warmup-marks", "6")
+        self.assertEqual((code, report["reasons"]), (1, ["drift-int_free"]))
+
+    def test_warmup_leaving_too_few_marks_is_incomplete_and_negative_is_usage(self):
+        code, _, report = judge(soak_log(count=12), "--warmup-marks", "4")
+        self.assertEqual((code, report["verdict"]), (3, "INCOMPLETE"))
+        code, _, _ = judge(soak_log(), "--warmup-marks", "-1")
+        self.assertEqual(code, 64)
 
     def test_last_five_3kb_lower_fails_drift(self):
         code, _, report = judge(soak_log(tail_drop=3072))
