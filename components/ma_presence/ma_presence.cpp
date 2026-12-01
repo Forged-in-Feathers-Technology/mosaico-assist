@@ -295,8 +295,7 @@ static void detect_pass(void)
         if (s_conv != nullptr) {
             heap_caps_free(s_conv);
         }
-        size_t align = 64;
-        (void)esp_cache_get_alignment(MALLOC_CAP_SPIRAM, &align);
+        const size_t align = 128; /* a whole PSRAM cache line on either side, so the msync never cuts a line */
         const size_t sz = (need + align - 1) / align * align;
         s_conv = (uint8_t *)heap_caps_aligned_calloc(align, 1, sz, MALLOC_CAP_SPIRAM);
         s_conv_size = s_conv != nullptr ? sz : 0;
