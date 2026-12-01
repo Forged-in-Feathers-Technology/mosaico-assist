@@ -543,7 +543,7 @@ static void tick(void)
 
 static void log_counters(void)
 {
-    char line[200];
+    char line[256];
     ma_wyoming_format_mawyo(line, sizeof line);
     ESP_LOGI(TAG, "%s", line);
 }
@@ -685,9 +685,10 @@ int ma_wyoming_format_mawyo(char *out, size_t cap)
     return snprintf(out, cap,
                     "MAWYO accepts=%" PRIu32 " refused_peer=%" PRIu32 " refused_full=%" PRIu32 " conns=%" PRIu32
                     " announces=%" PRIu32 " dropped_samples=%" PRIu32 " dropped_announcements=%" PRIu32
-                    " timers=%" PRIu32 " unknown=%" PRIu32,
+                    " timers=%" PRIu32 " unknown=%" PRIu32 " mdns_ok=%d mdns_fails=%" PRIu32,
                     s_cnt.accepts, s_cnt.refused_peer, s_cnt.refused_full, s_cnt.conns, s_cnt.announces,
-                    dropped_samples, dropped_announcements, s_cnt.timers, s_cnt.unknown);
+                    dropped_samples, dropped_announcements, s_cnt.timers, s_cnt.unknown, s_mdns_ever_ok ? 1 : 0,
+                    s_mdns_fails);
 }
 
 size_t ma_wyoming_announce_read(uint32_t id, int16_t *out, size_t samples)
