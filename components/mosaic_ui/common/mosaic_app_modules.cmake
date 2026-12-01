@@ -5,8 +5,10 @@
 # mosaico-assist (plan 05-04, D-01): only the apps named here are built into the
 # module table and the ui_apps image. The face build (CONFIG_MA_FACE_SKIP_VENDOR_UI)
 # never shows the vendor launcher apps, and their artwork has no licence record.
-# Names are the app directory under apps/ ("hub" for the launcher). Default: none.
-set(MA_MOSAIC_UI_APPS "" CACHE STRING
+# Names are the app directory under apps/ ("hub" for the launcher). Default: imu only,
+# the smallest app (26 KB bundle, no image files): `gspc font-link` refuses an empty app
+# list ("requires one or more apps"), so the ui_apps image needs at least one bundle.
+set(MA_MOSAIC_UI_APPS "imu" CACHE STRING
     "mosaic_ui apps (directory names under apps/, or hub) compiled into the module table and ui_apps image")
 
 # Keep only the manifests named in MA_MOSAIC_UI_APPS. Used by every glob of
