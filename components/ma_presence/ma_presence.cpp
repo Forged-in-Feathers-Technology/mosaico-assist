@@ -80,6 +80,12 @@ static bool s_det_loaded;    /* the lazy model load happened in the first run() 
 static ppa_client_handle_t s_ppa;
 static uint8_t *s_conv;
 static size_t s_conv_size;
+/* MAORI (04-20 diagnosis, temporary): which orientation finds a face. The pass cycles the PPA rotation
+ * 0 / 90 / 270 every ORI_SLOT_MS and counts samples and face samples per rotation. Counts only. */
+#define ORI_SLOT_MS 20000u
+static const ppa_srm_rotation_angle_t k_ori[3] = {PPA_SRM_ROTATION_ANGLE_0, PPA_SRM_ROTATION_ANGLE_90,
+                                                   PPA_SRM_ROTATION_ANGLE_270};
+static uint32_t s_ori_n[3], s_ori_faces[3];
 
 /* MADET: the whole detection call, preprocess included. Durations and a count only. */
 static uint32_t s_det_n;
@@ -276,9 +282,11 @@ static void detect_pass(void)
         fail_camera("frame format");
         return;
     }
-    /* rotated by 90 degrees: width and height swap; PPA wants whole-pixel multiples */
-    const uint32_t out_w = (uint32_t)(frame.height * CONV_SCALE) & ~1u;
-    const uint32_t out_h = (uint32_t)(frame.width * CONV_SCALE) & ~1u;
+    const unsigned ori = (unsigned)((now_ms() / ORI_SLOT_MS) % 3u);
+    const bool turned = ori != 0;
+    /* a quarter turn swaps width and height; PPA wants whole-pixel multiples */
+    const uint32_t out_w = (uint32_t)((turned ? frame.height : frame.width) * CONV_SCALE) & ~1u;
+    const uint32_t out_h = (uint32_t)((turned ? frame.width : frame.height) * CONV_SCALE) & ~1u;
     const size_t need = (size_t)out_w * out_h * 3u;
     if (s_ppa == nullptr) {
         ppa_client_config_t pc = {};
@@ -322,7 +330,7 @@ static void detect_pass(void)
     op.out.pic_w = out_w;
     op.out.pic_h = out_h;
     op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
-    op.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
+    op.rotation_angle = k_ori[ori];
     op.scale_x = CONV_SCALE;
     op.scale_y = CONV_SCALE;
     op.mode = PPA_TRANS_MODE_BLOCKING;
@@ -346,6 +354,10 @@ static void detect_pass(void)
     {
         auto &results = s_det->run(img);
         face = !results.empty();
+    }
+    s_ori_n[ori]++;
+    if (face) {
+        s_ori_faces[ori]++;
     }
     const int64_t dt = esp_timer_get_time() - t0;
 
@@ -456,6 +468,8 @@ static void log_periodic(uint32_t now)
     s_det_n = 0;
     s_det_sum_us = 0;
     s_det_max_us = 0;
+    ESP_LOGI(TAG, "MAORI r0=%u/%u r90=%u/%u r270=%u/%u", (unsigned)s_ori_faces[0], (unsigned)s_ori_n[0],
+             (unsigned)s_ori_faces[1], (unsigned)s_ori_n[1], (unsigned)s_ori_faces[2], (unsigned)s_ori_n[2]);
 }
 
 static void presence_task(void *arg)
