@@ -88,14 +88,14 @@ static const char *state_in(const char *v, size_t cap, const char *const *set, s
 int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm,
                         const ma_ha_web_status_t *status, char *out, size_t cap)
 {
-    static const char *const presence_set[] = {"off", "wait", "clear", "occupied", "nocam", "error"};
+    static const char *const presence_set[] = {"off", "wait", "clear", "occupied", "nocam", "error", "ask", "denied"};
     static const char *const satellite_set[] = {"off", "waiting", "added"};
     static const char *const sat_domain[] = {"assist_satellite"};
     if (view == NULL) {
         return emit(NULL, out, cap);
     }
     const char *presence = status == NULL ? "off"
-        : state_in(status->presence_state, sizeof(status->presence_state), presence_set, 6);
+        : state_in(status->presence_state, sizeof(status->presence_state), presence_set, 8);
     const char *satellite = status == NULL ? "off"
         : state_in(status->satellite_state, sizeof(status->satellite_state), satellite_set, 3);
     const char *discovered = "";

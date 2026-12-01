@@ -13,7 +13,7 @@ extern "C" {
 /* What the page shows about presence and the satellite (read-only, GET only). The component that
  * owns them fills it through the provider that ma_ha_web.h registers. Any value outside the closed
  * sets is written as "off" (never echoed); no camera data of any kind is part of it.
- *   presence_state:  off, wait, clear, occupied, nocam, error
+ *   presence_state:  off, wait, clear, occupied, nocam, error, ask, denied
  *   satellite_state: off, waiting, added
  *   satellite_discovered: the assist_satellite entity id the link found, or "" */
 typedef struct {

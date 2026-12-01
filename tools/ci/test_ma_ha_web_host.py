@@ -603,7 +603,7 @@ class StatusFields(HostCase):
         d = self.status("occupied", "added", "assist_satellite.x")
         self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]),
                          ("occupied", "added", "assist_satellite.x"))
-        for p in ("off", "wait", "clear", "occupied", "nocam", "error"):
+        for p in ("off", "wait", "clear", "occupied", "nocam", "error", "ask", "denied"):
             self.assertEqual(self.status(p, "off", "")["presence_state"], p)
         for sat in ("off", "waiting", "added"):
             self.assertEqual(self.status("off", sat, "")["satellite_state"], sat)

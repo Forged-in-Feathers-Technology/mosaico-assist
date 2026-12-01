@@ -221,6 +221,8 @@ export const en = {
   haPresenceStWait: 'Waiting for Home Assistant to turn it on',
   haPresenceStNoCam: 'No camera module found in the left slot.',
   haPresenceStErr: 'Camera could not start. Restart the device.',
+  haPresenceStAsk: 'Waiting for an answer on the device',
+  haPresenceStDenied: 'Turned down on the device. Set presence to Off and back on to ask again.',
   haPresenceModalTitle: 'Turn on presence detection?',
   haPresenceModalBody:
     'The camera will run all the time and look for a face a few times a second. Images are processed on this device and are never stored or sent anywhere. Home Assistant only learns whether the room is occupied. A red dot shows on the screen while the camera runs.',

@@ -116,6 +116,8 @@ const PRESENCE_STATUS_KEYS: Record<HaPresenceState, keyof Dict> = {
   wait: 'haPresenceStWait',
   nocam: 'haPresenceStNoCam',
   error: 'haPresenceStErr',
+  ask: 'haPresenceStAsk',
+  denied: 'haPresenceStDenied',
 };
 
 const PRESENCE_CLEAR_KEYS: Record<number, keyof Dict> = {
