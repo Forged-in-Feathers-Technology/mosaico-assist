@@ -11,6 +11,13 @@
  * Mode rules (D-19, D-20): the device setting is the master. A fresh core is in mode OFF and wants no camera.
  * Mode ON wants the camera. Mode HA wants it only while the remote state is on. A remote change in mode OFF or
  * ON changes nothing. The glue maps the stored `presence_clear_s` (seconds) to cfg.clear_ms (seconds * 1000).
+ *
+ * Consent (D-13, D-14, D-19; closes T-REV-WR05): the camera is wanted only after an on-device Allow. A change of
+ * the mode to ON or HA with no grant for that mode queues CONSENT_ASK and the state is `ask`; the 30 s answer
+ * window runs only while the prompt is reported visible (ma_presence_core_consent_shown). Deny or the timeout
+ * gives `denied` and leaves the camera off until the mode is set to OFF. CONSENT_SAVE with a granted_mode other
+ * than OFF is queued by ma_presence_core_consent(allow) and by nothing else, so no network-side input can
+ * persist a grant. A change between ON and HA forgets the grant and asks again.
  */
 #ifndef MA_PRESENCE_CORE_H
 #define MA_PRESENCE_CORE_H
@@ -50,16 +57,31 @@ typedef enum {
     MA_PRES_ACT_DISCARD_FRAMES, /* drop frames captured before the resume, before the next detection */
     MA_PRES_ACT_PUBLISH,        /* `occupied` is the state to publish; published once per transition */
     MA_PRES_ACT_WAKE,           /* screen wake only: no sound, no text */
-    MA_PRES_ACT_STATE           /* the web state name changed: read ma_presence_core_state_name() */
+    MA_PRES_ACT_STATE,          /* the web state name changed: read ma_presence_core_state_name() */
+    MA_PRES_ACT_CONSENT_ASK,    /* show the on-device prompt */
+    MA_PRES_ACT_CONSENT_CLOSE,  /* take the prompt down */
+    MA_PRES_ACT_CONSENT_SAVE    /* store `granted_mode` (an ma_pres_mode_t); MA_PRES_MODE_OFF = forget the grant */
 } ma_pres_act_kind_t;
 
 typedef struct {
     ma_pres_act_kind_t kind;
-    bool occupied; /* meaningful for MA_PRES_ACT_PUBLISH only */
+    bool occupied;        /* meaningful for MA_PRES_ACT_PUBLISH only */
+    uint8_t granted_mode; /* meaningful for MA_PRES_ACT_CONSENT_SAVE only */
 } ma_pres_act_t;
+
+typedef enum {
+    MA_PRES_CONSENT_NONE = 0, /* no prompt open, nothing granted for the current mode (mode OFF, or not asked yet) */
+    MA_PRES_CONSENT_PENDING,  /* asked, waiting for the on-device answer */
+    MA_PRES_CONSENT_GRANTED,
+    MA_PRES_CONSENT_DENIED    /* Deny or timeout: camera off until the mode is set to OFF */
+} ma_pres_consent_t;
+
+/* The answer window runs while the prompt is visible; a tick at shown + this denies. */
+#define MA_PRES_CONSENT_TIMEOUT_MS 30000u
 
 typedef struct {
     uint32_t samples, faces, paused_ignored, stream_starts, stream_stops, discards, occupied, clear, wakes;
+    uint32_t asks, allows, denies, timeouts;
 } ma_pres_counters_t;
 
 #define MA_PRES_QUEUE_MAX 12
@@ -83,6 +105,10 @@ typedef struct {
     uint32_t last_face;    /* time of the last counted face sample (wake gap reference) */
     uint32_t clear_ref;    /* the clear countdown starts here: last face or the end of a voice turn */
     uint8_t last_state;
+    ma_pres_consent_t consent;
+    ma_pres_mode_t consent_mode; /* the mode a grant is held for (OFF = none); mirrors the stored NVS value */
+    bool prompt_shown;           /* the owner reported the prompt visible */
+    uint32_t prompt_at;          /* when it became visible */
     uint8_t q_head, q_len;
     ma_pres_act_t q[MA_PRES_QUEUE_MAX];
     ma_pres_counters_t k;
@@ -94,7 +120,15 @@ void ma_presence_core_cfg_default(ma_pres_cfg_t *cfg);
 void ma_presence_core_init(ma_presence_core_t *p, const ma_pres_cfg_t *cfg, uint32_t now_ms);
 /* Replaces the configuration; a new clear_ms applies from the last face time (may publish CLEAR at once). */
 void ma_presence_core_set_cfg(ma_presence_core_t *p, const ma_pres_cfg_t *cfg, uint32_t now_ms);
+/* A change of mode may queue CONSENT_ASK / CONSENT_CLOSE / CONSENT_SAVE; the same mode again does nothing. */
 void ma_presence_core_set_mode(ma_presence_core_t *p, ma_pres_mode_t mode, uint32_t now_ms);
+/* Boot only, before the first set_mode: the grant read from storage (ON or HA; anything else means none). */
+void ma_presence_core_restore_consent(ma_presence_core_t *p, ma_pres_mode_t granted_mode);
+/* The owner reports the prompt visible (true) or hidden (false). Visible starts the answer window, hidden stops it. */
+void ma_presence_core_consent_shown(ma_presence_core_t *p, bool shown, uint32_t now_ms);
+/* The on-device answer. Acts only while a prompt is pending and visible. The ONLY input that grants (D-19). */
+void ma_presence_core_consent(ma_presence_core_t *p, bool allow, uint32_t now_ms);
+ma_pres_consent_t ma_presence_core_consent_state(const ma_presence_core_t *p);
 /* The Home Assistant control entity state; honoured only in mode HA. */
 void ma_presence_core_set_remote(ma_presence_core_t *p, bool on, uint32_t now_ms);
 void ma_presence_core_set_camera(ma_presence_core_t *p, ma_pres_cam_t cam, uint32_t now_ms);
@@ -108,13 +142,14 @@ void ma_presence_core_tick(ma_presence_core_t *p, uint32_t now_ms);
 
 size_t ma_presence_core_take_actions(ma_presence_core_t *p, ma_pres_act_t *out, size_t cap);
 
-/* off, wait, clear, occupied, nocam, error (UI-SPEC wire contract). */
+/* off, wait, clear, occupied, nocam, error, ask, denied (UI-SPEC wire contract). */
 const char *ma_presence_core_state_name(const ma_presence_core_t *p);
+/* Mode wants it AND consent is granted. */
 bool ma_presence_core_wants_camera(const ma_presence_core_t *p);
 
 /*
  * `MAPRES boot_s=<n> samples=<n> faces=<n> paused_ignored=<n> stream_starts=<n> stream_stops=<n>
- *  discards=<n> occupied=<n> clear=<n> wakes=<n>` on one line. Counters only. Returns the length, or -1.
+ *  discards=<n> occupied=<n> clear=<n> wakes=<n> asks=<n> allows=<n> denies=<n> timeouts=<n>` on one line. Counters only. Returns the length, or -1.
  */
 int ma_presence_format_mapres(const ma_presence_core_t *p, uint32_t boot_s, char *out, size_t cap);
 
