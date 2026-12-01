@@ -14,6 +14,7 @@ static const char *const k_state_names[] = {"off", "wait", "clear", "occupied", 
 void ma_presence_core_cfg_default(ma_pres_cfg_t *cfg)
 {
     cfg->occupy_ms = 1000;
+    cfg->miss_ms = 5000;
     cfg->clear_ms = 120000;
     cfg->wake_gap_ms = 10000;
     cfg->pause = MA_PRES_PAUSE_STOP;
@@ -216,8 +217,11 @@ void ma_presence_core_sample(ma_presence_core_t *p, bool face, uint32_t now_ms)
     }
     p->k.samples++;
     check_clear(p, now_ms);
-    if (!face) {
+    /* a run ends only when no face was seen for longer than miss_ms */
+    if (p->run_valid && (uint32_t)(now_ms - p->last_face) > p->cfg.miss_ms) {
         reset_run(p);
+    }
+    if (!face) {
         finish(p);
         return;
     }

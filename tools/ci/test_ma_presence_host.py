@@ -73,13 +73,27 @@ class WalkUpAndLeaveTracer(HostCase):
         self.assertEqual(self.run_script(gone + ["tick 141000", "tick 141500", "face 142000 0"])[5:],
                          ["ACT PUBLISH clear", "STATE clear"])
 
-    def test_repeated_samples_publish_nothing_and_a_non_face_sample_restarts_the_run(self):
+    def test_repeated_samples_publish_nothing_and_only_a_long_miss_restarts_the_run(self):
         base = ["mode 0 on"]
-        out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 1900 1", "face 2000 0", "face 2100 1",
-                                      "face 2600 1", "face 3000 1"])
-        self.assertEqual(out, ["ACT START_STREAM", "STATE clear"])  # run restarted at 2100: 3000 is only 900 ms
+        # a gap over miss_ms (5,000) restarts the run at 7000: 7900 is only 900 ms into it
+        out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 1900 1", "face 4000 0", "face 6901 0",
+                                      "face 7000 1", "face 7500 1", "face 7900 1"])
+        self.assertEqual(out, ["ACT START_STREAM", "STATE clear"])
+        out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 1900 1", "face 4000 0", "face 6901 0",
+                                      "face 7000 1", "face 7500 1", "face 8000 1"])
+        # faces 5.1 s earlier: occupied, but no wake (wake_gap 10 s)
+        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "STATE occupied"])
         out = self.run_script(base + ["face 1000 1", "face 1500 1", "face 2000 1", "face 2300 1", "face 5000 1"])
         self.assertEqual(out[2:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])  # once, then nothing more
+
+    def test_glances_with_misses_between_confirm(self):
+        # 04-20 bench: the model fires only while the person looks at the camera; misses inside miss_ms keep the run
+        out = self.run_script(["mode 0 on", "face 1000 1", "face 1300 0", "face 1600 0", "face 2500 0",
+                               "face 3000 1"])
+        self.assertEqual(out[2:], ["ACT PUBLISH occupied", "ACT WAKE", "STATE occupied"])
+        out = self.run_script(["cfg 1000 120000 10000 stop 1000", "mode 0 on", "face 1000 1", "face 2500 0",
+                               "face 3000 1"])
+        self.assertNotIn("ACT PUBLISH occupied", out)  # a shorter miss window ends the run at 2500
 
     def test_the_wake_needs_ten_seconds_without_a_face(self):
         first = ["mode 0 on"] + faces(1000, 2000, 500)

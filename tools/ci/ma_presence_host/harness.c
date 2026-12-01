@@ -1,6 +1,6 @@
 /* Host harness for components/ma_presence/ma_presence_core.c: one command per line on stdin, actions on stdout.
  *   mode <t> <off|on|ha>   remote <t> <0|1>   cam <t> <ok|none|error>   stream <t> <0|1>
- *   face <t> <0|1>   turn <t> <0|1>   tick <t>   cfg <occupy> <clear> <gap> <stop|hold>
+ *   face <t> <0|1>   turn <t> <0|1>   tick <t>   cfg <occupy> <clear> <gap> <stop|hold> [miss]
  *   state   wants   mapres
  * Output: ACT START_STREAM | ACT STOP_STREAM | ACT DISCARD | ACT PUBLISH <occupied|clear> | ACT WAKE |
  *         STATE <name> | MAPRES ... (WANTS <0|1> for the `wants` verb only). */
@@ -36,16 +36,20 @@ int main(void)
     char line[256];
     while (fgets(line, sizeof(line), stdin) != NULL) {
         char verb[32] = "", arg[32] = "";
-        unsigned long t = 0, c = 0, g = 0;
+        unsigned long t = 0, c = 0, g = 0, m = 0;
         char word[32] = "";
         int n = sscanf(line, "%31s", verb);
         if (n != 1) {
             continue;
         }
         if (strcmp(verb, "cfg") == 0) {
-            if (sscanf(line, "%*s %lu %lu %lu %31s", &t, &c, &g, word) != 4) {
+            const int got = sscanf(line, "%*s %lu %lu %lu %31s %lu", &t, &c, &g, word, &m);
+            if (got != 4 && got != 5) {
                 fprintf(stderr, "bad cfg\n");
                 return 2;
+            }
+            if (got == 5) {
+                cfg.miss_ms = (uint32_t)m;
             }
             cfg.occupy_ms = (uint32_t)t;
             cfg.clear_ms = (uint32_t)c;
