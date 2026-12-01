@@ -80,12 +80,20 @@ static bool s_det_loaded;    /* the lazy model load happened in the first run() 
 static ppa_client_handle_t s_ppa;
 static uint8_t *s_conv;
 static size_t s_conv_size;
-/* MAORI (04-20 diagnosis, temporary): which orientation finds a face. The pass cycles the PPA rotation
- * 0 / 90 / 270 every ORI_SLOT_MS and counts samples and face samples per rotation. Counts only. */
-#define ORI_SLOT_MS 20000u
-static const ppa_srm_rotation_angle_t k_ori[3] = {PPA_SRM_ROTATION_ANGLE_0, PPA_SRM_ROTATION_ANGLE_90,
-                                                   PPA_SRM_ROTATION_ANGLE_270};
-static uint32_t s_ori_n[3], s_ori_faces[3];
+/* The camera sits a quarter turn from the screen (the vendor preview rotates 90 too; the 04-20 MAORI test
+ * found faces only at 90). The face model takes 160 x 120 and stretches without keeping the aspect, so the
+ * pass crops a 4:3 landscape block of the rotated picture: block_h becomes the output width, block_w the
+ * output height. A portrait input squashed every face to about 70 % of its height. */
+#define CROP_NUM 3u
+#define CROP_DEN 4u
+
+/* MALUMA: per-window face hits and the average luma of sampled frames (min/avg/max of per-frame means).
+ * Numbers only; no pixels leave the task. */
+#define LUMA_STEP 16u
+static uint32_t s_win_faces;
+static uint32_t s_luma_n;
+static uint64_t s_luma_sum;
+static uint8_t s_luma_min = 255, s_luma_max;
 
 /* MADET: the whole detection call, preprocess included. Durations and a count only. */
 static uint32_t s_det_n;
@@ -282,11 +290,18 @@ static void detect_pass(void)
         fail_camera("frame format");
         return;
     }
-    const unsigned ori = (unsigned)((now_ms() / ORI_SLOT_MS) % 3u);
-    const bool turned = ori != 0;
-    /* a quarter turn swaps width and height; PPA wants whole-pixel multiples */
-    const uint32_t out_w = (uint32_t)((turned ? frame.height : frame.width) * CONV_SCALE) & ~1u;
-    const uint32_t out_h = (uint32_t)((turned ? frame.width : frame.height) * CONV_SCALE) & ~1u;
+    /* 4:3 landscape after the quarter turn: the source block keeps the full height (the output width) and a
+     * centred width of height * 3/4 (the output height), never wider than the frame */
+    uint32_t blk_h = frame.height;
+    uint32_t blk_w = (blk_h * CROP_NUM / CROP_DEN) & ~1u;
+    if (blk_w > frame.width) {
+        blk_w = frame.width & ~1u;
+        blk_h = blk_w * CROP_DEN / CROP_NUM;
+    }
+    const uint32_t blk_x = ((frame.width - blk_w) / 2u) & ~1u;
+    const uint32_t blk_y = (frame.height - blk_h) / 2u;
+    const uint32_t out_w = (uint32_t)(blk_h * CONV_SCALE) & ~1u;
+    const uint32_t out_h = (uint32_t)(blk_w * CONV_SCALE) & ~1u;
     const size_t need = (size_t)out_w * out_h * 3u;
     if (s_ppa == nullptr) {
         ppa_client_config_t pc = {};
@@ -314,14 +329,35 @@ static void detect_pass(void)
         }
     }
     (void)esp_cache_msync((void *)frame.data, frame.size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+    {
+        /* MALUMA: mean of the Y bytes (UYVY: odd offsets) on a coarse grid of the crop */
+        const uint8_t *px = (const uint8_t *)frame.data;
+        uint32_t sum = 0, n = 0;
+        for (uint32_t y = blk_y; y < blk_y + blk_h; y += LUMA_STEP) {
+            const uint8_t *row = px + (size_t)y * bpl;
+            for (uint32_t x = blk_x; x < blk_x + blk_w; x += LUMA_STEP) {
+                sum += row[x * 2u + 1u];
+                n++;
+            }
+        }
+        if (n != 0) {
+            const uint8_t m = (uint8_t)(sum / n);
+            s_luma_sum += m;
+            s_luma_n++;
+            s_luma_min = m < s_luma_min ? m : s_luma_min;
+            s_luma_max = m > s_luma_max ? m : s_luma_max;
+        }
+    }
 
     const int64_t t0 = esp_timer_get_time();
     ppa_srm_oper_config_t op = {};
     op.in.buffer = frame.data;
     op.in.pic_w = bpl / 2u;
     op.in.pic_h = frame.height;
-    op.in.block_w = frame.width;
-    op.in.block_h = frame.height;
+    op.in.block_w = blk_w;
+    op.in.block_h = blk_h;
+    op.in.block_offset_x = blk_x;
+    op.in.block_offset_y = blk_y;
     op.in.srm_cm = PPA_SRM_COLOR_MODE_YUV422_UYVY;
     op.in.yuv_range = PPA_COLOR_RANGE_LIMIT;
     op.in.yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601;
@@ -330,7 +366,7 @@ static void detect_pass(void)
     op.out.pic_w = out_w;
     op.out.pic_h = out_h;
     op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
-    op.rotation_angle = k_ori[ori];
+    op.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
     op.scale_x = CONV_SCALE;
     op.scale_y = CONV_SCALE;
     op.mode = PPA_TRANS_MODE_BLOCKING;
@@ -355,9 +391,8 @@ static void detect_pass(void)
         auto &results = s_det->run(img);
         face = !results.empty();
     }
-    s_ori_n[ori]++;
     if (face) {
-        s_ori_faces[ori]++;
+        s_win_faces++;
     }
     const int64_t dt = esp_timer_get_time() - t0;
 
@@ -468,8 +503,14 @@ static void log_periodic(uint32_t now)
     s_det_n = 0;
     s_det_sum_us = 0;
     s_det_max_us = 0;
-    ESP_LOGI(TAG, "MAORI r0=%u/%u r90=%u/%u r270=%u/%u", (unsigned)s_ori_faces[0], (unsigned)s_ori_n[0],
-             (unsigned)s_ori_faces[1], (unsigned)s_ori_n[1], (unsigned)s_ori_faces[2], (unsigned)s_ori_n[2]);
+    ESP_LOGI(TAG, "MALUMA faces=%u luma_min=%u luma_avg=%u luma_max=%u", (unsigned)s_win_faces,
+             (unsigned)(s_luma_n != 0 ? s_luma_min : 0), (unsigned)(s_luma_n != 0 ? s_luma_sum / s_luma_n : 0),
+             (unsigned)s_luma_max);
+    s_win_faces = 0;
+    s_luma_n = 0;
+    s_luma_sum = 0;
+    s_luma_min = 255;
+    s_luma_max = 0;
 }
 
 static void presence_task(void *arg)
