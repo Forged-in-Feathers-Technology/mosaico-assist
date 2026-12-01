@@ -40,7 +40,7 @@ INCOMPLETE ("log path lost while the camera streamed"); visual and HA results of
 | D6 | Backstop: from Off a presence or touch wake lights the first frame within 150 ms and reaches saved brightness in about 300 ms | user report | none | not measured (no frame timing instrument); user: comes on quickly on the final build |
 | E1 | D-16: Let HA control follows the HA camera switch: off hides the dot, on returns it | user report | P1 | pass: Let HA control follows the switch (wait with the switch off, clear with it on) |
 | E2 | D-19, D-20: Off on the device stops the camera and hides the dot whatever HA says | user report | P1 | pass: device Off with the HA switch on gives state off; the user saw the dot follow |
-| F1 | SC4 network leg: capture of at least 300 s, presence on, no voice turn, a Reset inside it; verdict with the HA flow required | `egress.json` | none | not run: the user's network gives no capture point that sees the device traffic (no port mirror on the ISP side); covered at source level by F2 and by the Phase 3 SC6 capture |
+| F1 | SC4 network leg: capture of at least 300 s, presence on, no voice turn, a Reset inside it; verdict with the HA flow required | `egress.json` | none | not run (override accepted by the user 2026-12-01: the source leg F2 and the Phase 3 SC6 capture stand in): the user's network gives no capture point that sees the device traffic (no port mirror on the ISP side); covered at source level by F2 and by the Phase 3 SC6 capture |
 | F2 | Static source leg of the camera egress check on the head | `check_no_camera_egress.py --source` | not applicable (host) | pass at 6f9bb61 (run before the install, plan 04-20 Task 1) |
 
 ## Results: pause during a voice turn and D-24
@@ -62,3 +62,9 @@ INCOMPLETE ("log path lost while the camera streamed"); visual and HA results of
 | M3 | `pres.pre`, `pres.post`, `pres.stream` marks: the internal RAM and PSRAM cost of presence | `parse_mem.py` | P1 | pass: model load -788 B internal, -584,156 B PSRAM (`mapres.txt`) |
 | M4 | No Bluetooth device appears in a phone scan of the powered device | user report | not applicable (no log) | pass: no Bluetooth device found in a phone scan |
 | M5 | Wi-Fi coexistence unchanged, and the ESP-Iris recovery, OTA and live-log paths still work (install, web chat, log follow) | user report | P1 | pass: installs, web chat and the log follow all worked through the bench |
+
+## Review-fix build re-check (`p4-review`, 7d78675, 2026-12-01)
+
+| id | what | source | Log path | result |
+| --- | --- | --- | --- | --- |
+| V1 | Review fixes CR-01, CR-02, WR-01, WR-02 on the board: presence pauses the stream for a voice turn and restarts it after (`stream_stops=1 stream_starts=2`), the dot is lit with the stream running | log, user report | P1 | pass (user: dot lit) |

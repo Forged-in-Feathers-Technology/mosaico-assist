@@ -33,8 +33,8 @@ none. A row whose log-derived part had no carrying path is recorded INCOMPLETE w
 | B4 | SC3: a chart of 12 numbers | user report, photo | P1 | pass: chart of 12 values shown (`MASCR shown=4`); user: fits |
 | B5 | SC3: a Homie screen with a caption | user report, photo | P1 | pass: Homie screen with caption shown (`MASCR shown=5`); user: fits |
 | B6 | D-25: the small Homie mark is in the title row of every kind, clear of the chip and the title | photos | none | pass by user report (each screen fits); no photo set taken: `iris screenshot` fails while the vendor UI is skipped |
-| B7 | UI-05, D-11: a tap on a screen returns to the face sooner | user report | none | not run: touch on the face was dead until 20c2cde; tap-to-close was not re-tried on an agent screen after the fix |
-| B8 | UI-05, D-12: an AI-button press on a screen returns the face and starts listening at once | user report | none | not run |
+| B7 | UI-05, D-11: a tap on a screen returns to the face sooner | user report | P1 | pass on `p4-review` (7d78675): a tap on a list screen closes it at once (`MATOUCH taps=1 fwd=1`, `MASCR dismissed=1`); user confirmed |
+| B8 | UI-05, D-12: an AI-button press on a screen returns the face and starts listening at once | user report | P1 | pass on `p4-review`: the press closed the screen (`MASCR dismissed=2`) and opened capture 252 ms later (`MALAT capture_open=252`, `MAPRIV presses=1 turns=1`) |
 | C1 | SC3 voice: "show me a shopping list with milk, eggs and bread" shows the list while the answer plays (leg C) | user report | none | pass by user report ("everything worked") |
 | C2 | The agent really calls `screen_show` from a voice request (the voice prompt does not mention screens) | user report, `MASCR` | none | pass by user report |
 | C3 | D-10: a web-chat screen request during an announcement is answered busy | user report | none | pass by user report |
