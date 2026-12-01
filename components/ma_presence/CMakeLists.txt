@@ -8,5 +8,5 @@ idf_component_register(
     SRCS "ma_presence_core.c" "ma_presence.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_common
-    PRIV_REQUIRES mosaico_camera_service ma_memprobe espressif__human_face_detect esp_timer freertos log
+    PRIV_REQUIRES mosaico_camera_service ma_memprobe espressif__human_face_detect esp_timer freertos log esp_driver_ppa esp_mm
 )

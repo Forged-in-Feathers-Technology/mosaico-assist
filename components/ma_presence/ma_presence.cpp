@@ -21,6 +21,8 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "esp_cache.h"
+#include "driver/ppa.h"
 
 #include "ma_memprobe.h"
 #include "ma_presence.h"
@@ -70,6 +72,15 @@ static bool s_fmt_logged;
 static HumanFaceDetect *s_det;
 static bool s_det_loaded;    /* the lazy model load happened in the first run() */
 
+/* The camera module sits sideways on the Mosaico, and the face model does not find a face lying on its side.
+ * Like the BSP ai_model_gallery example, each frame goes through the PPA: UYVY to RGB888 (BGR byte order for
+ * esp-dl), rotated 90 degrees, at half size (the detector shrinks to 160 x 120 anyway). The buffer is task-local
+ * and lives as long as the detector. */
+#define CONV_SCALE 0.5f
+static ppa_client_handle_t s_ppa;
+static uint8_t *s_conv;
+static size_t s_conv_size;
+
 /* MADET: the whole detection call, preprocess included. Durations and a count only. */
 static uint32_t s_det_n;
 static uint64_t s_det_sum_us;
@@ -90,6 +101,15 @@ static void refresh_state(void)
 
 static void delete_detector(void)
 {
+    if (s_ppa != nullptr) {
+        (void)ppa_unregister_client(s_ppa);
+        s_ppa = nullptr;
+    }
+    if (s_conv != nullptr) {
+        heap_caps_free(s_conv);
+        s_conv = nullptr;
+        s_conv_size = 0;
+    }
     if (s_det != nullptr) {
         delete s_det;
         s_det = nullptr;
@@ -223,20 +243,7 @@ static void refresh_camera(bool force)
 
 /* ---------------------------------------------------------------------------------------- detection */
 
-static bool pix_type_of(uint32_t fourcc, dl::image::pix_type_t *out)
-{
-    if (fourcc == V4L2_PIX_FMT_UYVY) {
-        *out = dl::image::DL_IMAGE_PIX_TYPE_UYVY;
-        return true;
-    }
-    if (fourcc == V4L2_PIX_FMT_RGB565) {
-        *out = dl::image::DL_IMAGE_PIX_TYPE_RGB565LE;
-        return true;
-    }
-    return false;
-}
-
-/* One pass: get a frame, run the detector on it in the camera's own format and size, return the frame, and
+/* One pass: get a frame, convert it upright (see s_conv), return the frame, run the detector on the copy, and
  * reduce the result to a boolean. Every path returns the frame before it returns. */
 static void detect_pass(void)
 {
@@ -258,10 +265,9 @@ static void detect_pass(void)
     }
     s_frame_fail = 0;
 
-    dl::image::pix_type_t pt;
-    if (!pix_type_of(frame.pixel_format, &pt) ||
-        (frame.bytes_per_line != 0 && frame.bytes_per_line != frame.width * 2u) || frame.width > UINT16_MAX ||
-        frame.height > UINT16_MAX) {
+    const uint32_t bpl = frame.bytes_per_line != 0 ? frame.bytes_per_line : frame.width * 2u;
+    if (frame.pixel_format != V4L2_PIX_FMT_UYVY || bpl < frame.width * 2u || (bpl % 2u) != 0 ||
+        frame.width > UINT16_MAX || frame.height > UINT16_MAX) {
         (void)mosaico_camera_return_frame(s_cam, &frame);
         if (!s_fmt_logged) {
             s_fmt_logged = true;
@@ -270,21 +276,79 @@ static void detect_pass(void)
         fail_camera("frame format");
         return;
     }
-
-    dl::image::img_t img;
-    img.data = const_cast<void *>(frame.data);
-    img.width = (uint16_t)frame.width;
-    img.height = (uint16_t)frame.height;
-    img.pix_type = pt;
+    /* rotated by 90 degrees: width and height swap; PPA wants whole-pixel multiples */
+    const uint32_t out_w = (uint32_t)(frame.height * CONV_SCALE) & ~1u;
+    const uint32_t out_h = (uint32_t)(frame.width * CONV_SCALE) & ~1u;
+    const size_t need = (size_t)out_w * out_h * 3u;
+    if (s_ppa == nullptr) {
+        ppa_client_config_t pc = {};
+        pc.oper_type = PPA_OPERATION_SRM;
+        pc.max_pending_trans_num = 1;
+        if (ppa_register_client(&pc, &s_ppa) != ESP_OK) {
+            s_ppa = nullptr;
+            (void)mosaico_camera_return_frame(s_cam, &frame);
+            fail_camera("ppa client");
+            return;
+        }
+    }
+    if (s_conv == nullptr || s_conv_size < need) {
+        if (s_conv != nullptr) {
+            heap_caps_free(s_conv);
+        }
+        size_t align = 64;
+        (void)esp_cache_get_alignment(MALLOC_CAP_SPIRAM, &align);
+        const size_t sz = (need + align - 1) / align * align;
+        s_conv = (uint8_t *)heap_caps_aligned_calloc(align, 1, sz, MALLOC_CAP_SPIRAM);
+        s_conv_size = s_conv != nullptr ? sz : 0;
+        if (s_conv == nullptr) {
+            (void)mosaico_camera_return_frame(s_cam, &frame);
+            fail_camera("conversion buffer");
+            return;
+        }
+    }
+    (void)esp_cache_msync((void *)frame.data, frame.size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
 
     const int64_t t0 = esp_timer_get_time();
+    ppa_srm_oper_config_t op = {};
+    op.in.buffer = frame.data;
+    op.in.pic_w = bpl / 2u;
+    op.in.pic_h = frame.height;
+    op.in.block_w = frame.width;
+    op.in.block_h = frame.height;
+    op.in.srm_cm = PPA_SRM_COLOR_MODE_YUV422_UYVY;
+    op.in.yuv_range = PPA_COLOR_RANGE_LIMIT;
+    op.in.yuv_std = PPA_COLOR_CONV_STD_RGB_YUV_BT601;
+    op.out.buffer = s_conv;
+    op.out.buffer_size = s_conv_size;
+    op.out.pic_w = out_w;
+    op.out.pic_h = out_h;
+    op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
+    op.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
+    op.scale_x = CONV_SCALE;
+    op.scale_y = CONV_SCALE;
+    op.mode = PPA_TRANS_MODE_BLOCKING;
+    err = ppa_do_scale_rotate_mirror(s_ppa, &op);
+    (void)mosaico_camera_return_frame(s_cam, &frame); /* the converted copy is all the detector needs */
+    if (err != ESP_OK) {
+        if (++s_frame_fail >= FRAME_FAIL_LIMIT) {
+            fail_camera("ppa convert");
+        }
+        return;
+    }
+    (void)esp_cache_msync(s_conv, s_conv_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+
+    dl::image::img_t img;
+    img.data = s_conv;
+    img.width = (uint16_t)out_w;
+    img.height = (uint16_t)out_h;
+    img.pix_type = dl::image::DL_IMAGE_PIX_TYPE_BGR888;
+
     bool face = false;
     {
         auto &results = s_det->run(img);
         face = !results.empty();
     }
     const int64_t dt = esp_timer_get_time() - t0;
-    (void)mosaico_camera_return_frame(s_cam, &frame);
 
     if (!s_det_loaded) {
         s_det_loaded = true; /* the lazy model load happened inside the first run() */
