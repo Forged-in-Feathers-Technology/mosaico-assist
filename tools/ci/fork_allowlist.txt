@@ -65,7 +65,7 @@ fatfs_image/system/.recovery/music/
 fatfs_image/system/.recovery/photos/
 fatfs_image/system/apps/flappybird/
 components/mosaic_ui/common/mosaic_app_modules.cmake
-components/mosaic_ui/common/mosaic_scene_build.cmake
+components/mosaic_ui/CMakeLists.txt
 
 # Phase 5 release, flasher site, Ideas listing and build profiles
 .github/workflows/release.yml

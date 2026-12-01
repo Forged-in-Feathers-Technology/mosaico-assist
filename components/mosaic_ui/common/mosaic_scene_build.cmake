@@ -127,7 +127,6 @@ function(mosaic_setup_bundle_generation_for_target
         "${root}/hub/app.cmake"
         "${root}/apps/*/app.cmake")
     list(SORT app_manifests)
-    mosaic_filter_app_manifests(app_manifests)
     set(_hub_manifest "${root}/hub/app.cmake")
     if("${_hub_manifest}" IN_LIST app_manifests)
         list(REMOVE_ITEM app_manifests "${_hub_manifest}")

@@ -2,37 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# mosaico-assist (plan 05-04, D-01): only the apps named here are built into the
-# module table and the ui_apps image. The face build (CONFIG_MA_FACE_SKIP_VENDOR_UI)
-# never shows the vendor launcher apps, and their artwork has no licence record.
-# Names are the app directory under apps/ ("hub" for the launcher). Default: imu and env,
-# the two smallest apps (26 KB and 38 KB bundles, no image files): `gspc font-link` refuses
-# an empty app list ("requires one or more apps") and a single app with no duplicated font
-# ("no external or duplicated auto fonts selected"); these two share the DejaVu 16 px ASCII
-# font, so the catalog and the ui_apps image stay valid.
-set(MA_MOSAIC_UI_APPS "imu;env" CACHE STRING
-    "mosaic_ui apps (directory names under apps/, or hub) compiled into the module table and ui_apps image")
-
-# Keep only the manifests named in MA_MOSAIC_UI_APPS. Used by every glob of
-# app.cmake manifests so the module table and the bundle build agree.
-function(mosaic_filter_app_manifests out_var)
-    set(kept)
-    foreach(manifest IN LISTS ${out_var})
-        get_filename_component(_dir "${manifest}" DIRECTORY)
-        get_filename_component(_slug "${_dir}" NAME)
-        if(_slug IN_LIST MA_MOSAIC_UI_APPS)
-            list(APPEND kept "${manifest}")
-        endif()
-    endforeach()
-    set(${out_var} "${kept}" PARENT_SCOPE)
-endfunction()
+# mosaico-assist (plan 05-04, D-01): the ui_apps image carries only the bundles of the
+# apps named here (directory names under apps/, or hub). Default: none. The face build
+# (CONFIG_MA_FACE_SKIP_VENDOR_UI) never starts the vendor launcher UI, and the artwork in
+# those bundles has no licence record. Every app module is still compiled and generated:
+# mosaic_ui.c, mosaic_loader.c, mosaic_demo.c and mosaic_camera.c include the hub, tof and
+# camera headers, so the module table cannot shrink without compiling those files out.
+set(MA_MOSAIC_UI_APPS "" CACHE STRING
+    "mosaic_ui apps (directory names under apps/, or hub) whose bundles are staged into the ui_apps image")
 
 function(mosaic_collect_app_modules root binary_dir)
     file(GLOB app_manifests CONFIGURE_DEPENDS
         "${root}/hub/app.cmake"
         "${root}/apps/*/app.cmake")
     list(SORT app_manifests)
-    mosaic_filter_app_manifests(app_manifests)
     set(_hub_manifest "${root}/hub/app.cmake")
     if("${_hub_manifest}" IN_LIST app_manifests)
         list(REMOVE_ITEM app_manifests "${_hub_manifest}")
@@ -48,6 +31,7 @@ function(mosaic_collect_app_modules root binary_dir)
     set(registry_externs "")
     set(registry_entries "")
     set(package_entries "")
+    set(ship_names)
 
     foreach(manifest IN LISTS app_manifests)
         unset(MOSAIC_APP_NAME)
@@ -106,6 +90,9 @@ function(mosaic_collect_app_modules root binary_dir)
             list(APPEND module_sources "${module_dir}/${extra_source}")
         endforeach()
         list(APPEND bundle_names "${MOSAIC_APP_NAME}")
+        if(module_slug IN_LIST MA_MOSAIC_UI_APPS)
+            list(APPEND ship_names "${MOSAIC_APP_NAME}")
+        endif()
         list(APPEND include_dirs "${module_dir}")
         list(APPEND include_dirs "${gen_include}")
         foreach(extra_include IN LISTS MOSAIC_APP_EXTRA_INCLUDE_DIRS)
@@ -165,6 +152,7 @@ function(mosaic_collect_app_modules root binary_dir)
     set(MOSAIC_APP_MODULE_SOURCES
         "${module_sources};${registry_source}" PARENT_SCOPE)
     set(MOSAIC_APP_BUNDLE_NAMES "${bundle_names}" PARENT_SCOPE)
+    set(MOSAIC_APP_SHIP_NAMES "${ship_names}" PARENT_SCOPE)
     set(MOSAIC_APP_LOGIC_FILES "${logic_files}" PARENT_SCOPE)
     set(MOSAIC_APP_LOGIC_NAMES "${logic_names}" PARENT_SCOPE)
     set(MOSAIC_APP_LOGIC_REL_PATHS "${logic_rel_paths}" PARENT_SCOPE)
