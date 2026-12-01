@@ -60,6 +60,13 @@ components/http_server/frontend_source/src/components/ui/SavePanel.tsx
 components/http_server/frontend_source/src/pages/LlmPage.tsx
 components/http_server/frontend_source/dist/index.html.gz
 
+# Phase 5 release, flasher site, Ideas listing and build profiles
+.github/workflows/release.yml
+tools/release/
+web/
+mosaico-ideas.json
+tools/cmake/profiles/
+
 # Local-only project instructions; kept untracked through .git/info/exclude
 .claude/CLAUDE.md
 
