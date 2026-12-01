@@ -187,6 +187,17 @@ static int extra_verb(const char *verb, char *rest)
                ma_wyo_sat_state_name(MA_WYO_SAT_ADDED));
         return 1;
     }
+    if (strcmp(verb, "mdnsretry") == 0 && rest != NULL) { /* mdnsretry FAILS LAST NOW */
+        const uint32_t fails = (uint32_t)atol(strtok(rest, " "));
+        const int64_t last = atoll(strtok(NULL, " "));
+        const int64_t now = atoll(strtok(NULL, " "));
+        printf("MDNS %s\n", ma_wyo_mdns_retry_due(fails, last, now) ? "due" : "wait");
+        return 1;
+    }
+    if (strcmp(verb, "mdnsdelay") == 0 && rest != NULL) {
+        printf("MDNSDELAY %u\n", (unsigned)ma_wyo_mdns_retry_delay_s((uint32_t)atol(rest)));
+        return 1;
+    }
     if (strcmp(verb, "ingest") == 0 && rest != NULL) {
         flush_audio();
         ingest_verb(rest);

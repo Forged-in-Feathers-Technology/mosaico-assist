@@ -371,6 +371,21 @@ class Peer(HostCase):
     def test_satellite_state_wire_values(self):
         self.assertEqual(self.script("satstate"), ["SAT off waiting added"])
 
+    def test_mdns_retry_schedule_is_5_then_15_then_60_seconds(self):
+        lines = self.script("mdnsretry 1 100 104", "mdnsretry 1 100 105", "mdnsretry 2 100 114",
+                            "mdnsretry 2 100 115", "mdnsretry 3 100 159", "mdnsretry 3 100 160",
+                            "mdnsretry 50 100 159", "mdnsretry 50 100 160")
+        self.assertEqual(lines, ["MDNS wait", "MDNS due", "MDNS wait", "MDNS due", "MDNS wait", "MDNS due",
+                                 "MDNS wait", "MDNS due"])
+
+    def test_mdns_retry_delays_cap_at_60_seconds(self):
+        self.assertEqual(self.script("mdnsdelay 0", "mdnsdelay 1", "mdnsdelay 2", "mdnsdelay 50"),
+                         ["MDNSDELAY 5", "MDNSDELAY 15", "MDNSDELAY 60", "MDNSDELAY 60"])
+
+    def test_mdns_retry_is_due_when_the_clock_went_backwards_or_nothing_failed_yet(self):
+        # now before last = the clock was reset; fails=0 = reset after success / never tried.
+        self.assertEqual(self.script("mdnsretry 2 500 100", "mdnsretry 0 100 100"), ["MDNS due", "MDNS due"])
+
 
 if __name__ == "__main__":
     unittest.main()

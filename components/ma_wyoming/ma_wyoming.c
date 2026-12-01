@@ -426,7 +426,9 @@ static bool wifi_up(void)
     return sta != NULL && esp_netif_get_ip_info(sta, &ip) == ESP_OK && ip.ip.addr != 0;
 }
 
-static bool s_mdns_ready, s_advertised;
+static bool s_mdns_ready, s_advertised, s_mdns_ever_ok;
+static uint32_t s_mdns_fails;
+static int64_t s_mdns_last_try_s;
 static void log_counters(void);
 
 static void mdns_up(void)
@@ -434,6 +436,7 @@ static void mdns_up(void)
     if (s_mdns_ready) {
         return;
     }
+    s_mdns_last_try_s = now_s();
     esp_err_t err = mdns_init();
     if (err == ESP_ERR_INVALID_STATE) {
         err = ESP_OK; /* another component started mDNS first: reuse it */
@@ -445,6 +448,12 @@ static void mdns_up(void)
         err = mdns_instance_name_set(s_name);
     }
     s_mdns_ready = err == ESP_OK;
+    if (s_mdns_ready) {
+        s_mdns_fails = 0; /* D-16: the schedule starts over if mDNS is ever lost and re-tried */
+        s_mdns_ever_ok = true;
+    } else {
+        s_mdns_fails++;
+    }
     ESP_LOGI(TAG, "mdns ready=%d err=%d", s_mdns_ready ? 1 : 0, (int)err);
 }
 
@@ -515,6 +524,12 @@ static void tick(void)
 {
     static int64_t last_refresh = -REFRESH_S, last_log;
     const int64_t t = now_s();
+    if (!s_mdns_ready && ma_wyo_mdns_retry_due(s_mdns_fails, s_mdns_last_try_s, t)) {
+        mdns_up();
+        if (s_mdns_ready) {
+            last_refresh = t - REFRESH_S; /* D-16: advertise now, not at the next refresh */
+        }
+    }
     if (t - last_refresh >= REFRESH_S) {
         last_refresh = t;
         s_wifi_ok = wifi_up();
