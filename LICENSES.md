@@ -4,7 +4,7 @@ This file lists the licence of every component that can end up in a firmware bui
 repository, with the file the statement was read from. It answers one question: what do we
 know, and what do we not know, before anything is published. It is not legal advice.
 
-159 locked components and 23 other items are listed. 13 rows say UNKNOWN (licence not established from a file) and 24 rows are under an ESPRESSIF licence that limits use to Espressif products.
+159 locked components and 23 other items are listed. 12 rows say UNKNOWN (licence not established from a file) and 24 rows are under an ESPRESSIF licence that limits use to Espressif products.
 
 Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 
@@ -206,7 +206,7 @@ named in one row because they are never shipped.
 | --- | --- | --- | --- | --- |
 | Python and npm tool packages (requirements.lock, tools/host/requirements-*.lock, tools/ci/requirements-iris.lock) | - [not-in-lock: build and host tools, hash-locked, never part of a redistributed artifact] | UNKNOWN (not inventoried: the packages are tools that run on the build or developer machine and are not shipped) | none read; the sets and their hashes are in tools/host/PACKAGES.md | UNKNOWN: if any of these ends up inside something we ship (an installer, a container image, the web flasher page), inventory it first |
 | components/http_server/frontend_source/dist/index.html.gz (and frontend_source/public/favicon.ico) | - [not-in-lock: built web UI bundle checked into the esp-claw fork] | UNKNOWN (the app says Apache-2.0 in package.json; the bundle contains JavaScript from the npm dependencies in pnpm-lock.yaml, which are not inventoried) | components/http_server/frontend_source/package.json license field (read); the bundled npm packages and the icon were not inspected | UNKNOWN: inventory the npm packages in pnpm-lock.yaml (the bundle includes them) and the favicon source before a public binary |
-| components/mosaic_ui (176 PNG and 12 SVG artwork files under apps/ and common/assets/) | - [not-in-lock: bundled artwork of the mosaic_ui component] | UNKNOWN (no per-asset notice; components/mosaic_ui/README.md and the repository say nothing about the artwork) | tree search: no licence, credit or provenance file for the images | UNKNOWN: who made the artwork and under which licence? Ask the esp-mosaico-claw maintainers (Espressif) before a public binary ships the ui_apps partition |
+| components/mosaic_ui (ui_apps image: only common-fonts.gspb ships) | - [not-in-lock: the one mosaic_ui file in the ui_apps partition] | Derived from the font files named in the rows below (DejaVu Sans, DejaVu Sans Bold and Noto Sans from components/mosaic_ui/common/fonts; apps/settings/scene/settings_font.ttf when the settings scene is compiled), so it carries their licences: Bitstream Vera/DejaVu and OFL-1.1 | build output of plan 05-04 (p5-04-ship): esp-idf/mosaic_ui/ui_apps holds only common-fonts.gspb (100,160 B) and ui_apps.bin is 100,288 B; components/mosaic_ui/common/font_paths.py names the source fonts; the file itself does not record them | permitted by the font licences (keep the notices with any binary). It stays because the ui_apps partition (0x9e0000) must exist and be valid for the Iris bundle contract, and `gspc font-link` always writes this catalog. The 176 PNG and 12 SVG artwork files of the vendor apps (no licence evidence) are NOT in any image: MA_MOSAIC_UI_APPS is empty, so no app bundle is staged (plan 05-04, D-01). They remain only as source files in the tree; add a row and answer the artwork question before listing an app in MA_MOSAIC_UI_APPS |
 | components/mosaic_ui/apps/settings/scene/settings_font.ttf | - [not-in-lock: bundled font file of the mosaic_ui component] | OFL-1.1 (Noto Sans CJK SC) | font name table read: id 13 says SIL Open Font License 1.1; no OFL.txt sits next to this file | permitted by the licence text, but the OFL text must travel with the font and this directory has no copy: add it before a public binary |
 | components/mosaic_ui/common/fonts/DejaVuSans.ttf and DejaVuSans-Bold.ttf | - [not-in-lock: bundled font files of the mosaic_ui component] | Bitstream Vera licence with DejaVu changes in the public domain | components/mosaic_ui/common/fonts/LICENSE-DejaVu.txt, fonts/README.md, and font name table ids 0, 13, 14 (read) | permitted by the licence text (keep the notice with any binary); the licence forbids selling the fonts by themselves and renaming rules apply to modified versions |
 | components/mosaic_ui/common/fonts/NotoSans-Regular.ttf | - [not-in-lock: bundled font file of the mosaic_ui component] | OFL-1.1 | components/mosaic_ui/common/fonts/OFL.txt, fonts/README.md, and font name table ids 0, 13, 14 (read) | permitted by the licence text (keep the notice with any binary); the OFL text travels with the font |
@@ -254,8 +254,9 @@ answer to the rows concerned, when there is one.
 >    must choose one). Which licence applies to Vibe Mode (`vibe-mode.bin`), `mosaico-tools`,
 >    `esp_mosaico_boot` and `esp_mosaico_app_recovery`, and may a third-party release bundle
 >    `vibe-mode.bin` in a bootstrap manifest?
-> 5. May a third-party firmware show the Mosaico boot logo and ship the esp-mosaico-claw UI
->    artwork (`components/mosaic_ui`, `components/mosaico_boot_splash`)?
+> 5. May a third-party firmware show the Mosaico boot logo (`components/mosaico_boot_splash`)?
+>    (The esp-mosaico-claw UI artwork of `components/mosaic_ui` is no longer in any image,
+>    plan 05-04.)
 > 6. Are there rules for listing a third-party firmware in the Mosaico Ideas Center that
 >    affect any of the above?
 
