@@ -116,8 +116,10 @@ these two cases are outside what it can block:
 
 Do not expose such entities to the dedicated user.
 
-Anyone on your network can open the device web page and change the switches. Keep the device on a
-network you trust.
+Anyone on your network can open the device web page and change the switches. That includes the
+presence setting: someone on your network can turn the camera on. The red dot then shows on the
+screen, and no image leaves the device, but keep the device on a network you trust. A confirmation
+on the device before a remote change turns the camera on is planned for Phase 5.
 
 ## What the agent cannot do
 

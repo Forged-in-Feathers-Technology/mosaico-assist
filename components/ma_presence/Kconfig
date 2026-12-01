@@ -25,4 +25,12 @@ menu "Mosaico presence (plan 04-19)"
             bool "Keep the stream open and pause detection"
     endchoice
 
+    config MA_PRESENCE_BENCH_LUMA
+        bool "Bench only: log a per-minute frame brightness summary (MALUMA)"
+        default n
+        help
+            Logs the min, average and max of the per-frame mean brightness and the face hits once a minute,
+            for camera bench work. Numbers only, but derived from frames, so release builds keep it off
+            (Phase 4 security audit T-04-51).
+
 endmenu
