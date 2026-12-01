@@ -182,7 +182,9 @@ bool ma_voice_post_screen_request(void)
 void ma_voice_post_tap(void)
 {
     in_t in = {.kind = IN_TAP};
-    (void)post(&in, 0);
+    if (!post(&in, 0)) {
+        ESP_LOGW(TAG, "MATOUCH tap dropped: voice queue full");  /* R1 diagnosis; a tap is rare */
+    }
 }
 
 static void slot_release(msg_slot_t *slot);

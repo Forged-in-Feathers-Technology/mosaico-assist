@@ -115,6 +115,11 @@ static volatile int16_t s_evy[8];
 static volatile uint8_t s_evq[8];
 static volatile uint8_t s_evq_w;
 static volatile uint8_t s_evq_r;
+/* MATOUCH counters (R1 diagnosis): touch-downs seen by the observer, events queued, queue full,
+ * taps processed, taps forwarded to the hub, taps not forwarded (by reason) */
+static volatile uint32_t s_tch_downs, s_tch_events, s_tch_evq_full;
+static uint32_t s_tch_taps, s_tch_fwd, s_tch_card, s_tch_chip, s_tch_ignored, s_tch_log_sum;
+static uint8_t s_tch_last_state, s_tch_last_stage;
 
 /* LVGL task only */
 static lv_obj_t *s_eye[2];
@@ -1138,11 +1143,18 @@ static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void
 {
     (void)ctx;
     const bool pressed = (snap != NULL && snap->count > 0);
+    if (pressed && !s_rec.down) {
+        s_tch_downs++;
+    }
     const int16_t x = pressed ? (int16_t)snap->points[0].x : 0;
     const int16_t y = pressed ? (int16_t)snap->points[0].y : 0;
     ma_touch_evt_t e =
         ma_touch_rec_feed_face(&s_rec, pressed, x, y, lv_tick_get(), ma_face_strip_wanted());
+    if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) >= 8) {
+        s_tch_evq_full++;
+    }
     if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) < 8) {
+        s_tch_events++;
         s_evx[s_evq_w & 7] = s_rec.start_x;
         s_evy[s_evq_w & 7] = s_rec.start_y;
         s_evq[s_evq_w & 7] = (uint8_t)e;
@@ -1175,12 +1187,17 @@ static void process_touch(uint32_t now)
             ma_face_strip_show(false, now);
             break;
         case MA_TOUCH_TAP:
+            s_tch_taps++;
+            s_tch_last_state = (uint8_t)s_state;
+            s_tch_last_stage = (uint8_t)s_stage;
             if (ma_face_overlay_card_is_open()) {
+                s_tch_card++;
                 ma_face_overlay_card_set(false, now); /* any tap closes the card and is consumed */
                 break;
             }
             if (s_state != MA_FACE_RINGING && s_stage == MA_FACE_STAGE_ACTIVE &&
                 (!turn_running(s_state) || s_cur.prompt_n) && ma_face_overlay_chip_hit(tx, ty)) {
+                s_tch_chip++;
                 ma_face_strip_show(false, now);
                 ma_face_overlay_card_set(true, now);
                 break;
@@ -1191,8 +1208,11 @@ static void process_touch(uint32_t now)
                 ma_face_screen_shown()) {
                 ma_face_cbs_t c = get_cbs();
                 if (c.on_cancel_tap != NULL) {
+                    s_tch_fwd++;
                     c.on_cancel_tap(c.ctx);
                 }
+            } else {
+                s_tch_ignored++;
             }
             break;
         case MA_TOUCH_NONE:
@@ -1241,6 +1261,14 @@ static void fps_tick(uint32_t now)
             ESP_LOGI(TAG, "MAFPS frames=%u window_ms=%u anim_ms=%u peak_anims=%u",
                      (unsigned)(s_frames - s_win_frames), (unsigned)FPS_WINDOW_MS,
                      (unsigned)s_win_anim_ms, (unsigned)s_win_peak_anims);
+        }
+        const uint32_t sum = s_tch_downs + s_tch_events + s_tch_evq_full + s_tch_taps;
+        if (sum != s_tch_log_sum) { /* only when a touch happened in this window */
+            s_tch_log_sum = sum;
+            ESP_LOGI(TAG, "MATOUCH downs=%u events=%u evq_full=%u taps=%u fwd=%u card=%u chip=%u ignored=%u last_state=%u last_stage=%u",
+                     (unsigned)s_tch_downs, (unsigned)s_tch_events, (unsigned)s_tch_evq_full, (unsigned)s_tch_taps,
+                     (unsigned)s_tch_fwd, (unsigned)s_tch_card, (unsigned)s_tch_chip, (unsigned)s_tch_ignored,
+                     (unsigned)s_tch_last_state, (unsigned)s_tch_last_stage);
         }
         s_win_frames = s_frames;
         s_win_anim_ms = 0;

@@ -60,6 +60,7 @@ typedef struct {
 
 typedef struct {
     uint32_t turn_edges, announces, announce_stops, rings, ring_stops, dropped;
+    uint32_t taps, taps_wake_only; /* R1: taps that reached the hub, and those used only to wake */
     uint32_t questions;   /* started (not in the MASAT line: its format is fixed by plan 04-14) */
 } sat_counters_t;
 
@@ -665,12 +666,16 @@ void ma_voice_sat_input(bool press, uint32_t now)
         return;
     }
     s_any = true;
+    if (!press) {
+        s_c.taps++;
+    }
     if (press) {
         ma_screen_power_press(&s_pwr, now);  /* wakes, never consumed: it still acts */
         if (ma_face_card_open()) {
             ma_face_close_card();            /* the card closes first, then the press acts as on the face */
         }
     } else if (ma_screen_power_touch(&s_pwr, now)) {
+        s_c.taps_wake_only++;
         apply_stage();                       /* the first touch of a sleeping screen only wakes it */
         return;
     }
@@ -762,9 +767,10 @@ static void log_masat(uint32_t now)
     }
     s_log_ms = now;
     s_any = false;
-    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu stage=%s",
+    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu taps=%lu taps_wake_only=%lu arb=%d stage=%s",
              (unsigned long)s_c.turn_edges, (unsigned long)s_c.announces, (unsigned long)s_c.announce_stops,
              (unsigned long)s_c.rings, (unsigned long)s_c.ring_stops, (unsigned long)s_c.dropped,
+             (unsigned long)s_c.taps, (unsigned long)s_c.taps_wake_only, (int)ma_arb_level(&s_arb),
              stage_name(ma_screen_power_stage(&s_pwr)));
 }
 
