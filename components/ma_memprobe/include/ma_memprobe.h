@@ -35,6 +35,14 @@ void ma_mem_mark(const char *label);
  */
 void ma_mem_replay(void);
 
+/**
+ * Start the soak marks: one ma_mem_mark("soak.<n>") every CONFIG_MA_SOAK_PERIOD_S seconds
+ * (n counts from 0 in this boot) from an esp_timer callback that allocates nothing. Does
+ * nothing when CONFIG_MA_SOAK_MARKS is off, and on every call after the first. Call it once
+ * from main.c after boot. tools/ci/check_soak.py judges the log.
+ */
+void ma_mem_soak_start(void);
+
 #ifdef __cplusplus
 }
 #endif

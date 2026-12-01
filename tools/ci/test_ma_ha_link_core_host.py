@@ -21,6 +21,18 @@ CJSON = HERE / "ma_host" / "cjson"
 HARNESS = HERE / "ma_ha_link_core_host" / "harness.c"
 PROTO = ROOT / "components" / "ma_ha_proto"
 LINK = ROOT / "components" / "ma_ha_link"
+ENT_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-subscribe-entities.jsonl"
+# HA's live answer to the satellite template at the 04-16 bench (satellite adopted): [[entity:1]] is the
+# found satellite id (36 characters, as SAT_ID). Its event lists no listeners: HA never renders it again.
+LIVE_TMPL_FIXTURE = ROOT / "spikes" / "05-wyoming" / "fixtures" / "ha-render-template-live.jsonl"
+GUARD = ROOT / "spikes" / "common" / "ha_guard.py"
+QUESTION = "input_text.mosaico_question"
+ANSWER = "input_text.mosaico_answer"
+LAMP = "input_boolean.mosaico_test_lamp"
+OCC = "input_boolean.mosaico_occupied"
+CAMERA = "switch.camera"
+SAT_NAME = "Mosaico Assist 9DA4"
+SAT_ID = "assist_satellite.mosaico_assist_9da4"
 SOURCES = [LINK / "ma_ha_link_core.c", PROTO / "ma_ha_msg.c", PROTO / "ma_ha_util.c"]
 
 
@@ -533,6 +545,350 @@ class Reconnect(HostCase):
         self.assertEqual(rows[5], "close\tstatus:HA_DOWN")      # nothing finished within 20 s
         self.assertEqual(self.info(rows[6])["phase"], "idle")
         self.assertTrue(rows[7].startswith("open\tat="), rows[7])
+
+
+def entity_event(sub, **changes):
+    """A subscribe_entities change event in the live shape: {entity: {"+": {"s": state}}}."""
+    return json.dumps({"id": sub, "type": "event", "event": {"c": {k.replace("__", "."): {"+": {"s": v, "c": "x"}}
+                                                                      for k, v in changes.items()}}})
+
+
+def snapshot_event(sub, states):
+    return json.dumps({"id": sub, "type": "event", "event": {"a": {k: {"a": {}, "c": "x", "lc": 0, "s": v}
+                                                                      for k, v in states.items()}}})
+
+
+def template_event(sub, result):
+    return json.dumps({"id": sub, "type": "event", "event": {"result": result, "listeners": {"all": False}}})
+
+
+def live_template_replies(sub, result):
+    """HA's two live answers to the satellite template (result, then the event), compact as HA writes
+    them, with the id of this subscription and `result` in place of the found satellite."""
+    out = []
+    for line in LIVE_TMPL_FIXTURE.read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        if rec["kind"] != "recv":
+            continue
+        msg = rec["msg"]
+        msg["id"] = sub
+        out.append(json.dumps(msg, separators=(",", ":")).replace("[[entity:1]]", result))
+    return out
+
+
+def header_ms(name):
+    """A millisecond constant of ma_ha_link_core.h, so the test follows the header."""
+    text = (LINK / "include" / "ma_ha_link_core.h").read_text(encoding="utf-8")
+    found = re.search(r"#define %s\s+(\d+)u?" % name, text)
+    if found is None:
+        raise AssertionError("%s not in ma_ha_link_core.h" % name)
+    return int(found.group(1))
+
+
+def error_result(ident):
+    return json.dumps({"id": ident, "type": "result", "success": False,
+                       "error": {"code": "template_error", "message": "x"}})
+
+
+def guard_template(name):
+    import importlib.util
+    import sys
+    sys.path.insert(0, str(GUARD.parent))
+    try:
+        spec = importlib.util.spec_from_file_location("ha_guard_for_link_test", GUARD)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(GUARD.parent))
+    return module.satellite_template(name)
+
+
+def sends(row, kind):
+    """The JSON of every `SEND <kind> <json>` token of a row."""
+    return [json.loads(t.split(" ", 2)[2]) for t in fields(row) if t.startswith("SEND %s " % kind)]
+
+
+class EntityCase(HostCase):
+    """A live harness brought UP with the entity features set before the connect."""
+
+    def up(self, setup=(), t0=0):
+        send = self.live()
+        send("init 7 %d" % t0)
+        send("cfg %d 1 p1" % t0)
+        for line in setup:
+            send(line)
+        send("wifi %d 1" % t0)
+        row = self.connect(send, t0 + 10)
+        return send, row
+
+    def connect(self, send, t):
+        """Open, auth and the pipeline list: returns the UP row (UP at t + 30)."""
+        send("open %d" % t)
+        send("text %d %s" % (t + 10, AUTH_REQUIRED))
+        listed = re.fullmatch(r"send:list:(\d+)", send("text %d %s" % (t + 20, AUTH_OK)))
+        self.assertIsNotNone(listed)
+        self.t_up = t + 30
+        return send("text %d %s" % (t + 30, list_result(int(listed.group(1)))))
+
+    def reconnect(self, send, t, base=1000):
+        send("closed %d" % t)
+        at = self.delay_to_open(send, t, base)
+        return self.connect(send, at)
+
+
+class QuestionBridge(EntityCase):
+    def test_after_up_the_link_subscribes_to_the_question_helper_only(self):
+        send, row = self.up(["entities 1 - -"])
+        self.assertEqual(fields(row)[:2], ["status:UP", "send:agents:2"])
+        self.assertEqual(sends(row, "SUBSCRIBE_ENTITIES"),
+                         [{"id": 3, "type": "subscribe_entities", "entity_ids": [QUESTION]}])
+        self.assertEqual(len(fields(row)), 3)   # no template, no occupancy
+
+    def test_without_set_entities_nothing_extra_is_sent(self):
+        send, row = self.up()
+        self.assertEqual(row, UP_ROW)
+
+    def test_the_snapshot_never_asks_a_question_and_a_change_asks_exactly_once(self):
+        send, _ = self.up(["entities 1 - -"])
+        self.assertEqual(send("text 60 " + ok_result(3)), "none")
+        self.assertEqual(send("text 61 " + snapshot_event(3, {QUESTION: "left over from before"})), "none")
+        self.assertEqual(send("text 62 " + entity_event(3, **{"input_text__mosaico_question": "Porch light on?"})),
+                         "OUT ENTITY question Porch light on?")
+        self.assertEqual(send("text 63 " + entity_event(3, **{"input_text__mosaico_question": "Porch light on?"})),
+                         "none")
+        self.assertEqual(send("text 64 " + entity_event(3, **{"input_text__mosaico_question": ""})), "none")
+        self.assertEqual(send("text 65 " + entity_event(3, **{"input_text__mosaico_question": "Porch light on?"})),
+                         "OUT ENTITY question Porch light on?")   # cleared, so the same text is new again
+        self.assertEqual(self.info(send("info"))["questions"], "2")
+
+    def test_the_live_fixture_flow_drives_the_core(self):
+        send, _ = self.up(["entities 1 - -"])
+        rows = []
+        for line in ENT_FIXTURE.read_text(encoding="utf-8").splitlines():
+            rec = json.loads(line)
+            if rec["kind"] != "recv":
+                continue
+            text = json.dumps(rec["msg"]).replace("[[entity:1]]", QUESTION).replace("[[entity:2]]", ANSWER)
+            msg = json.loads(text)
+            msg["id"] = 3
+            rows.append(send("text %d %s" % (60 + len(rows), json.dumps(msg))))
+        # result, snapshot, lamp on, lamp off (no control set: nothing), question text, cleared
+        self.assertEqual(rows, ["none", "none", "none", "none", "OUT ENTITY question [[redacted:10]]", "none"])
+
+    def test_unknown_and_unavailable_are_not_questions(self):
+        send, _ = self.up(["entities 1 - -"])
+        send("text 60 " + snapshot_event(3, {QUESTION: "unknown"}))
+        for state in ("unavailable", "unknown", ""):
+            self.assertEqual(send("text 61 " + entity_event(3, **{"input_text__mosaico_question": state})), "none")
+
+    def test_a_reconnect_resubscribes_and_its_snapshot_asks_nothing(self):
+        send, _ = self.up(["entities 1 - -"])
+        send("text 60 " + entity_event(3, **{"input_text__mosaico_question": "first"}))
+        row = self.reconnect(send, 100)
+        sub = sends(row, "SUBSCRIBE_ENTITIES")[0]
+        self.assertGreater(sub["id"], 3)
+        self.assertEqual(send("text 5000 " + snapshot_event(sub["id"], {QUESTION: "first"})), "none")
+        self.assertEqual(send("text 5001 " + entity_event(sub["id"], **{"input_text__mosaico_question": "second"})),
+                         "OUT ENTITY question second")
+
+    def test_an_answer_writes_the_answer_helper(self):
+        send, _ = self.up(["entities 1 - -"])
+        row = send("answer 70 yes")
+        self.assertEqual(row, 'SEND ANSWER {"id":4,"type":"call_service","domain":"input_text",'
+                              '"service":"set_value","target":{"entity_id":"%s"},"service_data":{"value":"yes"}}'
+                         % ANSWER)
+        self.assertEqual(send("text 71 " + ok_result(4)), "none")   # consumed, never delivered
+        empty = send("answer 72 ")
+        self.assertEqual(json.loads(empty.split(" ", 2)[2])["service_data"], {"value": ""})
+
+    def test_a_long_answer_is_cut_before_the_character_that_crosses_byte_255(self):
+        send, _ = self.up(["entities 1 - -"])
+        text = "a" * 254 + "é" + "b" * 44
+        value = json.loads(send("answer 70 " + text).split(" ", 2)[2])["service_data"]["value"]
+        self.assertEqual(value, "a" * 254)
+
+    def test_an_answer_with_the_link_down_sends_nothing(self):
+        send = self.live()
+        send("init 7 0")
+        self.assertEqual(send("answer 5 yes"), "none")
+
+    def test_a_failed_answer_is_counted_and_not_delivered(self):
+        send, _ = self.up(["entities 1 - -"])
+        send("answer 70 yes")
+        self.assertEqual(send("text 71 " + error_result(4)), "none")
+        self.assertEqual(self.info(send("info"))["helper_errors"], "1")
+
+
+class SatelliteDiscovery(EntityCase):
+    def test_the_template_is_sent_after_up_with_the_device_name(self):
+        send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+        sent = sends(row, "RENDER_TEMPLATE")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["template"], guard_template(SAT_NAME))
+        self.assertEqual(fields(row)[:2], ["status:UP", "send:agents:2"])
+
+    def test_a_name_outside_the_rule_sends_no_template(self):
+        send, row = self.up(["satellite 1 bad;name -"])
+        self.assertEqual(row, UP_ROW)
+
+    def test_a_found_id_is_reported_and_both_conversation_kinds_carry_it(self):
+        send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+        sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+        self.assertEqual(send("text 60 " + ok_result(sub)), "none")
+        self.assertEqual(send("text 61 " + template_event(sub, SAT_ID)), "OUT SATELLITE " + SAT_ID)
+        conv = sent_json(send("cmd conv hello"))
+        self.assertEqual(conv["satellite_id"], SAT_ID)
+        to = sent_json(send("cmd convto agent.x - hello"))
+        self.assertEqual(to["satellite_id"], SAT_ID)
+        self.assertEqual(self.info(send("info"))["sat"], SAT_ID)
+
+    def test_nothing_found_keeps_the_manual_id_or_none(self):
+        for manual, expect in (("-", "-"), ("assist_satellite.kitchen", "assist_satellite.kitchen")):
+            for result in ("", "%s,assist_satellite.other" % SAT_ID, "light.x", "assist_satellite.", " "):
+                with self.subTest(manual=manual, result=result):
+                    send, row = self.up(["satellite 1 %s %s" % (SAT_NAME, manual)])
+                    sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+                    self.assertEqual(send("text 61 " + template_event(sub, result)), "OUT SATELLITE -")
+                    self.assertEqual(self.info(send("info"))["sat"], expect)
+
+    def test_the_manual_id_is_used_when_there_is_no_discovery(self):
+        send, row = self.up(["satellite 1 - assist_satellite.kitchen"])
+        self.assertEqual(row, UP_ROW)
+        self.assertEqual(sent_json(send("cmd conv hello"))["satellite_id"], "assist_satellite.kitchen")
+        self.assertEqual(sent_json(send("cmd convto agent.x - hello"))["satellite_id"], "assist_satellite.kitchen")
+
+    def test_a_manual_id_that_is_not_a_satellite_is_ignored_and_no_id_omits_the_key(self):
+        send, row = self.up(["satellite 1 - light.kitchen"])
+        self.assertNotIn("satellite_id", sent_json(send("cmd conv hello")))
+
+    def test_a_later_event_updates_the_id_without_a_reconnect(self):
+        send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+        sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+        send("text 60 " + template_event(sub, ""))
+        self.assertNotIn("satellite_id", sent_json(send("cmd conv hello")))
+        self.assertEqual(send("text 61 " + template_event(sub, SAT_ID)), "OUT SATELLITE " + SAT_ID)
+        self.assertEqual(sent_json(send("cmd conv hello"))["satellite_id"], SAT_ID)
+        self.assertEqual(self.info(send("info"))["phase"], "up")
+
+    def test_a_template_error_is_counted_and_the_manual_id_stays(self):
+        send, row = self.up(["satellite 1 %s assist_satellite.kitchen" % SAT_NAME])
+        sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+        send("text 60 " + error_result(sub))
+        info = self.info(send("info"))
+        self.assertEqual((info["template_errors"], info["sat"]), ("1", "assist_satellite.kitchen"))
+        send2, row2 = self.up(["satellite 1 %s assist_satellite.kitchen" % SAT_NAME])
+        sub2 = sends(row2, "RENDER_TEMPLATE")[0]["id"]
+        send2("text 60 " + json.dumps({"id": sub2, "type": "event", "event": {"error": "boom", "level": "ERROR"}}))
+        self.assertEqual(self.info(send2("info"))["template_errors"], "1")
+
+    def test_a_render_that_found_nothing_or_never_came_is_asked_again_after_the_retry_time(self):
+        retry = header_ms("MA_LINK_SAT_RETRY_MS")
+        for case in ("empty", "lost"):
+            with self.subTest(case=case):
+                send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+                sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+                result, empty = live_template_replies(sub, "")
+                self.assertEqual(send("text 60 " + result), "none")
+                if case == "empty":   # rendered before the satellite existed in HA
+                    self.assertEqual(send("text 61 " + empty), "OUT SATELLITE -")
+                # case "lost": the event never reached the core (dropped on the way)
+                self.assertEqual(send("tick %d" % (self.t_up + retry - 1)), "none")
+                row = send("tick %d" % (self.t_up + retry))
+                self.assertEqual(sends(row, "UNSUBSCRIBE_ENTITIES")[0]["subscription"], sub)
+                again = sends(row, "RENDER_TEMPLATE")
+                self.assertEqual(len(again), 1)
+                self.assertEqual(again[0]["template"], guard_template(SAT_NAME))
+                result2, found = live_template_replies(again[0]["id"], SAT_ID)
+                t = self.t_up + retry + 10
+                self.assertEqual(send("text %d %s" % (t, result2)), "none")
+                self.assertEqual(send("text %d %s" % (t + 1, found)), "OUT SATELLITE " + SAT_ID)
+                self.assertEqual(self.info(send("info"))["sat"], SAT_ID)
+
+    def test_a_found_satellite_is_not_asked_again(self):
+        retry = header_ms("MA_LINK_SAT_RETRY_MS")
+        send, row = self.up(["satellite 1 %s -" % SAT_NAME])
+        sub = sends(row, "RENDER_TEMPLATE")[0]["id"]
+        result, found = live_template_replies(sub, SAT_ID)
+        self.assertEqual(send("text 60 " + result), "none")
+        self.assertEqual(send("text 61 " + found), "OUT SATELLITE " + SAT_ID)
+        for t in (retry, 2 * retry, 10 * retry):
+            self.assertEqual(send("tick %d" % (self.t_up + t)), "none")
+
+
+class OccupancyAndControl(EntityCase):
+    def test_occupancy_changes_send_while_up_and_a_repeat_sends_nothing(self):
+        send, _ = self.up(["entities 1 - %s" % OCC])
+        row = send("occupancy 70 1")
+        self.assertEqual(sends(row, "OCCUPANCY"),
+                         [{"id": 4, "type": "call_service", "domain": "input_boolean", "service": "turn_on",
+                           "target": {"entity_id": OCC}}])
+        self.assertEqual(send("occupancy 71 1"), "none")
+        self.assertEqual(sends(send("occupancy 72 0"), "OCCUPANCY")[0]["service"], "turn_off")
+
+    def test_only_the_latest_state_set_while_down_is_sent_once_on_the_next_up(self):
+        send = self.live()
+        send("init 7 0")
+        send("cfg 0 1 p1")
+        send("entities 1 - %s" % OCC)
+        for t, v in ((2, 1), (3, 0), (4, 1)):
+            self.assertNotIn("SEND", send("occupancy %d %d" % (t, v)))
+        send("wifi 5 1")
+        row = self.connect(send, 15)
+        sent = sends(row, "OCCUPANCY")
+        self.assertEqual([m["service"] for m in sent], ["turn_on"])
+
+    def test_every_reconnect_resends_the_current_state_once(self):
+        send, row = self.up(["entities 1 - %s" % OCC, "occupancy 2 1"])
+        self.assertEqual([m["service"] for m in sends(row, "OCCUPANCY")], ["turn_on"])
+        row2 = self.reconnect(send, 100)
+        self.assertEqual([m["service"] for m in sends(row2, "OCCUPANCY")], ["turn_on"])
+        send("occupancy 9000 0")
+        row3 = self.reconnect(send, 9100, base=2000)   # the second quick drop backs off 2 s
+        self.assertEqual([m["service"] for m in sends(row3, "OCCUPANCY")], ["turn_off"])
+
+    def test_with_no_occupancy_entity_nothing_is_sent(self):
+        send, row = self.up(["entities 1 - -", "occupancy 2 1"])
+        self.assertEqual(len(fields(row)), 3)
+        self.assertEqual(send("occupancy 70 0"), "none")
+
+    def test_an_occupancy_error_is_counted_and_the_entity_id_is_not_printed(self):
+        send, _ = self.up(["entities 1 - %s" % OCC])
+        send("occupancy 70 1")
+        row = send("text 71 " + error_result(4))
+        info = send("info")
+        self.assertEqual(row, "none")
+        self.assertEqual(self.info(info)["helper_errors"], "1")
+        self.assertNotIn(OCC, row + info)
+
+    def test_the_camera_switch_state_comes_from_the_snapshot_and_every_change(self):
+        send, row = self.up(["entities 1 %s -" % CAMERA])
+        self.assertEqual(sends(row, "SUBSCRIBE_ENTITIES")[0]["entity_ids"], [QUESTION, CAMERA])
+        self.assertEqual(send("text 60 " + snapshot_event(3, {QUESTION: "unknown", CAMERA: "off"})),
+                         "OUT ENTITY control off")
+        self.assertEqual(send("text 61 " + entity_event(3, switch__camera="on")), "OUT ENTITY control on")
+        self.assertEqual(send("text 62 " + entity_event(3, switch__camera="unavailable")),
+                         "OUT ENTITY control unavailable")
+
+    def test_changing_the_entities_resubscribes_without_a_reconnect(self):
+        send, _ = self.up(["entities 1 - -"])
+        row = send("entities 70 %s -" % CAMERA)
+        parts = fields(row)
+        self.assertEqual(len(parts), 2, row)
+        self.assertEqual(sends(row, "UNSUBSCRIBE_ENTITIES"),
+                         [{"id": 4, "type": "unsubscribe_events", "subscription": 3}])
+        self.assertEqual(sends(row, "SUBSCRIBE_ENTITIES"),
+                         [{"id": 5, "type": "subscribe_entities", "entity_ids": [QUESTION, CAMERA]}])
+        self.assertTrue(parts[0].startswith("SEND UNSUBSCRIBE_ENTITIES"))
+        self.assertNotIn("close", row)
+        self.assertEqual(self.info(send("info"))["phase"], "up")
+        send("text 71 " + ok_result(4))   # the unsubscribe answer is consumed
+        self.assertEqual(send("text 72 " + snapshot_event(5, {CAMERA: "on"})), "OUT ENTITY control on")
+        self.assertEqual(send("text 73 " + entity_event(3, switch__camera="off")), "none")   # the old one is gone
+        self.assertEqual(self.info(send("info"))["dropped"], "1")
+
+    def test_setting_the_same_entities_again_changes_nothing(self):
+        send, _ = self.up(["entities 1 %s %s" % (CAMERA, OCC)])
+        self.assertEqual(send("entities 70 %s %s" % (CAMERA, OCC)), "none")
 
 
 if __name__ == "__main__":

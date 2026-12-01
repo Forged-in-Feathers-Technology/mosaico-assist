@@ -1,0 +1,3 @@
+{"kind": "send", "msg": {"id": 3, "template": "[[redacted:256]]", "timeout": 5, "type": "render_template"}, "seq": 0, "t": 0}
+{"kind": "recv", "msg": {"id": 3, "result": null, "success": true, "type": "result"}, "seq": 1, "t": 0}
+{"kind": "recv", "msg": {"event": {"listeners": {"all": false, "domains": [], "entities": [], "time": false}, "result": ""}, "id": 3, "type": "event"}, "seq": 2, "t": 0}

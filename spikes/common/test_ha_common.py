@@ -654,7 +654,7 @@ class WebSocketCases(GuardCase):
     def test_every_other_type_is_refused(self):
         types = [
             "call_service", "execute_script", "fire_event", "subscribe_events", "subscribe_trigger",
-            "unsubscribe_events", "get_states", "get_services", "render_template",
+            "unsubscribe_events", "get_states", "get_services", "subscribe_entity", "subscribe_events_x",
             "auth/long_lived_access_token", "auth/sign_path", "auth/delete_long_lived_access_token",
             "config/entity_registry/update", "config/entity_registry/remove",
             "config/device_registry/update", "config/area_registry/delete",
@@ -694,6 +694,43 @@ class WebSocketCases(GuardCase):
         self.ws_refused("bad-id", self.msg("assist_pipeline/pipeline/get", pipeline_id="../x"))
         self.ws_refused("bad-id", self.msg("assist_pipeline/pipeline/get", pipeline_id=None))
         self.ws_refused("missing-pipeline-id", self.msg("assist_pipeline/pipeline/get"))
+
+    def test_subscribe_entities_allows_only_the_three_named_entities(self):
+        q, a = ha_guard.PROBE_ENTITIES
+        for ids in ([HELPER_ENTITY], [q], [HELPER_ENTITY, q, a], [a, q]):
+            self.assertEqual(self.ws(self.msg("subscribe_entities", entity_ids=ids), NoGate()), "read")
+        self.ws_refused("subscribe-empty", self.msg("subscribe_entities", entity_ids=[]))
+        for bad in ([ent("input_boolean", "someone_elses")], [HELPER_ENTITY, ent("light", "kitchen")],
+                    [q + " "], [q.upper()], [None], [1], [ent("input_text", "mosaico_other")]):
+            self.ws_refused("subscribe-entity-not-allowed", self.msg("subscribe_entities", entity_ids=bad))
+        self.ws_refused("bad-args-type", self.msg("subscribe_entities", entity_ids=q))
+        self.ws_refused("bad-args-type", self.msg("subscribe_entities", entity_ids={q: 1}))
+        self.ws_refused("missing-entity-ids", self.msg("subscribe_entities"))
+        self.ws_refused("extra-args", self.msg("subscribe_entities", entity_ids=[q], include_entities=True))
+
+    def satellite_template(self, name="Mosaico Assist"):
+        return ha_guard.SATELLITE_TEMPLATE.replace("__NAME__", name)
+
+    def test_render_template_allows_only_the_fixed_template_with_a_valid_name(self):
+        for name in ("Mosaico Assist", "a", "x" * 32, "Sat_1-b"):
+            self.assertEqual(self.ws(self.msg("render_template", template=self.satellite_template(name)),
+                                     NoGate()), "read")
+        self.assertEqual(self.ws(self.msg("render_template", template=self.satellite_template(), timeout=5)),
+                         "read")
+        for bad in ("", "{{ states | count }}", self.satellite_template() + " ",
+                    " " + self.satellite_template(), self.satellite_template().replace("wyoming", "esphome"),
+                    ha_guard.SATELLITE_TEMPLATE[:-5]):
+            self.ws_refused("template-not-allowed", self.msg("render_template", template=bad))
+        for name in ("", "x" * 33, "it's", "a'}}{{ states }}", "tab\tname", "caf\u00e9", "a{b"):
+            self.ws_refused("template-name-invalid",
+                            self.msg("render_template", template=self.satellite_template(name)))
+        self.ws_refused("extra-args", self.msg("render_template", template=self.satellite_template(),
+                                               report_errors=True))
+        self.ws_refused("missing-template", self.msg("render_template"))
+        self.ws_refused("bad-args-type", self.msg("render_template", template=None))
+        for timeout in (0, 61, 1.5, True, "5"):
+            self.ws_refused("bad-timeout", self.msg("render_template", template=self.satellite_template(),
+                                                    timeout=timeout))
 
     def test_conversation_process_follows_the_table(self):
         helper_on = "turn on the %s" % HELPER_NAME
@@ -1423,8 +1460,11 @@ class GuardedClientCases(ClientCase):
         public = sorted(n for n, member in inspect.getmembers(ha_ws.HaClient)
                         if not n.startswith("_") and callable(member))
         # now and rel only read the session clock; nothing public sends a raw message.
-        self.assertEqual(public, ["config", "get_pipeline", "list_pipelines", "now", "process",
-                                  "rel", "run_pipeline", "save_events"])
+        # next_message only reads a subscription queue; subscribe_entities and render_template
+        # build their guarded message themselves (04-01).
+        self.assertEqual(public, ["config", "get_pipeline", "list_pipelines", "next_message", "now",
+                                  "process", "rel", "render_template", "run_pipeline", "save_events",
+                                  "subscribe_entities"])
 
     def test_process_allows_a_table_sentence_and_times_it(self):
         def extra(message, reply):

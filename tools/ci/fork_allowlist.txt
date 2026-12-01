@@ -33,6 +33,7 @@ requirements.lock
 
 # Upstream-owned files we expect to touch (each needs a row in UPSTREAM.md)
 .gitignore
+CMakeLists.txt
 main/main.c
 main/CMakeLists.txt
 main/idf_component.yml
@@ -42,6 +43,7 @@ boards/esp_mosaico/sdkconfig.defaults.board
 main/Kconfig.projbuild
 components/wechat_binding_service/CMakeLists.txt
 components/wechat_binding_service/wechat_binding_service_stub.c
+components/mosaic_ui/apps/bluetooth/bluetooth_avrcp_compat.c
 components/mosaic_ui/apps/camera/camera_vision.c
 README.md
 components/http_server/http_server_core.c
@@ -54,6 +56,7 @@ components/http_server/frontend_source/src/state/dirty.ts
 components/http_server/frontend_source/src/i18n/en.ts
 components/http_server/frontend_source/src/i18n/zh-cn.ts
 components/http_server/frontend_source/src/components/ui/Banner.tsx
+components/http_server/frontend_source/src/components/ui/SavePanel.tsx
 components/http_server/frontend_source/src/pages/LlmPage.tsx
 components/http_server/frontend_source/dist/index.html.gz
 

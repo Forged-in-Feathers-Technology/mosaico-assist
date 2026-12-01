@@ -1,0 +1,109 @@
+# MASAT and MAHA lines, plan 04-16 bench (scrubbed). legA/legH = bundle p4-17-cap (before fix 653f376); bench2 = bundle p4-16-fix.
+## legA
+I (7466) ma_voice_audio: audio ready: track 16000 Hz, 1 ch
+I (13159) ma_face: MAFPS frames=58 window_ms=10000 anim_ms=3552 peak_anims=2
+I (23174) ma_face: MAFPS frames=37 window_ms=10000 anim_ms=2032 peak_anims=1
+I (33189) ma_face: MAFPS frames=32 window_ms=10000 anim_ms=1792 peak_anims=2
+I (43204) ma_face: MAFPS frames=22 window_ms=10000 anim_ms=416 peak_anims=1
+I (493549) ma_face: MAFPS frames=51 window_ms=10000 anim_ms=2016 peak_anims=2
+I (503559) ma_face: MAFPS frames=39 window_ms=10000 anim_ms=2032 peak_anims=1
+I (7466) ma_voice_audio: audio ready: track 16000 Hz, 1 ch
+I (13189) ma_face: MAFPS frames=59 window_ms=10000 anim_ms=3616 peak_anims=2
+I (23189) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2032 peak_anims=1
+I (33194) ma_face: MAFPS frames=36 window_ms=10000 anim_ms=1888 peak_anims=2
+I (43204) ma_face: MAFPS frames=22 window_ms=10000 anim_ms=416 peak_anims=1
+I (53219) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=1792 peak_anims=2
+I (62216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (63229) ma_face: MAFPS frames=44 window_ms=10000 anim_ms=2144 peak_anims=1
+I (73229) ma_face: MAFPS frames=37 window_ms=10000 anim_ms=1856 peak_anims=2
+I (83229) ma_face: MAFPS frames=31 window_ms=10000 anim_ms=1264 peak_anims=1
+I (93244) ma_face: MAFPS frames=47 window_ms=10000 anim_ms=1616 peak_anims=1
+I (103259) ma_face: MAFPS frames=57 window_ms=10000 anim_ms=2192 peak_anims=2
+I (113264) ma_face: MAFPS frames=34 window_ms=10000 anim_ms=1872 peak_anims=1
+I (122216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (123264) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=2032 peak_anims=2
+I (133269) ma_face: MAFPS frames=46 window_ms=10000 anim_ms=2592 peak_anims=2
+I (143284) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2032 peak_anims=1
+I (153294) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2016 peak_anims=1
+I (163294) ma_face: MAFPS frames=49 window_ms=10000 anim_ms=2224 peak_anims=1
+I (173299) ma_face: MAFPS frames=39 window_ms=10000 anim_ms=1824 peak_anims=2
+I (182216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (183309) ma_face: MAFPS frames=66 window_ms=10000 anim_ms=2384 peak_anims=2
+I (193324) ma_face: MAFPS frames=32 window_ms=10000 anim_ms=608 peak_anims=1
+I (203339) ma_face: MAFPS frames=34 window_ms=10000 anim_ms=1840 peak_anims=2
+## legH
+I (7466) ma_voice_audio: audio ready: track 16000 Hz, 1 ch
+I (13189) ma_face: MAFPS frames=59 window_ms=10000 anim_ms=3616 peak_anims=2
+I (23189) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2032 peak_anims=1
+I (33194) ma_face: MAFPS frames=36 window_ms=10000 anim_ms=1888 peak_anims=2
+I (43204) ma_face: MAFPS frames=22 window_ms=10000 anim_ms=416 peak_anims=1
+I (53219) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=1792 peak_anims=2
+I (62216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (63229) ma_face: MAFPS frames=44 window_ms=10000 anim_ms=2144 peak_anims=1
+I (73229) ma_face: MAFPS frames=37 window_ms=10000 anim_ms=1856 peak_anims=2
+I (83229) ma_face: MAFPS frames=31 window_ms=10000 anim_ms=1264 peak_anims=1
+I (93244) ma_face: MAFPS frames=47 window_ms=10000 anim_ms=1616 peak_anims=1
+I (103259) ma_face: MAFPS frames=57 window_ms=10000 anim_ms=2192 peak_anims=2
+I (113264) ma_face: MAFPS frames=34 window_ms=10000 anim_ms=1872 peak_anims=1
+I (122216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (123264) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=2032 peak_anims=2
+I (133269) ma_face: MAFPS frames=46 window_ms=10000 anim_ms=2592 peak_anims=2
+I (143284) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2032 peak_anims=1
+I (153294) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2016 peak_anims=1
+I (163294) ma_face: MAFPS frames=49 window_ms=10000 anim_ms=2224 peak_anims=1
+I (173299) ma_face: MAFPS frames=39 window_ms=10000 anim_ms=1824 peak_anims=2
+I (182216) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=0
+I (183309) ma_face: MAFPS frames=66 window_ms=10000 anim_ms=2384 peak_anims=2
+I (193324) ma_face: MAFPS frames=32 window_ms=10000 anim_ms=608 peak_anims=1
+I (203339) ma_face: MAFPS frames=34 window_ms=10000 anim_ms=1840 peak_anims=2
+I (213349) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2016 peak_anims=1
+I (1274069) ma_face: MAFPS frames=43 window_ms=10000 anim_ms=1872 peak_anims=2
+I (1284079) ma_face: MAFPS frames=31 window_ms=10000 anim_ms=1072 peak_anims=1
+I (1294089) ma_face: MAFPS frames=29 window_ms=10000 anim_ms=1344 peak_anims=1
+I (1304109) ma_face: MAFPS frames=50 window_ms=10000 anim_ms=2224 peak_anims=1
+## bench2
+I (7462) ma_voice_audio: audio ready: track 16000 Hz, 1 ch
+I (13159) ma_face: MAFPS frames=59 window_ms=10000 anim_ms=3616 peak_anims=2
+I (53179) ma_face: MAFPS frames=44 window_ms=10000 anim_ms=1792 peak_anims=2
+I (62237) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=1 rx_dropped=0
+I (63205) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=2144 peak_anims=1
+I (69887) ma_sat: MASAT turn_edges=1 announces=0 announce_stops=0 rings=0 ring_stops=0 dropped=0 stage=active
+I (73223) ma_face: MAFPS frames=121 window_ms=10000 anim_ms=2928 peak_anims=2
+I (83219) ma_face: MAFPS frames=176 window_ms=10000 anim_ms=3648 peak_anims=4
+I (93229) ma_face: MAFPS frames=266 window_ms=10000 anim_ms=6208 peak_anims=3
+I (103197) ma_face: MAFACE objects=36 (homie built)
+I (103246) ma_face: MAFPS frames=213 window_ms=10000 anim_ms=4880 peak_anims=3
+I (113259) ma_face: MAFPS frames=229 window_ms=10000 anim_ms=7024 peak_anims=3
+I (122342) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=1 rx_dropped=0
+I (123274) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=784 peak_anims=2
+I (129893) ma_sat: MASAT turn_edges=7 announces=0 announce_stops=0 rings=0 ring_stops=0 dropped=0 stage=active
+I (133289) ma_face: MAFPS frames=203 window_ms=10000 anim_ms=6016 peak_anims=3
+I (143310) ma_face: MAFPS frames=291 window_ms=10000 anim_ms=6864 peak_anims=2
+I (153314) ma_face: MAFPS frames=175 window_ms=10000 anim_ms=4176 peak_anims=2
+I (163329) ma_face: MAFPS frames=47 window_ms=10000 anim_ms=1856 peak_anims=2
+I (173339) ma_face: MAFPS frames=52 window_ms=10000 anim_ms=2240 peak_anims=1
+I (182577) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=1 rx_dropped=0
+I (183354) ma_face: MAFPS frames=33 window_ms=10000 anim_ms=608 peak_anims=1
+I (189991) ma_sat: MASAT turn_edges=8 announces=0 announce_stops=0 rings=1 ring_stops=1 dropped=0 stage=active
+I (193354) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=1872 peak_anims=2
+I (203354) ma_face: MAFPS frames=42 window_ms=10000 anim_ms=2048 peak_anims=1
+I (213364) ma_face: MAFPS frames=33 window_ms=10000 anim_ms=1776 peak_anims=2
+I (223364) ma_face: MAFPS frames=61 window_ms=10000 anim_ms=2416 peak_anims=1
+I (233369) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=1888 peak_anims=2
+I (242579) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=1 rx_dropped=0
+I (243379) ma_face: MAFPS frames=67 window_ms=10000 anim_ms=2400 peak_anims=2
+I (253384) ma_face: MAFPS frames=43 window_ms=10000 anim_ms=1296 peak_anims=1
+I (263384) ma_face: MAFPS frames=41 window_ms=10000 anim_ms=1728 peak_anims=1
+I (273389) ma_face: MAFPS frames=33 window_ms=10000 anim_ms=2464 peak_anims=1
+I (283404) ma_face: MAFPS frames=31 window_ms=10000 anim_ms=1824 peak_anims=1
+I (293414) ma_face: MAFPS frames=52 window_ms=10000 anim_ms=2240 peak_anims=1
+I (302580) ma_ha_link: MAHA q_in=0 q_out=0 helper_errors=0 template_errors=0 sat=1 rx_dropped=0
+I (303424) ma_face: MAFPS frames=29 window_ms=10000 anim_ms=1808 peak_anims=1
+I (313439) ma_face: MAFPS frames=40 window_ms=10000 anim_ms=2000 peak_anims=1
+I (323439) ma_face: MAFPS frames=45 window_ms=10000 anim_ms=1840 peak_anims=2
+I (333454) ma_face: MAFPS frames=15 window_ms=10000 anim_ms=384 peak_anims=1
+I (3115) ma_face: MAFACE objects=30
+I (7431) ma_voice_audio: audio ready: track 16000 Hz, 1 ch
+I (13126) ma_face: MAFPS frames=60 window_ms=10000 anim_ms=3552 peak_anims=2
+I (23141) ma_face: MAFPS frames=38 window_ms=10000 anim_ms=2032 peak_anims=1
+I (33141) ma_face: MAFPS frames=35 window_ms=10000 anim_ms=1888 peak_anims=2

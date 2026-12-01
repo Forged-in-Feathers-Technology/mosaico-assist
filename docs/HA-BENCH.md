@@ -137,3 +137,156 @@ add `--no-advertise`. To pick the address it announces, add `--advertise-ip <add
 | helper entity id (problem) | the id in the local settings file does not exist in Home Assistant. Home Assistant derived the id from the name, ending in `_lamp`; that id exists, is the only input_boolean visible, and its friendly name equals the documented helper name. The guard therefore refuses at its first states read ("the helper is not in the states answer"), which is the correct fail-closed behaviour. The user must correct HA_HELPER_ENTITY in the settings file; the executor does not touch that file |
 | state-diff guard on a no-op run | NOT confirmed against the real home: blocked by the helper id problem above. Run to completion once the settings file is corrected (re-run of the local script written in plan 01-10) |
 | fake Wyoming satellite | discovered, adopted, 7 entities created; details in spikes/05-wyoming/README.md |
+
+# Phase 4: satellite, timers, announcements and questions
+
+This part is for the released firmware, not for the spike tools above. It needs nothing but
+Home Assistant's own screens. Everything here is done by you in your Home Assistant; the device
+never changes anything in your home by itself except what you ask it to (a question's answer
+goes into one helper you create, and presence, if you turn it on, writes one occupancy helper).
+
+## Adopt the device as an Assist satellite
+
+1. In the device web page, section Home Assistant, check the **Local address**. The satellite
+   answers only the host of that address (the Local address only: a Remote or Home Assistant
+   Cloud address gives no satellite). Enter the Local address as an IP address
+   (http:// followed by the address and :8123) if you can: a `.local` name may not resolve on the device,
+   and then the satellite stays off. The Assist satellite block of the page says "Not running"
+   until Wi-Fi is up and the address resolves.
+2. In Home Assistant open Settings, Devices and services. The device is found by itself as a
+   Wyoming device named `Mosaico Assist` followed by four characters. Press Add and confirm.
+3. An Assist satellite entity appears. The page's Assist satellite block changes from "Waiting"
+   to "Added in Home Assistant" and shows the entity it found. Timers need that entity (the
+   device sends it with every request so Home Assistant knows where a timer belongs). If the
+   field stays empty, paste the entity id of the satellite by hand and save: that is the fallback.
+4. Only one host may connect: any other computer that opens port 10700 is closed at once. Two
+   Home Assistants, or an address change that moves Home Assistant to another host, need the
+   Local address changed first (the device notices within a minute).
+
+If the connection test of the wizard fails, turn on debug logging for
+`homeassistant.components.wyoming` and `homeassistant.components.assist_satellite` and read the
+reason in Settings, System, Logs. Home Assistant's own URL or its ffmpeg being the cause is a
+Home Assistant setting, not a device fault.
+
+## Announcements
+
+In Developer tools, Actions, run `assist_satellite.announce` on the satellite entity with a
+`message` (or `media_id`). The device plays it and shows the Announcement layout. The device adds
+no chime of its own, and Home Assistant's pre-announce chime does not reach a Wyoming satellite.
+An announcement that arrives while you are talking or the device is answering waits and plays
+after the answer; a press during an announcement stops it and does not start listening.
+
+## Timers
+
+Say "set a timer for one minute" (or "a two minute timer called pasta"). A countdown chip shows
+over the face (up to three timers tracked; the soonest is shown with "+2" for more; tap the chip
+to see the list). At zero the screen shows the name and a tone repeats until you press the AI
+button or tap the screen (the press only stops it, it does not start listening). A timer that
+reaches zero while you are talking rings after the answer. At volume 0 the ring is visual only.
+It stops by itself after five minutes. Timers that were created while the device was offline are
+not seen. "Add a minute to the pasta timer" updates the chip.
+
+## Asking the device a question
+
+Home Assistant's own `assist_satellite.ask_question` does not work with a Wyoming satellite, so
+a small helper and script do it. Create two **Text** helpers (Settings, Devices and services,
+Helpers, Create helper, Text), maximum length 255, with these exact entity ids:
+
+- `input_text.mosaico_question`
+- `input_text.mosaico_answer`
+
+Create the script (Settings, Automations and scenes, Scripts, Add script, three dots, Edit in
+YAML) with the id `mosaico_ask`:
+
+```yaml
+mosaico_ask:
+  alias: Ask the Mosaico
+  mode: single
+  fields:
+    prompt:
+      description: What the device says before it listens
+      example: Which room should I heat?
+  sequence:
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.mosaico_answer
+      data:
+        value: "?"
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.mosaico_question
+      data:
+        value: "{{ prompt }}"
+    - wait_template: "{{ not is_state('input_text.mosaico_answer', '?') }}"
+      timeout: "00:01:00"
+      continue_on_timeout: true
+    - variables:
+        result:
+          answer: "{{ '' if is_state('input_text.mosaico_answer', '?') else states('input_text.mosaico_answer') }}"
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.mosaico_question
+      data:
+        value: ""
+    - stop: Answered
+      response_variable: result
+```
+
+Run it from Developer tools, Actions, `script.mosaico_ask` with a prompt. The device speaks the
+prompt, plays the listening chime and listens like a button press; the spoken answer is in the
+script's response as `answer`. If you stay silent the device says "Didn't hear anything" and the
+answer is empty (the prompt is not repeated). With the microphone muted the prompt plays, nothing
+is listened to and the answer is empty.
+
+Limits: the helper ids are fixed, so **one device per home** (two devices would both answer one
+question). Prompts and answers are cut at 255 characters. The prompt is spoken in the voice of
+the Assist pipeline you chose on the page. At most two prompts wait; a third replaces the oldest,
+which is answered empty. The prompt and the answer are never written to the device log.
+
+## Screen settings and the sleep stages
+
+The page's Screen block sets when the screen dims and when it turns off. Off must be later than
+Dim. A touch, the AI button, presence or a Home Assistant event (an announcement, a ringing
+timer, a question) wakes it; a tap on a dimmed or off screen only wakes it and does nothing else.
+
+## Presence: wake the screen and tell Home Assistant who is home
+
+Presence needs a camera module in the **left slot** of the Mosaico. The device looks for a face a
+few times a second, wakes the screen when someone walks up (the eyes look up, no sound) and tells
+Home Assistant whether the room is occupied or clear. Camera images are processed on the device
+and are never stored or sent anywhere: only the words occupied and clear leave it.
+
+Create these helpers in Home Assistant (Settings, Devices and services, Helpers, Create helper,
+Toggle) with these exact entity ids, or change the ids in the page's Presence block:
+
+- `input_boolean.mosaico_occupied`: the device turns it on when a face has been seen and off
+  when none was seen for the clear delay.
+- `input_boolean.mosaico_camera`: only for **Let Home Assistant control it**. A `switch.` entity
+  works too. While it is on the camera runs; while it is off the camera is closed.
+
+The page's Presence block has three modes:
+
+| Mode | The camera |
+|------|------------|
+| Off (default) | Never opens. Nothing is detected or reported. |
+| On | Runs all the time, and the occupancy helper is updated. |
+| Let Home Assistant control it | Runs only while the camera switch is on in Home Assistant. |
+
+The device setting is always the master. **Off on the device always wins**: switching the
+Home Assistant helper on does nothing while the page says Off, and HA can start the camera only in
+Let Home Assistant control. The first time you pick On or Let Home Assistant control the page asks
+for a one-time consent. Changing the mode, the clear delay (30 seconds to 10 minutes, default 2
+minutes) or Save applies at once, no restart.
+
+While the camera streams, a **red dot** shows on the screen. It follows the camera itself: it
+lights only after the stream really started and hides only after it really stopped. During a voice
+turn the camera stream is stopped (the dot hides) and starts again, on fresh frames, when the turn
+ends. The status chip on the page says Camera off, Camera on with the room clear or occupied,
+Waiting for Home Assistant, No camera module found in the left slot, or Camera could not start
+(restart the device).
+
+For the bench, follow the live log (`iris logs --timeout 120`). Once a minute while presence runs
+it prints `MAPRES` (counters of passes, faces and transitions) and `MADET n=<count> avg_ms=<n>
+max_ms=<n>` (the time of the whole detection call). No image, box or score is ever logged. If the
+log stops when the camera starts, the camera pins share the USB Serial/JTAG pins: use the fallback
+named in the Phase 4 bench notes and record which log path carried the log.

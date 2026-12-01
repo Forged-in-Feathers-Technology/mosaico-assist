@@ -129,13 +129,47 @@ network you trust.
 - The Model Context Protocol server capability (which would let other tools on your network use
   the device's tools) is compiled in but never started in this firmware. An opt-in may come in a
   later release.
-- A spoken request reaches only the Home Assistant tools and web search. It cannot run Lua or
-  skills. Web chat and the console can.
+- A spoken request reaches only the Home Assistant tools, web search and the screen (see "Agent
+  screens"). It cannot run Lua or skills, and it has no free drawing. Web chat and the console can
+  run Lua and skills.
 - Nothing from a voice conversation is stored. A follow-up ("and tomorrow?") works for about three
   minutes and is kept in memory only, so a reboot forgets it.
 - ESP-Claw's own core writes the arguments and results of tool calls to the device's serial log,
   so entity names can appear there. Do not share a raw device log with anyone you would not show
   your Home Assistant to.
+
+## Agent screens
+
+The agent can put a short screen on the display. Ask for it by voice or in the web chat ("show me
+the shopping list on the screen", "put the living room temperature on a gauge"). It chooses one
+of five built-in screen kinds and fills in the content; it never draws, and it cannot pick colours,
+sizes, positions or fonts:
+
+- `text`: a short message, up to 280 characters.
+- `list`: up to 6 rows, each with a label and an optional value.
+- `number`: one value on a gauge, with an optional unit, label and range.
+- `chart`: a line of 2 to 24 numbers, with the lowest and highest value at the side.
+- `homie`: Homie, the agent's face, with a caption of up to 84 characters.
+
+A screen has an optional title and footer and stays for 60 seconds by default, up to 5 minutes
+when the agent asks for longer. A thin bar at the bottom runs down as the time passes. A press of
+the button or a tap on the screen returns to the face at once. A screen asked for during a spoken
+answer appears when the answer starts, and its time starts when the answer ends. If something more
+important is on the display (a ringing timer, an announcement), the agent is told so and no screen
+is drawn.
+
+Every agent screen carries a small Homie mark in the title row, on every kind, so it is always clear
+that the agent drew it and not the device or Home Assistant. Numbers and the chart's axis labels are
+formatted by the device, not by the model. The screen content is held in memory only and is gone
+when the screen closes.
+
+The capability behind this is `cap_screen`, with one tool, `screen_show`. It is the one native
+capability added to the voice channel. The voice allow list therefore has three groups:
+`cap_ha_tools`, `cap_web_search` and `cap_screen`. The screen is read-only output: it cannot
+change anything in your home and it sees nothing the agent could not already say aloud, so it is
+safe to allow on voice. No free drawing, Lua or skills are available on voice. If you saved your
+own list of enabled capability groups on the configuration page, add `cap_screen` to it, or the
+agent cannot show a screen.
 
 ## Shared agent
 

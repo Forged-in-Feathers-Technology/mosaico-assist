@@ -18,6 +18,12 @@
 #define CLOSED_H 8
 #define CENTRE_Y 176
 #define BROW_Y 68
+#define RING_EYE_H 136
+/* The ring view's eyes (MA_FACE_RINGING): 96 x 136 #F2F6F8, a wobble burst of 3 cycles in 1,050 ms, repeating
+ * every 1,500 ms in step with the tone. One cycle is 350 ms: never above 3 Hz (out of contract under 334 ms). */
+#define MA_FACE_RING_CYCLE_MS 1500
+#define MA_FACE_RING_BURST_MS 1050
+#define MA_FACE_RING_WOBBLE_PX 12
 
 typedef struct {
     int32_t hl, hr, yc, dx;
@@ -35,9 +41,15 @@ static int32_t s_pulse_anti;  /* thinking-agent: added to the left height, taken
 static int32_t s_lid;         /* 0 open .. 100 closed */
 static int32_t s_dx_gaze, s_dx_sweep, s_dx_wobble;
 static int32_t s_dy;          /* bounce, negative is up */
+static int32_t s_dy_look;     /* the presence glance, 0 .. -16 */
 static bool s_idle;
 static uint32_t s_next_blink_ms, s_next_gaze_ms;
 static bool s_second_blink_due;
+static bool s_held;           /* Homie owns the band: the eyes are hidden and do not move */
+static bool s_paused;         /* OFF or Dot-only: nothing moves until the stage returns */
+static ma_face_state_t s_want_state = MA_FACE_IDLE; /* the newest state asked for, entered or not */
+static uint32_t s_force_morph_ms; /* one-shot override of the next morph duration */
+static ma_face_state_t s_last_state = MA_FACE_IDLE; /* the last state entered, ring or not */
 static uint32_t s_rng = 0x2545F491u;
 
 /* brows: left slants up towards the centre, right is flat (error only) */
@@ -60,7 +72,7 @@ static int32_t lerp(int32_t a, int32_t b, int32_t t)
 static void render(void)
 {
     const int32_t dx = s_cur.dx + s_dx_gaze + s_dx_sweep + s_dx_wobble;
-    const int32_t yc = s_cur.yc + s_dy;
+    const int32_t yc = s_cur.yc + s_dy + s_dy_look;
     const int32_t base_x[2] = {MA_FACE_EYE_X_LEFT, MA_FACE_EYE_X_RIGHT};
     const int32_t heights[2] = {s_cur.hl + s_pulse + s_pulse_anti, s_cur.hr + s_pulse - s_pulse_anti};
     for (int i = 0; i < 2; i++) {
@@ -134,6 +146,37 @@ static void wobble_exec(void *var, int32_t angle)
     render();
 }
 
+static void ring_wobble_exec(void *var, int32_t angle)
+{
+    (void)var;
+    /* ring view: 3 cycles of +/- MA_FACE_RING_WOBBLE_PX over MA_FACE_RING_BURST_MS (about 2.9 Hz, under the
+     * 3 Hz limit); the rest of the 1,500 ms cycle is the repeat delay, where the angle stays on a zero crossing */
+    s_dx_wobble = (MA_FACE_RING_WOBBLE_PX * (int32_t)lv_trigo_sin((int16_t)(angle % 360))) / 32768;
+    render();
+}
+
+static void look_exec(void *var, int32_t v)
+{
+    (void)var;
+    s_dy_look = v;
+    render();
+}
+
+static void look_back(lv_anim_t *a)
+{
+    (void)a;
+    /* hold 1,500 ms at the top, then return over 400 ms ease-in-out */
+    lv_anim_t b;
+    lv_anim_init(&b);
+    lv_anim_set_var(&b, &s_cur);
+    lv_anim_set_exec_cb(&b, look_exec);
+    lv_anim_set_values(&b, -16, 0);
+    lv_anim_set_delay(&b, 1500);
+    lv_anim_set_duration(&b, 400);
+    lv_anim_set_path_cb(&b, lv_anim_path_ease_in_out);
+    lv_anim_start(&b);
+}
+
 static void blink_exec(void *var, int32_t v)
 {
     (void)var;
@@ -189,6 +232,8 @@ static void stop_all(void)
     lv_anim_delete(&s_cur, sweep_exec);
     lv_anim_delete(&s_cur, bounce_exec);
     lv_anim_delete(&s_cur, wobble_exec);
+    lv_anim_delete(&s_cur, ring_wobble_exec);
+    lv_anim_delete(&s_cur, look_exec);
     lv_anim_delete(&s_cur, blink_exec);
     lv_anim_delete(&s_cur, gaze_exec);
 }
@@ -255,7 +300,7 @@ bool ma_face_anim_build(lv_obj_t *screen, lv_obj_t *eye_left, lv_obj_t *eye_righ
     s_cur = (shape_t){EYE_H, EYE_H, CENTRE_Y, 0, lv_color_hex(0x9DB4C0)};
     s_drawn_color = s_cur.color;
     s_drawn_color_valid = true;
-    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = s_dy_look = 0;
     s_brows_shown = false;
     s_idle = false;
     return s_brow[0] != NULL && s_brow[1] != NULL;
@@ -285,6 +330,9 @@ static shape_t target(ma_face_state_t st, uint32_t *morph_ms)
     case MA_FACE_DISCONNECTED:
         *morph_ms = 300;
         return (shape_t){40, 40, CENTRE_Y + 16, 0, lv_color_hex(0x5A6370)};
+    case MA_FACE_RINGING:
+        *morph_ms = 150;
+        return (shape_t){RING_EYE_H, RING_EYE_H, CENTRE_Y, 0, lv_color_hex(0xF2F6F8)};
     case MA_FACE_IDLE:
     default:
         *morph_ms = 200;
@@ -294,7 +342,12 @@ static shape_t target(ma_face_state_t st, uint32_t *morph_ms)
 
 void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
 {
+    s_want_state = st;
     stop_all();
+    if (s_held || s_paused) {
+        s_idle = false; /* nothing runs on hidden eyes; ma_face_anim_hold(false) restarts the state */
+        return;
+    }
 
     /* bake the running offsets into the start shape so nothing jumps */
     s_from = s_cur;
@@ -304,13 +357,21 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
         s_from.hl = CLOSED_H + (s_from.hl - CLOSED_H) * (100 - s_lid) / 100;
         s_from.hr = CLOSED_H + (s_from.hr - CLOSED_H) * (100 - s_lid) / 100;
     }
-    s_from.yc += s_dy;
+    s_from.yc += s_dy + s_dy_look;
     s_from.dx += s_dx_gaze + s_dx_sweep + s_dx_wobble;
-    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = 0;
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = s_dy_look = 0;
     s_second_blink_due = false;
 
     uint32_t morph_ms = 200;
     s_to = target(st, &morph_ms);
+    if (s_last_state == MA_FACE_RINGING && st != MA_FACE_RINGING && s_force_morph_ms == 0) {
+        s_force_morph_ms = 200; /* the ring view clears over 200 ms to the face */
+    }
+    s_last_state = st;
+    if (s_force_morph_ms != 0) {
+        morph_ms = s_force_morph_ms;
+        s_force_morph_ms = 0;
+    }
     s_cur = s_from;
 
     show_brows(st == MA_FACE_ERROR);
@@ -357,6 +418,15 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
         lv_anim_set_delay(&a, morph_ms);
         lv_anim_start(&a);
         break;
+    case MA_FACE_RINGING:
+        /* 3 cycles over 1,050 ms, then 450 ms of rest, repeating every 1,500 ms in step with the tone; one
+         * anim for the whole repeat (the rest is its repeat delay), started after the morph */
+        anim_basic(&a, ring_wobble_exec, 0, 1080, MA_FACE_RING_BURST_MS, lv_anim_path_linear);
+        lv_anim_set_delay(&a, morph_ms);
+        lv_anim_set_repeat_delay(&a, MA_FACE_RING_CYCLE_MS - MA_FACE_RING_BURST_MS);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_start(&a);
+        break;
     case MA_FACE_DISCONNECTED:
         /* slow breathing 40 <-> 48, period 3,000 ms */
         anim_basic(&a, pulse_exec, 0, 8, 1500, lv_anim_path_ease_in_out);
@@ -372,6 +442,56 @@ void ma_face_anim_enter(ma_face_state_t st, uint32_t now_ms)
     case MA_FACE_MUTED:
     default:
         break;
+    }
+}
+
+void ma_face_anim_hold(bool hold, ma_face_state_t state, uint32_t now_ms)
+{
+    if (hold) {
+        stop_all();
+        s_idle = false;
+        s_held = true;
+        return;
+    }
+    if (!s_held) {
+        return;
+    }
+    s_held = false;
+    /* the eyes come back as closed pills at the idle position and open to the state's shape */
+    s_cur = (shape_t){CLOSED_H, CLOSED_H, CENTRE_Y, 0, s_cur.color};
+    s_pulse = s_pulse_anti = s_lid = s_dx_gaze = s_dx_sweep = s_dx_wobble = s_dy = s_dy_look = 0;
+    s_force_morph_ms = 160;
+    ma_face_anim_enter(state, now_ms);
+}
+
+bool ma_face_anim_look_up(void)
+{
+    if (s_held || s_paused || !s_idle || s_dy_look != 0 || lv_anim_get(&s_cur, look_exec) != NULL) {
+        return false;
+    }
+    /* both eyes up 16 px over 200 ms ease-out; look_back holds and returns */
+    lv_anim_t a;
+    anim_basic(&a, look_exec, 0, -16, 200, lv_anim_path_ease_out);
+    lv_anim_set_completed_cb(&a, look_back);
+    lv_anim_start(&a);
+    return true;
+}
+
+void ma_face_anim_pause(bool pause, uint32_t now_ms)
+{
+    if (pause == s_paused) {
+        return;
+    }
+    if (pause) {
+        stop_all();
+        s_idle = false;
+        s_dy_look = 0;
+        s_paused = true;
+        return;
+    }
+    s_paused = false;
+    if (!s_held) {
+        ma_face_anim_enter(s_want_state, now_ms); /* the eyes morph from where they stopped to the state now */
     }
 }
 

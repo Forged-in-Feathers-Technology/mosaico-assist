@@ -184,6 +184,74 @@ export const en = {
     'Let the agent run scripts and scenes, press buttons and turn automations on or off. Off by default.',
   haSafetyOnWarn:
     'Anyone within earshot of this device can now ask the agent to operate these. Turn them off if that is not what you want.',
+  haPresenceBlock: 'Presence',
+  haPresenceMode: 'Presence detection',
+  haPresenceOff: 'Off',
+  haPresenceOn: 'On',
+  haPresenceHa: 'Let Home Assistant control it',
+  haPresenceOffHint: 'The camera stays off. Nothing is detected or reported.',
+  haPresenceOnHint:
+    'The camera runs all the time and looks for a face a few times a second. The screen wakes when someone walks up, and Home Assistant is told whether the room is occupied.',
+  haPresenceHaHint:
+    'Same as On, but only while the switch below is on in Home Assistant. This setting stays in charge: Off here always stops the camera.',
+  haPresencePrivacy:
+    'Camera images are processed on this device and are never stored or sent anywhere. Only the words occupied and clear leave the device. A red dot on the screen shows whenever the camera is running.',
+  haPresenceClear: 'Mark the room clear after',
+  haPresenceClearHint:
+    'How long with no face seen before Home Assistant is told the room is clear.',
+  haPresenceClear30: '30 seconds',
+  haPresenceClear60: '1 minute',
+  haPresenceClear120: '2 minutes',
+  haPresenceClear300: '5 minutes',
+  haPresenceClear600: '10 minutes',
+  haPresenceOccEntity: 'Occupancy helper in Home Assistant',
+  haPresenceOccHint:
+    'Create a Toggle helper with this entity ID in Home Assistant. This device turns it on when someone is there and off when the room is clear.',
+  haPresenceCtlEntity: 'Camera switch in Home Assistant',
+  haPresenceCtlHint:
+    'Turn this helper or switch on in Home Assistant to start the camera, and off to stop it.',
+  haPresenceEntityBad:
+    'That does not look like an entity ID. Use something like input_boolean.mosaico_occupied.',
+  haPresenceNoCtl:
+    'No camera switch is set, so the camera will never start. Enter the entity ID of a switch or helper from Home Assistant.',
+  haPresenceStatus: 'Status',
+  haPresenceStOff: 'Camera off',
+  haPresenceStClear: 'Camera on, room clear',
+  haPresenceStOcc: 'Camera on, someone is there',
+  haPresenceStWait: 'Waiting for Home Assistant to turn it on',
+  haPresenceStNoCam: 'No camera module found in the left slot.',
+  haPresenceStErr: 'Camera could not start. Restart the device.',
+  haPresenceModalTitle: 'Turn on presence detection?',
+  haPresenceModalBody:
+    'The camera will run all the time and look for a face a few times a second. Images are processed on this device and are never stored or sent anywhere. Home Assistant only learns whether the room is occupied. A red dot shows on the screen while the camera runs.',
+  haPresenceModalOk: 'Turn on presence',
+  haPresenceModalCancel: 'Keep presence off',
+  haScreenBlock: 'Screen',
+  haScreenDim: 'Dim the screen after',
+  haScreenDimHint:
+    'Counted from the last touch, button press, voice request or Home Assistant event. A touch, the button, presence or a Home Assistant event wakes it.',
+  haScreenOff: 'Turn the screen off after',
+  haScreenOffHint:
+    'Counted from the same moment, and must be later than dim. While the camera runs, a small red dot stays lit on the otherwise black screen.',
+  haScreenNever: 'Never',
+  haScreenSec30: '30 seconds',
+  haScreenMin1: '1 minute',
+  haScreenMin2: '2 minutes',
+  haScreenMin5: '5 minutes',
+  haScreenMin10: '10 minutes',
+  haScreenMin30: '30 minutes',
+  haScreenHour1: '1 hour',
+  haSatBlock: 'Assist satellite',
+  haSatWaiting: 'Waiting for Home Assistant to add this device.',
+  haSatAdded: 'Added in Home Assistant.',
+  haSatOff: 'Not running. Connect to Wi-Fi first.',
+  haSatHint:
+    'Home Assistant finds this device on your network by itself. When it appears under Settings, Devices and services, add it. Announcements, timers and questions then work.',
+  haSatEntity: 'Assist satellite entity in Home Assistant',
+  haSatEntityHint:
+    'Found by itself after you add this device. Fill this in only if it stays empty.',
+  haSatFound: 'Found: {id}',
+  haDiscardBtn: 'Discard changes',
 
   logsDesc: 'View new device logs while this page is open. Older logs are not available.',
   logsConnecting: 'Connecting…',

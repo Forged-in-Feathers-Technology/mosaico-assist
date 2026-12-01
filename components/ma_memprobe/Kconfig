@@ -1,0 +1,21 @@
+menu "Mosaico Assist memory probe"
+
+    config MA_SOAK_MARKS
+        bool "Print one MAMEM line labelled soak.N every period (Phase 4 soak)"
+        default y
+        help
+            One MAMEM line labelled soak.<n> every MA_SOAK_PERIOD_S seconds, from an
+            esp_timer callback, for the one-hour presence soak judged by
+            tools/ci/check_soak.py. ma_mem_soak_start() arms it; main.c calls that.
+            The mark carries the existing MAMEM fields only. Phase 5 decides whether
+            release builds keep it.
+
+    config MA_SOAK_PERIOD_S
+        int "Seconds between soak marks"
+        range 10 3600
+        default 60
+        depends on MA_SOAK_MARKS
+        help
+            60 gives about 60 marks in the one-hour soak; check_soak.py needs at least 10.
+
+endmenu

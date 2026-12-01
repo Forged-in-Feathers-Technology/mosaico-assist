@@ -25,6 +25,7 @@ extern "C" {
 #define MA_AGENT_BACKSTOP_MS 16000
 #define MA_AGENT_ABANDONED_MAX 8
 #define MA_AGENT_ID_BASE 0x7A000001u   /* request ids come from a high range and are never 0 */
+#define MA_SCREEN_GROUP_ID "cap_screen"   /* the agent screen capability group (UI-04, D-11, D-12); the one literal */
 
 typedef enum {
     MA_AGENT_OK = 0,

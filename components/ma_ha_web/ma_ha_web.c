@@ -130,6 +130,16 @@ static void read_llm(ma_ha_web_llm_t *llm)
     heap_caps_free(cfg);
 }
 
+/* Set once at boot (ma_ha_web_set_status_provider); read by each GET. */
+static void (*s_status_fn)(ma_ha_web_status_t *out, void *ctx);
+static void *s_status_ctx;
+
+void ma_ha_web_set_status_provider(void (*fn)(ma_ha_web_status_t *out, void *ctx), void *ctx)
+{
+    s_status_ctx = ctx;
+    s_status_fn = fn;
+}
+
 static esp_err_t ha_get_handler(httpd_req_t *req)
 {
     ma_ha_cfg_view_t *view = calloc(1, sizeof(*view));
@@ -142,7 +152,14 @@ static esp_err_t ha_get_handler(httpd_req_t *req)
     esp_err_t err = ma_ha_cfg_get(view);
     ma_ha_web_llm_t llm;
     read_llm(&llm);
-    int n = (err == ESP_OK) ? ma_ha_web_build_get(view, &llm, body, GET_BODY_CAP) : -1;
+    ma_ha_web_status_t status;
+    memset(&status, 0, sizeof(status));
+    void (*status_fn)(ma_ha_web_status_t *, void *) = s_status_fn;
+    if (status_fn != NULL) {
+        status_fn(&status, s_status_ctx);
+    }
+    int n = (err == ESP_OK)
+        ? ma_ha_web_build_get(view, &llm, status_fn != NULL ? &status : NULL, body, GET_BODY_CAP) : -1;
     esp_err_t rc;
     if (n < 0) {
         ESP_LOGW(TAG, "get failed: %s", esp_err_to_name(err));
@@ -193,6 +210,23 @@ static esp_err_t ha_post_handler(httpd_req_t *req)
     if (prc != 0) {
         free(upd);
         return send_error(req, "400 Bad Request", prc == MA_HA_WEB_ERR_FIELD ? bad : NULL);
+    }
+    /* D-18: the off time is checked against the stored dim time when the POST does not carry one. */
+    ma_ha_cfg_view_t *cur = calloc(1, sizeof(*cur));
+    if (cur == NULL) {
+        free(upd);
+        return httpd_resp_send_500(req);
+    }
+    esp_err_t gerr = ma_ha_cfg_get(cur);
+    const char *cross = gerr == ESP_OK ? ma_ha_web_check_update(cur, upd) : NULL;
+    free(cur);
+    if (gerr != ESP_OK) {
+        free(upd);
+        return httpd_resp_send_500(req);
+    }
+    if (cross != NULL) {
+        free(upd);
+        return send_error(req, "400 Bad Request", cross);
     }
     esp_err_t err = ma_ha_cfg_save(upd);
     memset(upd, 0, sizeof(*upd));

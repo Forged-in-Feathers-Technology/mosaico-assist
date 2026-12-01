@@ -5,6 +5,12 @@
 
 #include "bluetooth_avrcp_compat.h"
 
+#include "sdkconfig.h"
+
+/* Mosaico Assist 04-19: compiled out with the Bluetooth speaker App (this tree builds
+ * with Bluetooth off; every caller is already inside CONFIG_MOSAIC_UI_BLUETOOTH_AUDIO). */
+#if CONFIG_MOSAIC_UI_BLUETOOTH_AUDIO
+
 #include <stdatomic.h>
 
 #include "esp_avrc_api.h"
@@ -130,3 +136,5 @@ bool bluetooth_avrcp_compat_get_play_status(
     *out_revision = after;
     return true;
 }
+
+#endif /* CONFIG_MOSAIC_UI_BLUETOOTH_AUDIO */

@@ -1,0 +1,28 @@
+menu "Mosaico presence (plan 04-19)"
+
+    config MA_PRESENCE_ENABLE
+        bool "Compile the presence service"
+        default y
+        help
+            The feature is compiled; the user setting stays Off by default (D-19), so the camera never opens
+            until the page says so.
+
+    config MA_PRESENCE_RATE_HZ
+        int "Face detection passes per second"
+        range 2 4
+        default 3
+        help
+            The pass rate while the stream is open (D-14). The measured cost per pass is logged as MADET.
+
+    choice MA_PRESENCE_PAUSE_DEFAULT
+        prompt "Camera strategy during a voice turn when the page does not set one"
+        default MA_PRESENCE_PAUSE_DEFAULT_STOP
+
+        config MA_PRESENCE_PAUSE_DEFAULT_STOP
+            bool "Stop the stream for the turn (the dot hides)"
+
+        config MA_PRESENCE_PAUSE_DEFAULT_HOLD
+            bool "Keep the stream open and pause detection"
+    endchoice
+
+endmenu

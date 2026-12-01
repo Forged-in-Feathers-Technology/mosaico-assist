@@ -24,6 +24,7 @@ typedef enum {
     MA_FACE_ERROR,
     MA_FACE_DISCONNECTED,
     MA_FACE_THINKING_AGENT,  /* a fallback brain works (D-05): turn thinking plus handoff; appended so ids 0..6 keep their value */
+    MA_FACE_RINGING,         /* a timer rings (D-07): the ring view; appended so ids 0..7 keep their value */
 } ma_face_state_t;
 
 typedef enum {
@@ -70,10 +71,12 @@ typedef struct {
     uint32_t error_until_ms;  /* the error is shown while now_ms is before this (wrap safe) */
     uint32_t now_ms;
     bool handoff;             /* the turn went to a fallback brain: thinking becomes thinking-agent */
+    bool ringing;             /* at least one timer rings (plan 04-12, D-07) */
 } ma_face_inputs_t;
 
-/* disconnected > error (until its hold expires) > listening, thinking (thinking-agent with
- * handoff), speaking > muted > idle. */
+/* disconnected > error (until its hold expires) > ringing > listening, thinking (thinking-agent with
+ * handoff), speaking > muted > idle. A prompt (announcement or question) is a layout of the turn
+ * states, not a state of its own, so it ranks with them, below ringing. */
 ma_face_state_t ma_face_resolve(const ma_face_inputs_t *in);
 
 /* ---- caption sanitiser ---- */
@@ -90,6 +93,14 @@ size_t ma_face_sanitize(const char *utf8, char *out, size_t cap);
 #define MA_FACE_TEXT_MAX 1024
 #define MA_FACE_TOOL_NAME_MAX 48
 #define MA_FACE_TOOL_OUTCOME_MAX 24
+#define MA_FACE_PROMPT_MAX 256
+
+/* What an HA announcement or question shows (plan 04-09, HA-05, HA-06). NONE = a voice turn. */
+typedef enum {
+    MA_FACE_PROMPT_NONE = 0,
+    MA_FACE_PROMPT_ANNOUNCE,
+    MA_FACE_PROMPT_QUESTION,
+} ma_face_prompt_t;
 
 /* Who answered the turn (D-08). The router decides; the face only draws. */
 typedef enum {
@@ -128,6 +139,8 @@ typedef struct {
     int tool_b_kind;           /* the latest call; valid when tool_count > 1 */
     char tool_b_name[MA_FACE_TOOL_NAME_MAX];
     char tool_b_outcome[MA_FACE_TOOL_OUTCOME_MAX];
+    int prompt_kind;           /* ma_face_prompt_t: an announcement or an HA question; sticky within a turn */
+    char prompt_text[MA_FACE_PROMPT_MAX];
 } ma_face_view_t;
 
 /* link HA_DOWN, idle, not muted, no error, empty texts, turn_id 0. */
@@ -140,7 +153,9 @@ void ma_face_view_init(ma_face_view_t *v);
  * turn_id grew or when either view carried it, blink_mic_icon when either carried it. Within a
  * turn (same turn_id) answerer and handoff once set are kept against a later NONE or false, and a
  * view with a lower tool_count does not replace the tool records; a newer turn takes the incoming
- * values as they are. */
+ * values as they are. prompt_kind and prompt_text follow the same rule: within a turn a later NONE
+ * keeps the prompt and a later non-NONE kind replaces it (the text is sanitised); a newer turn takes
+ * the incoming values, so a prompt is cleared by the next turn. */
 bool ma_face_view_merge(ma_face_view_t *latest, const ma_face_view_t *incoming);
 
 /* ---- caption layouts and tool lines (03-UI-SPEC "Caption layout", "Tool-call lines") ---- */
@@ -159,6 +174,7 @@ typedef enum {
     MA_FACE_LAYOUT_P = 0,  /* Phase 2 error layout: request, state line, reply-audio-failed response */
     MA_FACE_LAYOUT_H,      /* Home Assistant or HA AI answer, and every turn before the router decides */
     MA_FACE_LAYOUT_A,      /* on-device agent: compact request, badge, up to two tool lines, response */
+    MA_FACE_LAYOUT_N,      /* announcement or HA question: label row and text row, no badge, no tool lines */
 } ma_face_layout_kind_t;
 
 typedef struct {
@@ -173,6 +189,21 @@ typedef struct {
 
 /* Fill `out` for a layout kind and the number of tool slots in use (0..2, larger values count as 2). */
 void ma_face_layout(ma_face_layout_kind_t kind, unsigned tool_slots, ma_face_layout_t *out);
+
+#define MA_FACE_LABEL_ANNOUNCE "Announcement"
+#define MA_FACE_LABEL_QUESTION "Home Assistant asks"
+
+typedef struct {
+    ma_face_layout_kind_t kind;  /* MA_FACE_LAYOUT_N, or MA_FACE_LAYOUT_H once a question has its transcript */
+    const char *label;           /* the label row text; NULL when kind is H */
+    bool show_text;              /* the text row has text (prompt_text is not empty) */
+} ma_face_prompt_layout_t;
+
+/* Layout choice for an announcement or HA question. Returns false (out untouched) when the view's
+ * prompt_kind is NONE or unknown: the Phase 3 layouts apply. Otherwise true: ANNOUNCE and QUESTION
+ * select Layout N with their label; a QUESTION view that carries request_text (the transcript of the
+ * answer) selects Layout H with label NULL. */
+bool ma_face_prompt_layout(const ma_face_view_t *v, ma_face_prompt_layout_t *out);
 
 /* Tool rows used by `total` calls: 0, 1, or 2 (three or more use slot A for "+N earlier"). */
 unsigned ma_face_tool_slots(unsigned total);
@@ -233,6 +264,87 @@ ma_touch_evt_t ma_touch_rec_feed(ma_touch_rec_t *rec, bool pressed, int16_t x, i
 #define MA_TOUCH_EDGE_LOST_MIN 48
 ma_touch_evt_t ma_touch_rec_feed_face(ma_touch_rec_t *rec, bool pressed, int16_t x, int16_t y,
                                       uint32_t now_ms, bool strip_visible);
+
+/* ---- Homie, the on-device agent's face (plan 04-09, D-09, D-25) ---- */
+
+/* Homie replaces the eyes while the on-device agent answers (answerer AGENT) in thinking, thinking-agent,
+ * speaking and idle. The caller adds the idle rule (the caption of the turn is still held). Listening,
+ * muted, disconnected and error never show Homie. NULL v is false. */
+bool ma_face_homie_wanted(const ma_face_view_t *v, ma_face_state_t st);
+/* The same rule from the answerer value alone (the renderer keeps no whole view). */
+bool ma_face_homie_wanted_for(int answerer, ma_face_state_t st);
+
+typedef struct {
+    int16_t x, y, w, h;  /* relative to the Homie box */
+    int16_t r;           /* corner radius */
+} ma_face_hpart_t;
+
+typedef struct {
+    int16_t box_w, box_h;
+    ma_face_hpart_t chimney, body, eye_l, eye_r, mouth;
+    int16_t roof[3][2];  /* the three roof points, relative to the box */
+    int16_t roof_w;      /* roof line width */
+} ma_face_homie_geom_t;
+
+typedef enum {
+    MA_FACE_HOMIE_GEOM_FULL = 0,  /* the UI-SPEC Homie: box 160 x 144 */
+    MA_FACE_HOMIE_GEOM_MARK,      /* the same six parts at 1/4 scale: the 40 x 36 mark (D-25) */
+} ma_face_homie_size_t;
+
+void ma_face_homie_geom(ma_face_homie_size_t size, ma_face_homie_geom_t *out);
+
+#define MA_FACE_MARK_X 32  /* top-left of the Homie mark on an agent screen */
+#define MA_FACE_MARK_Y 70
+
+/* ---- timers, ring and camera dot text and position rules (plan 04-09, HA-04, PRES-03) ---- */
+
+#define MA_FACE_RING_HINT "Tap or press to stop"
+
+/* The boxes the strings must fit (UI-SPEC): chip max width 336 less 2 x 16 padding at 24 px; ring name
+ * line 384 at 32 px; card name 200 at 24 px; Layout N label 384 at 20 px. */
+#define MA_FACE_CHIP_TEXT_PX 304
+#define MA_FACE_RING_LINE_PX 384
+#define MA_FACE_CARD_NAME_PX 200
+#define MA_FACE_LABEL_PX 384
+
+/* Width of an ASCII string in px in Montserrat 20, 24 or 32 (anything else counts as 24), from the
+ * LVGL 9.5.0 glyph advances, each rounded to whole pixels as LVGL does. Kerning is not counted.
+ * Non-printable bytes count 0. */
+unsigned ma_face_text_px(int font_px, const char *ascii);
+#define MA_FACE_TIMER_NAME_MAX 48
+
+typedef struct {
+    char name[MA_FACE_TIMER_NAME_MAX];  /* "" = unnamed */
+    uint32_t remaining_s;
+    bool due;                           /* reached zero and waiting to ring: shown as 0:00 */
+} ma_face_timer_t;
+
+typedef struct {
+    uint8_t n;                          /* tracked timers shown, 0..3, soonest first */
+    ma_face_timer_t e[3];
+    uint8_t ringing;                    /* timers ringing now */
+    bool ring_generic;                  /* the ringing timer is not tracked: "Timer done" */
+    char ring_name[MA_FACE_TIMER_NAME_MAX];
+} ma_face_timers_t;
+
+/* "m:ss", or "h:mm:ss" from one hour. Always NUL terminated; returns the length. */
+size_t ma_face_fmt_clock(uint32_t seconds, char *out, size_t cap);
+/* The chip: "{name} {m:ss}" with " +{N}" for N further tracked timers; "Timer {m:ss}" unnamed; the
+ * name is sanitised and cut to 12 characters (9 plus "..."), and cut further when the whole text would
+ * be wider than MA_FACE_CHIP_TEXT_PX (a name of wide letters), so the countdown is never the part that
+ * is cut off. "" when no timer is tracked. */
+size_t ma_face_chip_text(const ma_face_timers_t *t, char *out, size_t cap);
+/* A card row name: sanitised, cut to 14 (11 plus "...") and to MA_FACE_CARD_NAME_PX; empty gives
+ * "Timer {slot}". */
+size_t ma_face_card_name(const char *name, unsigned slot_1_based, char *out, size_t cap);
+/* The ring view: name_line "{name} is done" (name cut to 12 and to MA_FACE_RING_LINE_PX) or "Timer done"; more_line "+{N} more done"
+ * for N other ringing timers, else "". The hint line is MA_FACE_RING_HINT. */
+void ma_face_ring_lines(const ma_face_timers_t *t, char *name_line, size_t c1, char *more_line,
+                        size_t c3);
+/* The camera dot is visible exactly when the stream is open. */
+bool ma_face_dot_visible(bool stream_open);
+/* Dot centre y after `lit_minutes` lit: 240, 248, 232, 240, repeating every 10 minutes. */
+int32_t ma_face_dot_y(uint32_t lit_minutes);
 
 /* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
 

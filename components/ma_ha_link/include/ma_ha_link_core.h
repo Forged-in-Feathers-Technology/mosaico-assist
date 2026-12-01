@@ -37,6 +37,8 @@ extern "C" {
 #define MA_LINK_OUT_MAX        8
 #define MA_LINK_PIPELINE_CAP   64        /* pipeline id with its NUL (same as ma_ha_cfg) */
 #define MA_LINK_AGENT_LIST_MS  20000u    /* an agent list left unanswered this long is given up on */
+#define MA_LINK_SAT_RETRY_MS   60000u    /* satellite template re-sent this long after a render found nothing */
+#define MA_LINK_ENT_OUT_MAX    3         /* entity outputs one incoming event can produce */
 
 typedef enum {
     MA_LINK_UNCONFIGURED,   /* no URL or no token */
@@ -57,6 +59,10 @@ typedef enum {
     MA_LINK_CMD_CONVERSATION_TO, /* a conversation to a chosen agent (D-02); the result is delivered
                                     like MA_LINK_CMD_CONVERSATION's */
     MA_LINK_CMD_AGENT_LIST,      /* the core's own request once UP; its answer is consumed by the core */
+    MA_LINK_CMD_SUBSCRIBE_ENTITIES, /* the core's own: the question helper and the camera switch (D-21, D-20) */
+    MA_LINK_CMD_RENDER_TEMPLATE,    /* the core's own: satellite discovery (D-22) */
+    MA_LINK_CMD_CALL_SERVICE,       /* the core's own: the occupancy helper (PRES-02); built by set_occupancy */
+    MA_LINK_CMD_ANSWER,             /* a consumer command: write the answer helper (D-21); text is the answer */
 } ma_ha_link_cmd_t;
 
 typedef enum {
@@ -85,18 +91,31 @@ typedef enum {
     MA_LINK_OUT_SEND_TEXT,       /* the core's own sends: auth, the pipeline list, the agent list */
     MA_LINK_OUT_STATUS,
     MA_LINK_OUT_DELIVER,         /* msg, json, len are valid only until the next call */
+    MA_LINK_OUT_ENTITY,          /* entity_kind, json = the state text, len; valid until the next call */
+    MA_LINK_OUT_SATELLITE,       /* json = the discovered satellite id, "" when none; valid until the next call */
 } ma_ha_link_act_t;
+
+typedef enum {
+    MA_LINK_ENTITY_QUESTION,     /* a new non-empty text in the question helper (one per change) */
+    MA_LINK_ENTITY_CONTROL,      /* the camera switch state: on, off, unavailable, unknown (D-20) */
+} ma_ha_link_entity_t;
 
 typedef enum {
     MA_LINK_SEND_AUTH,
     MA_LINK_SEND_PIPELINE_LIST,
     MA_LINK_SEND_AGENT_LIST,     /* after UP: build with ma_ha_link_core_build(MA_LINK_CMD_AGENT_LIST) */
+    MA_LINK_SEND_SUBSCRIBE_ENTITIES,   /* build with MA_LINK_CMD_SUBSCRIBE_ENTITIES */
+    MA_LINK_SEND_RENDER_TEMPLATE,      /* build with MA_LINK_CMD_RENDER_TEMPLATE */
+    MA_LINK_SEND_OCCUPANCY,            /* build with MA_LINK_CMD_CALL_SERVICE */
+    MA_LINK_SEND_UNSUBSCRIBE_ENTITIES, /* build with MA_LINK_CMD_UNSUBSCRIBE, arg = out.arg */
 } ma_ha_link_send_t;
 
 typedef struct {
     ma_ha_link_act_t act;
     ma_ha_link_send_t send_kind;
     uint32_t id;                 /* SEND_TEXT: the command id (0 for auth) */
+    uint32_t arg;                /* SEND_UNSUBSCRIBE_ENTITIES: the subscription to end */
+    ma_ha_link_entity_t entity_kind;   /* OUT_ENTITY */
     ma_ha_link_status_t status;
     const ma_ha_msg_t *msg;
     const char *json;
@@ -153,9 +172,34 @@ typedef struct {
     uint32_t retry_at_ms;
     bool retry_armed;
     uint32_t rng;
+    /* entities: the question helper, the camera switch and the occupancy helper (D-20, D-21, PRES-02).
+     * Nothing is subscribed or sent until ma_ha_link_core_set_entities is called once. */
+    bool ent_enabled;
+    bool ent_dirty;              /* (re)subscribe at the next step while UP */
+    char control[MA_HA_ENTITY_ID_CAP];     /* camera switch entity, "" when none */
+    char occ_entity[MA_HA_ENTITY_ID_CAP];  /* occupancy helper, "" when none */
+    uint32_t ent_sub_id;         /* the live entity subscription, 0 when none */
+    char question_seen[MA_HA_STATE_MAX];   /* last state of the question helper (snapshot or change) */
+    char ent_text[MA_LINK_ENT_OUT_MAX][MA_HA_STATE_MAX];   /* what OUT_ENTITY points at */
+    size_t ent_text_n;
+    bool occ_set;                /* a desired occupancy exists */
+    bool occ_desired;
+    bool occ_sent_valid;         /* occ_sent was sent in this session */
+    bool occ_sent;
+    /* satellite id (D-22) */
+    char device_name[MA_HA_SAT_NAME_MAX + 1];   /* "" when the name is unusable: no template is sent */
+    char sat_manual[MA_HA_ENTITY_ID_CAP];
+    char sat_found[MA_HA_ENTITY_ID_CAP];        /* discovered by the template, "" when not exactly one */
+    bool tmpl_dirty;
+    uint32_t tmpl_sub_id;
+    bool tmpl_sent;              /* a template went out in this session, at tmpl_sent_ms */
+    uint32_t tmpl_sent_ms;
     /* counters */
     unsigned dropped;            /* messages with an unknown id */
     unsigned bad;                /* messages that did not parse */
+    unsigned helper_errors;      /* an answer or occupancy call, or the entity subscription, failed */
+    unsigned questions;          /* OUT_ENTITY(QUESTION) produced */
+    unsigned template_errors;    /* the satellite template failed or returned something unusable */
     /* scratch (heap, never a task stack) */
     ma_ha_msg_t msg;             /* about 3.2 KB */
     ma_ha_pipeline_list_t list;  /* about 4.6 KB */
@@ -199,6 +243,29 @@ const char *ma_ha_link_core_first_agent(const ma_ha_link_core_t *c);
 int ma_ha_link_core_build_conversation_to(const ma_ha_link_core_t *c, uint32_t id, const char *text,
                                           const char *agent_id, const char *conversation_id_or_null,
                                           char *out, size_t cap);
+
+/*
+ * Entities (D-20, D-21, PRES-02, D-22). These record what the device wants; the matching sends and
+ * outputs come out of the NEXT ma_ha_link_core_step (the glue feeds a tick right after the call), so
+ * a call made while the link is down costs nothing and is applied at the next UP.
+ *
+ * set_entities: control (the camera switch) and occupancy (an input_boolean) are entity ids or ""
+ *   for none; a value that is not a valid entity id counts as "". The first call turns the entity
+ *   subscription on (question helper, plus control when set). A changed control while UP
+ *   unsubscribes the old subscription and subscribes the new list without a reconnect.
+ * set_satellite: device_name feeds the discovery template (outside ^[A-Za-z0-9 _-]{1,32}$ it is
+ *   ignored: no template); manual_id is the fallback assist_satellite id ("" none).
+ * set_occupancy: the desired state, sent as turn_on/turn_off while UP when it differs from what was
+ *   sent in this session, and again after every (re)connect; the latest state wins.
+ * satellite_id: the effective id: the discovered one when the template found exactly one, else the
+ *   manual one, else NULL.
+ */
+void ma_ha_link_core_set_entities(ma_ha_link_core_t *c, const char *control_or_empty,
+                                  const char *occupancy_or_empty, uint32_t now_ms);
+void ma_ha_link_core_set_satellite(ma_ha_link_core_t *c, const char *device_name,
+                                   const char *manual_id_or_empty, uint32_t now_ms);
+void ma_ha_link_core_set_occupancy(ma_ha_link_core_t *c, bool occupied, uint32_t now_ms);
+const char *ma_ha_link_core_satellite_id(const ma_ha_link_core_t *c);
 
 static inline bool ma_ha_link_core_ready(const ma_ha_link_core_t *c)
 {

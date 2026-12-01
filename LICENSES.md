@@ -4,7 +4,7 @@ This file lists the licence of every component that can end up in a firmware bui
 repository, with the file the statement was read from. It answers one question: what do we
 know, and what do we not know, before anything is published. It is not legal advice.
 
-156 locked components and 28 other items are listed. 18 rows say UNKNOWN (licence not established from a file) and 24 rows are under an ESPRESSIF licence that limits use to Espressif products.
+159 locked components and 28 other items are listed. 18 rows say UNKNOWN (licence not established from a file) and 24 rows are under an ESPRESSIF licence that limits use to Espressif products.
 
 Rules this file keeps (`python3 tools/ci/check_licenses.py` enforces them):
 
@@ -87,6 +87,8 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/cjson | 1.7.19~2 | MIT | managed_components/espressif__cjson/LICENSE (a byte-equal host-test-only copy, never compiled into firmware, lives in tools/ci/ma_host/cjson/) | permitted by the licence text (keep the notice with any binary) |
 | espressif/cmake_utilities | 0.5.3 | Apache-2.0 | managed_components/espressif__cmake_utilities/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/dhara | bf64ec0f2ca22acb5aaebe063ec4468565b6fe0a | ISC | managed_components/espressif__dhara/LICENSE (vendored from the esp-mosaico-bsp repository) | permitted by the licence text (keep the notice with any binary) |
+| espressif/dl_fft | 0.8.0 | MIT (read from `license:` in the component manifest; no licence file ships); source headers also say Apache-2.0 (4) | managed_components/espressif__dl_fft/idf_component.yml | permitted: both identifiers found are permissive; no licence text ships with the component, so there is no notice file to keep beyond the manifest |
+| espressif/esp-dl | 3.3.15 | MIT | managed_components/espressif__esp-dl/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp-dsp | 1.8.2 | Apache-2.0; source headers also say CC0-1.0 (3) | managed_components/espressif__esp-dsp/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/esp-gsp | 1.9.0 | ESPRESSIF Modified MIT (Espressif products only) | managed_components/espressif__esp-gsp/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/esp_asrc | 1.0.1 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (2) | managed_components/espressif__esp_asrc/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
@@ -124,6 +126,7 @@ or not the pinned build links it into the binary: the lock does not say).
 | espressif/gmf_fft | 1.0.0 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Apache-2.0 (16) | managed_components/espressif__gmf_fft/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/gmf_io | 1.0.0 | ESPRESSIF Modified MIT (Espressif products only); source headers also say Unlicense OR CC0-1.0 (1) | managed_components/espressif__gmf_io/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
 | espressif/gmf_video | 1.0.3 | ESPRESSIF Modified MIT (Espressif products only) | managed_components/espressif__gmf_video/LICENSE | the licence text permits redistribution for use with Espressif products only; the target hardware is Espressif's ESP-Mosaico; not confirmed with Espressif for this project |
+| espressif/human_face_detect | 0.5.2 | MIT | managed_components/espressif__human_face_detect/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/i2c_bus | 1.5.2 | Apache-2.0 | managed_components/espressif__i2c_bus/license.txt | permitted by the licence text (keep the notice with any binary) |
 | espressif/led_strip | 3.1.1 | Apache-2.0; source headers also say Unlicense OR CC0-1.0 (2) | managed_components/espressif__led_strip/LICENSE | permitted by the licence text (keep the notice with any binary) |
 | espressif/lua | 5.5.1 | MIT; source headers also say Apache-2.0 (3), Unlicense OR CC0-1.0 (1) | managed_components/espressif__lua/LICENSE | permitted by the licence text (keep the notice with any binary) |

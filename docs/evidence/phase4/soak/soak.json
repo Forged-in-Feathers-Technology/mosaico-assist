@@ -1,0 +1,23 @@
+{
+  "drift": {
+    "int_free": {
+      "change": 156,
+      "first5_median": 115167,
+      "last5_median": 115323
+    },
+    "int_largest": {
+      "change": 0,
+      "first5_median": 48128,
+      "last5_median": 48128
+    }
+  },
+  "drift_limit": 2048,
+  "floor": 20480,
+  "floor_seen": 114983,
+  "marks": 66,
+  "min_seconds": 3600.0,
+  "reasons": [],
+  "span_s": 3900.0,
+  "verdict": "PASS",
+  "warmup_marks": 6
+}

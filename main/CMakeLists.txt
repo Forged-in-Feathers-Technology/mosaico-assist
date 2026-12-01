@@ -18,9 +18,14 @@ idf_component_register(
         gen_bmgr_codes
         ma_agent
         ma_face
+        ma_ha_cfg
+        ma_ha_link
         ma_ha_tools
+        ma_ha_web
         ma_memprobe
+        ma_presence
         ma_voice
+        ma_wyoming
         mosaico_camera_service
         mosaico_bsp_bmgr_bridge
         mosaico_boot_splash

@@ -14,6 +14,7 @@
 
 #include "esp_err.h"
 #include "ma_face_model.h"
+#include "ma_screen_spec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,8 +42,9 @@ esp_err_t ma_face_set_view(const ma_face_view_t *v);
  * Gestures reported by the face. The face renders views and reports gestures; it never starts
  * or cancels a turn itself. All three run on the LVGL task and MUST return fast: post to your
  * own queue and return. NULL members are skipped.
- *   on_cancel_tap  a tap outside a visible strip while a turn runs (listening, thinking, speaking).
- *                  A tap never starts a turn.
+ *   on_cancel_tap  a tap outside a visible strip while a turn runs (listening, thinking, speaking), or
+ *                  while a timer rings (the hub stops the ring, D-08), or while the stage is not ACTIVE
+ *                  (the hub wakes the screen; the tap is consumed). A tap never starts a turn.
  *   on_mute        the mic toggle was pressed; `muted` is the new value (the icon already
  *                  follows; ma_face_set_muted() confirms or corrects it).
  *   on_volume      the slider: (pct, false) while dragging, (pct, true) once on release. pct is a
@@ -63,6 +65,68 @@ void ma_face_set_volume(int pct);
 
 /** Set the strip's mic toggle and the Mic on / Mic off text; never calls back (any task). */
 void ma_face_set_muted(bool muted);
+
+/* ---- plan 04-12: overlays, ring, camera dot, sleep stages, look-up ---- */
+
+/**
+ * Hand the face the timer snapshot (HA-04). Callable from any task: the snapshot is copied under the
+ * face's mutex and drawn on the LVGL task within one tick. Tracked timers (`n`, soonest first) show
+ * as the chip and the card and count down locally from the moment they arrive; `ringing` > 0 puts the
+ * face into the ring view (state MA_FACE_RINGING). Send a new snapshot on every change from the hub,
+ * not once a second. NULL is an empty snapshot.
+ */
+void ma_face_set_timers(const ma_face_timers_t *t);
+
+/**
+ * The camera indicator (PRES-03, D-16): true exactly while the camera stream is open, false when it is
+ * truly stopped. Pass the stream state, never the presence setting. The dot lives on the display's top
+ * layer, so no screen, card, ring view or sleep stage covers it. Callable from any task. Returns false when
+ * the request could not be queued (face busy); the caller retries.
+ */
+bool ma_face_set_camera_dot(bool stream_open);
+
+/** The sleep stages (D-18). The face only renders them; the schedule belongs to the caller. */
+typedef enum {
+    MA_FACE_STAGE_ACTIVE = 0, /* saved brightness */
+    MA_FACE_STAGE_DIM,        /* 20% of the saved brightness, face keeps animating */
+    MA_FACE_STAGE_OFF,        /* 0%, then the panel is switched off and the face animation is paused */
+    MA_FACE_STAGE_DOT_ONLY,   /* panel on at the dim level, every face object hidden, only the dot lit */
+} ma_face_stage_t;
+
+/** Request a stage (any task; the newest request wins within a tick). The saved brightness is read from
+ * the display service whenever the stage leaves ACTIVE; ACTIVE ramps back to it over 300 ms. */
+void ma_face_set_stage(ma_face_stage_t s);
+
+/** The stage the face has rendered so far (the last one applied on the LVGL task). */
+ma_face_stage_t ma_face_stage(void);
+
+/** The presence glance (D-13): both eyes up 16 px over 200 ms, hold 1,500 ms, back over 400 ms. Does
+ * nothing unless the face is idle with eyes showing; no Homie, no sound, no caption. Any task. */
+void ma_face_look_up(void);
+
+/** Close the timer card now (any task). Call it when a higher-priority screen appears. */
+void ma_face_close_card(void);
+
+/** True while the timer card is open (any task). */
+bool ma_face_card_open(void);
+
+/* ---- plan 04-17: the agent screen (UI-04, UI-05, D-10, D-11, D-25) ---- */
+
+/**
+ * Show the agent screen `screen_seq` (any task). The spec is copied; the pointer is not kept. The LVGL
+ * task builds a separate 480 x 480 screen on the face's display session within one tick; a screen that
+ * shows already is replaced. Pass what the hub's arbiter validated: the renderer draws it as given.
+ */
+void ma_face_screen_show(uint32_t screen_seq, const ma_screen_spec_t *spec);
+
+/** The time box of screen `screen_seq` starts now: the expiry bar runs for box_ms (any task). */
+void ma_face_screen_box_start(uint32_t screen_seq, uint32_t box_ms);
+
+/** Delete the agent screen `screen_seq` and load the face again, no fade (any task). Another seq is ignored. */
+void ma_face_screen_hide(uint32_t screen_seq);
+
+/** True from ma_face_screen_show until the matching hide (any task). A tap then reaches the hub. */
+bool ma_face_screen_shown(void);
 
 #ifdef __cplusplus
 }

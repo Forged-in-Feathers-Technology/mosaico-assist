@@ -16,6 +16,11 @@
 #include "ma_ha_tools.h"
 #include "ma_memprobe.h"
 #include "ma_voice.h"
+#include "ma_wyoming.h"
+#include "ma_ha_web.h"
+#include "ma_ha_link_sat.h"
+#include "ma_ha_cfg.h"
+#include "ma_presence.h"
 #include "esp_iris.h"
 #include "iris_ota_support.h"
 #include "claw_version.h"
@@ -885,6 +890,165 @@ static esp_err_t main_install_touch_mux(void)
     return ESP_OK;
 }
 
+/* GET /api/ha status (plan 04-13): the satellite state from ma_wyoming; presence_state off until plan
+ * 04-19 extends it; satellite_discovered is the id the link found (plan 04-15), "" when none. */
+static void main_ha_status(ma_ha_web_status_t *out, void *ctx)
+{
+    (void)ctx;
+#if CONFIG_MA_PRESENCE_ENABLE
+    snprintf(out->presence_state, sizeof out->presence_state, "%s", ma_presence_state_name());
+#else
+    snprintf(out->presence_state, sizeof out->presence_state, "off");
+#endif
+    snprintf(out->satellite_state, sizeof out->satellite_state, "%s", ma_wyo_sat_state_name(ma_wyoming_state()));
+    if (!ma_ha_link_satellite_discovered(out->satellite_discovered, sizeof out->satellite_discovered)) {
+        out->satellite_discovered[0] = '\0';
+    }
+}
+
+#if CONFIG_MA_PRESENCE_ENABLE
+/* Presence glue (plan 04-19): ma_presence never reads the HA config (privacy source rule), so this file maps the
+ * cfg view to plain settings. Every callback runs on another task and only posts. The hub (ma_voice_sat.c) drives
+ * the camera dot from ma_voice_post_camera_stream, so the dot follows the stream that really opened or stopped. */
+static void main_pres_on_stream(bool open, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_camera_stream(open);
+}
+
+static void main_pres_on_publish(bool occupied, void *ctx)
+{
+    (void)ctx;
+    ma_ha_link_set_occupancy(occupied);
+}
+
+static void main_pres_on_wake(void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_presence_wake();
+}
+
+static void main_pres_on_clear(void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_presence_clear();
+}
+
+static void main_pres_control(bool on, void *ctx)
+{
+    (void)ctx;
+    ma_presence_set_remote(on);
+}
+
+static void main_pres_turn(bool in_turn, void *ctx)
+{
+    (void)ctx;
+    ma_presence_set_turn(in_turn);
+}
+
+/* False when the stored settings cannot be read: the caller then leaves presence as it is. */
+static bool main_pres_settings(ma_presence_settings_t *out)
+{
+    ma_ha_cfg_view_t v;
+    if (ma_ha_cfg_get(&v) != ESP_OK) {
+        return false;
+    }
+    switch (v.presence_mode) {
+    case MA_HA_PRES_MODE_ON:
+        out->mode = MA_PRES_MODE_ON;
+        break;
+    case MA_HA_PRES_MODE_HA:
+        out->mode = MA_PRES_MODE_HA;
+        break;
+    case MA_HA_PRES_MODE_OFF:
+    default:
+        out->mode = MA_PRES_MODE_OFF;
+        break;
+    }
+    out->clear_s = v.presence_clear_s;
+    /* The cfg view cannot tell a stored STOP from no stored value: only an explicit HOLD overrides the
+     * Kconfig default (CONFIG_MA_PRESENCE_PAUSE_DEFAULT_*). */
+    switch (v.presence_pause) {
+    case MA_HA_PRES_PAUSE_HOLD:
+        out->pause_set = true;
+        out->pause = MA_PRES_PAUSE_HOLD;
+        break;
+    case MA_HA_PRES_PAUSE_STOP:
+    default:
+        out->pause_set = false;
+        out->pause = MA_PRES_PAUSE_STOP;
+        break;
+    }
+    return true;
+}
+
+/* ma_ha_cfg change callback (runs on the saving task): re-read, map, post. */
+static void main_pres_cfg_changed(void *ctx)
+{
+    (void)ctx;
+    ma_presence_settings_t st;
+    if (main_pres_settings(&st)) {
+        ma_presence_apply_settings(&st);
+    }
+}
+#endif
+
+#if CONFIG_MA_WYOMING_ENABLE
+/* Wyoming callbacks (plan 04-14): they run on a connection task and only copy into the hub's queue. */
+static void main_wyo_on_timer(const ma_wyo_evt_t *e, void *ctx)
+{
+    (void)ctx;
+    ma_timer_evt_t t;
+    memset(&t, 0, sizeof t);
+    switch (e->kind) {
+    case MA_WYO_EVT_TIMER_STARTED:   t.kind = MA_TIMER_EVT_STARTED; break;
+    case MA_WYO_EVT_TIMER_UPDATED:   t.kind = MA_TIMER_EVT_UPDATED; break;
+    case MA_WYO_EVT_TIMER_CANCELLED: t.kind = MA_TIMER_EVT_CANCELLED; break;
+    case MA_WYO_EVT_TIMER_FINISHED:  t.kind = MA_TIMER_EVT_FINISHED; break;
+    default:                         return;
+    }
+    snprintf(t.id, sizeof t.id, "%s", e->timer_id);
+    snprintf(t.name, sizeof t.name, "%s", e->timer_name);
+    t.total_seconds = e->total_seconds;
+    t.is_active = e->is_active;
+    ma_voice_post_timer_event(&t);
+}
+
+static void main_wyo_on_announce_ready(uint32_t id, uint32_t rate, uint32_t samples, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_announce_ready(id, rate, samples);
+}
+
+static void main_wyo_on_announce_cancel(uint32_t id, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_announce_cancel(id);
+}
+#endif
+
+/* Plan 04-17 (UI-04): the hub's agent screen actions go to the face's renderer. Called on the voice
+ * service task; the face only copies and draws on its own task. */
+static void main_screen_show(uint32_t seq, const ma_screen_spec_t *spec, uint32_t box_ms, void *ctx)
+{
+    (void)box_ms;
+    (void)ctx;
+    ma_face_screen_show(seq, spec);
+}
+
+static void main_screen_hide(uint32_t seq, int reason, void *ctx)
+{
+    (void)reason;
+    (void)ctx;
+    ma_face_screen_hide(seq);
+}
+
+static void main_screen_box_start(uint32_t seq, uint32_t box_ms, void *ctx)
+{
+    (void)ctx;
+    ma_face_screen_box_start(seq, box_ms);
+}
+
 void app_main(void)
 {
     ma_mem_mark("boot");
@@ -1213,6 +1377,13 @@ void app_main(void)
             .llm_visible_by_default = true,
             .reg = ma_agent_register_ha_tools,
         }));
+    ESP_ERROR_CHECK(app_capabilities_register_external_group(
+        &(app_capability_external_group_t) {
+            .group_id = MA_SCREEN_GROUP_ID,
+            .display_name = "Agent screens",
+            .llm_visible_by_default = true,
+            .reg = ma_agent_register_screen,
+        }));
     ma_mem_mark("claw.pre");
     ESP_ERROR_CHECK(app_claw_start(s_claw_config, s_hw_registry));
     ma_mem_mark("claw.post");
@@ -1228,7 +1399,43 @@ void app_main(void)
         ESP_LOGW(TAG, "Saved audio volume was not restored: %s",
                  esp_err_to_name(restore_err));
     }
+#if CONFIG_MA_PRESENCE_ENABLE
+    ma_ha_link_set_control_hook(main_pres_control, NULL); /* before the link can be UP */
+#endif
     ESP_ERROR_CHECK_WITHOUT_ABORT(ma_voice_service_start(s_app_settings));
+    static const ma_voice_screen_sink_t screen_sink = {
+        .show = main_screen_show, .hide = main_screen_hide, .box_start = main_screen_box_start, .ctx = NULL};
+    ma_voice_set_screen_sink(&screen_sink);
+    ma_agent_set_screen_handler(ma_voice_screen_request);
+#if CONFIG_MA_WYOMING_ENABLE
+    ma_mem_mark("wyo.pre");
+    static const ma_voice_announce_src_t wyo_src = {.read = ma_wyoming_announce_read,
+                                                    .finished = ma_wyoming_announce_finished};
+    ma_voice_set_announce_source(&wyo_src);
+    static const ma_wyoming_cbs_t wyo_cbs = {.on_timer = main_wyo_on_timer,
+                                             .on_announce_ready = main_wyo_on_announce_ready,
+                                             .on_announce_cancel = main_wyo_on_announce_cancel};
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ma_wyoming_start(&wyo_cbs));
+    ma_ha_link_set_satellite_name(ma_wyoming_device_name());
+    ma_mem_mark("wyo.post");
+#endif
+    ma_ha_web_set_status_provider(main_ha_status, NULL);
+#if CONFIG_MA_PRESENCE_ENABLE
+    {
+        ma_mem_mark("pres.start.pre");
+        static const ma_presence_cbs_t pres_cbs = {.on_stream = main_pres_on_stream,
+                                                   .on_publish = main_pres_on_publish,
+                                                   .on_wake = main_pres_on_wake,
+                                                   .on_clear = main_pres_on_clear,
+                                                   .ctx = NULL};
+        ma_presence_settings_t pres_set = {.mode = MA_PRES_MODE_OFF};
+        (void)main_pres_settings(&pres_set);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(ma_presence_start(&pres_cbs, &pres_set));
+        ESP_ERROR_CHECK_WITHOUT_ABORT(ma_ha_cfg_add_change_cb(main_pres_cfg_changed, NULL));
+        ma_voice_set_turn_hook(main_pres_turn, NULL);
+        ma_mem_mark("pres.start.post");
+    }
+#endif
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK) {
         ESP_ERROR_CHECK(http_server_start());
@@ -1245,6 +1452,7 @@ void app_main(void)
         ma_mem_mark("healthy");
     }
     ma_mem_replay();
+    ma_mem_soak_start();
 
 #if CONFIG_APP_CLAW_MOSAIC_GSP_ENABLE
     if (wifi_err == ESP_OK && s_config->wifi_ssid[0] != '\0') {

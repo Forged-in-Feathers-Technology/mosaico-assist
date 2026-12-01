@@ -25,6 +25,8 @@
 #include "esp_err.h"
 #include "ma_agent_core.h"
 #include "ma_ha_tools_line.h"
+#include "ma_screen_arbiter.h"
+#include "ma_screen_spec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +59,25 @@ void ma_agent_cancel(uint32_t turn_id);
 
 /* MA_AGENT_NOT_READY_NO_KEY when the LLM page has no usable key for voice (D-10, RTR-04). */
 ma_agent_ready_t ma_agent_ready(void);
+
+/* ---- the agent screen capability (plan 04-17, UI-04, D-11) ---- */
+
+/* The voice turn id when request_id is the in-flight voice request, else 0 (a web chat request). */
+uint32_t ma_agent_voice_turn_of(uint32_t request_id);
+
+/* Where screen_show sends a validated spec (main sets it to ma_voice_screen_request: ma_voice depends
+ * on ma_agent, so the reverse dependency would be a cycle). The handler may block up to timeout_ms
+ * and answers with the arbiter's verdict; BUSY on timeout. No handler: screen_show answers busy. */
+typedef ma_arb_verdict_t (*ma_agent_screen_handler_t)(const ma_screen_spec_t *spec, uint32_t owner_turn,
+                                                      uint32_t timeout_ms);
+void ma_agent_set_screen_handler(ma_agent_screen_handler_t fn);
+
+/* The app_capability_external_group_t .reg of cap_screen: installs the policy, then registers the
+ * group with its one tool, screen_show. */
+esp_err_t ma_agent_register_screen(const app_claw_config_t *config, const app_claw_storage_paths_t *paths);
+
+/* Counters of the screen_show tool for the MASCR line (any task). */
+void ma_agent_screen_stats(uint32_t *invalid, uint32_t *truncated);
 
 #ifdef __cplusplus
 }

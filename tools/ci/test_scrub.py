@@ -175,6 +175,16 @@ class GoldenHaJson(unittest.TestCase):
         self.assertIn("plain_key", out)
         self.assertEqual(planted_surviving(json.dumps(out)), [])
 
+    def test_an_empty_string_stays_empty(self):
+        self.assertEqual(scrub.scrub_json({"s": "", "t": "x"})["s"], "")
+
+    def test_subscribe_entities_diff_keys_survive_and_other_punctuation_keys_do_not(self):
+        out = scrub.scrub_json({"c": {"input_boolean.mosaico_test_lamp": {"+": {"s": "on"}, "-": {"a": []}}},
+                                "*": 1, "++": 2})
+        self.assertEqual(list(out["c"][HELPER]), ["+", "-"])
+        self.assertNotIn("*", out)
+        self.assertNotIn("++", out)
+
     def test_equal_inputs_stay_equal_and_different_stay_different(self):
         out = scrub.scrub_json({"a": {"entity_id": "light.one"}, "b": {"entity_id": "light.one"},
                                 "c": {"entity_id": "light.two"}})
@@ -420,6 +430,17 @@ class CheckGate(unittest.TestCase):
             third = self.dir / "third.jsonl"
             third.write_text(json.dumps({"type": "result", "result": {"entity_id": name}}) + "\n")
             self.assertEqual(run_cli("--check", third).returncode, 1, name)
+
+    def test_documented_project_ids_survive_in_text_and_nothing_near_them_does(self):
+        kept = self.dir / "kept.md"
+        kept.write_text("Set `input_text.mosaico_question`, read input_text.mosaico_answer, run "
+                        "script.mosaico_ask and assist_satellite.announce.\n")
+        self.assertEqual(run_cli("--check", kept).returncode, 0)
+        for name in ("input_text.mosaico_question_2", "input_text.kitchen_question",
+                     "script.mosaico_ask2", "light.mosaico_question"):
+            other = self.dir / "other.md"
+            other.write_text("Set %s now.\n" % name)
+            self.assertEqual(run_cli("--check", other).returncode, 1, name)
 
     def test_check_never_prints_the_matched_value(self):
         raw = self.write_raw_jsonl()

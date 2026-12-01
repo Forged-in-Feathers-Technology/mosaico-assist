@@ -10,11 +10,17 @@
  *   until FROM TO STEP          tick from FROM in STEP ms; stop at the first OPEN
  *   cmd KIND [SUB] [TEXT...]    stt | conv | tts | unsub ; prints id and the built text
  *   cmd convto AGENT CONVID|- TEXT...   conversation to a chosen agent (CONVID - is none)
+ *   entities NOW CONTROL|- OCCUPANCY|-   set_entities, then a tick at NOW
+ *   satellite NOW NAME MANUAL|-         set_satellite (NAME - is none), then a tick at NOW
+ *   occupancy NOW 0|1                   set_occupancy, then a tick at NOW
+ *   answer NOW TEXT...                  MA_LINK_CMD_ANSWER: prints "SEND ANSWER <json>" or none
  *   abort ID
  *   bld agents|list ID          the core's own request text built for ID (what the glue sends)
  *   info
  * Each command prints one line of tab-separated outputs ("none" for no output):
- *   open, close, send:auth, send:list:ID, send:agents:ID, status:NAME, deliver:KIND:ID[:EVENT:handler=N]
+ *   open, close, send:auth, send:list:ID, send:agents:ID, status:NAME, deliver:KIND:ID[:EVENT:handler=N],
+ *   SEND KIND JSON (entity, template, occupancy and unsubscribe sends, built like the glue builds them),
+ *   OUT ENTITY question|control STATE, OUT SATELLITE ID|-
  */
 #include <stdbool.h>
 #include <stdio.h>
@@ -59,6 +65,30 @@ static const char *msg_kind(const ma_ha_msg_t *m)
     }
 }
 
+/* The new sends, built the way the glue builds them (ma_ha_link_core_build). */
+static void print_send(const ma_ha_link_out_t *x)
+{
+    static const struct {
+        ma_ha_link_send_t send;
+        ma_ha_link_cmd_t cmd;
+        const char *name;
+    } table[] = {
+        {MA_LINK_SEND_SUBSCRIBE_ENTITIES, MA_LINK_CMD_SUBSCRIBE_ENTITIES, "SUBSCRIBE_ENTITIES"},
+        {MA_LINK_SEND_RENDER_TEMPLATE, MA_LINK_CMD_RENDER_TEMPLATE, "RENDER_TEMPLATE"},
+        {MA_LINK_SEND_OCCUPANCY, MA_LINK_CMD_CALL_SERVICE, "OCCUPANCY"},
+        {MA_LINK_SEND_UNSUBSCRIBE_ENTITIES, MA_LINK_CMD_UNSUBSCRIBE, "UNSUBSCRIBE_ENTITIES"},
+    };
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        if (table[i].send == x->send_kind) {
+            char msg[1024];
+            const int len = ma_ha_link_core_build(&g_c, table[i].cmd, x->id, NULL, x->arg, msg, sizeof msg);
+            printf("SEND %s %s", table[i].name, len > 0 ? msg : "BUILD_FAILED");
+            return;
+        }
+    }
+    printf("SEND ?");
+}
+
 static void print_outs(const ma_ha_link_outs_t *o)
 {
     if (o->n == 0) {
@@ -78,9 +108,18 @@ static void print_outs(const ma_ha_link_outs_t *o)
                 printf("send:auth");
             } else if (x->send_kind == MA_LINK_SEND_AGENT_LIST) {
                 printf("send:agents:%u", x->id);
-            } else {
+            } else if (x->send_kind == MA_LINK_SEND_PIPELINE_LIST) {
                 printf("send:list:%u", x->id);
+            } else {
+                print_send(x);
             }
+            break;
+        case MA_LINK_OUT_ENTITY:
+            printf("OUT ENTITY %s %s", x->entity_kind == MA_LINK_ENTITY_QUESTION ? "question" : "control",
+                   x->json);
+            break;
+        case MA_LINK_OUT_SATELLITE:
+            printf("OUT SATELLITE %s", x->json[0] != '\0' ? x->json : "-");
             break;
         case MA_LINK_OUT_STATUS: printf("status:%s", status_name(x->status)); break;
         case MA_LINK_OUT_DELIVER:
@@ -138,10 +177,13 @@ int main(void)
         }
         if (strcmp(cmd, "info") == 0) {
             printf("status=%s\tphase=%s\tpending=%zu\tpipeline=%s\tengine=%s\tlanguage=%s\tdropped=%u\t"
-                   "bad=%u\tattempt=%u\tagents_ok=%d\ttruncated=%d\tagents=",
+                   "bad=%u\tattempt=%u\tagents_ok=%d\ttruncated=%d\thelper_errors=%u\tquestions=%u\t"
+                   "template_errors=%u\tsat=%s\tagents=",
                    g_c.status_set ? status_name(g_c.status) : "none", phase_name(g_c.phase),
                    pending_count(), g_c.pipeline, g_c.engine, g_c.language, g_c.dropped, g_c.bad,
-                   g_c.attempt, g_c.agents_ok, g_c.agents.truncated);
+                   g_c.attempt, g_c.agents_ok, g_c.agents.truncated, g_c.helper_errors, g_c.questions,
+                   g_c.template_errors, ma_ha_link_core_satellite_id(&g_c) != NULL
+                                            ? ma_ha_link_core_satellite_id(&g_c) : "-");
             for (size_t i = 0; i < g_c.agents.count; i++) {
                 printf("%s%s", i > 0 ? "," : "", g_c.agents.agents[i].id);
             }
@@ -212,6 +254,64 @@ int main(void)
                 len = ma_ha_link_core_build(&g_c, k, id, text, sub, msg, sizeof msg);
             }
             printf("id=%u\ttext=%s\n", id, len > 0 ? msg : "");
+            continue;
+        }
+        if (strcmp(cmd, "answer") == 0) {
+            unsigned t = 0;
+            int o2 = 0;
+            if (sscanf(rest, "%u%n", &t, &o2) < 1) {
+                printf("bad\n");
+                continue;
+            }
+            const char *text = rest + o2;
+            while (*text == ' ') {
+                text++;
+            }
+            const uint32_t id = ma_ha_link_core_cmd_begin(&g_c, MA_LINK_CMD_ANSWER, 0);
+            static char msg[2048];
+            const int len = id != 0 ? ma_ha_link_core_build(&g_c, MA_LINK_CMD_ANSWER, id, text, 0, msg, sizeof msg)
+                                    : -1;
+            if (len > 0) {
+                printf("SEND ANSWER %s\n", msg);
+            } else {
+                printf("none\n");
+            }
+            continue;
+        }
+        if (strcmp(cmd, "entities") == 0 || strcmp(cmd, "satellite") == 0 || strcmp(cmd, "occupancy") == 0) {
+            unsigned t = 0;
+            int o2 = 0;
+            char w1[160] = "";
+            char w2[160] = "";
+            if (sscanf(rest, "%u%n", &t, &o2) < 1) {
+                printf("bad\n");
+                continue;
+            }
+            const char *r2 = rest + o2;
+            if (strcmp(cmd, "satellite") == 0) {
+                /* NAME may hold spaces: "satellite NOW NAME... | MANUAL": split on the last space */
+                const char *last = strrchr(r2, ' ');
+                if (last == NULL || last == r2) {
+                    printf("bad\n");
+                    continue;
+                }
+                snprintf(w1, sizeof w1, "%.*s", (int)(last - r2 - (*r2 == ' ' ? 1 : 0)), r2 + (*r2 == ' ' ? 1 : 0));
+                snprintf(w2, sizeof w2, "%s", last + 1);
+                ma_ha_link_core_set_satellite(&g_c, strcmp(w1, "-") == 0 ? "" : w1,
+                                              strcmp(w2, "-") == 0 ? "" : w2, t);
+            } else {
+                sscanf(r2, "%159s %159s", w1, w2);
+                if (strcmp(cmd, "entities") == 0) {
+                    ma_ha_link_core_set_entities(&g_c, strcmp(w1, "-") == 0 ? "" : w1,
+                                                 strcmp(w2, "-") == 0 ? "" : w2, t);
+                } else {
+                    ma_ha_link_core_set_occupancy(&g_c, atoi(w1) != 0, t);
+                }
+            }
+            in.kind = MA_LINK_IN_TICK;
+            in.now_ms = t;
+            ma_ha_link_core_step(&g_c, &in, &outs);
+            print_outs(&outs);
             continue;
         }
         if (strcmp(cmd, "until") == 0) {

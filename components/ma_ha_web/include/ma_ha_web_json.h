@@ -9,6 +9,7 @@
 
 #include "ma_ha_cfg.h"
 #include "ma_ha_test_core.h"
+#include "ma_ha_web_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,25 +41,40 @@ bool ma_ha_web_is_json_content_type(const char *value);
 /*
  * The GET body: exactly url_local, url_remote, active ("local" or "remote"), token_set, pipeline,
  * sensitivity, brain ("auto", "claw", "ha" or "off"), brain_agent and the four booleans
- * allow_locks, allow_alarm, allow_covers, allow_scripts, llm_key_set and llm_provider, in that
- * order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
+ * allow_locks, allow_alarm, allow_covers, allow_scripts, then the Phase 4 key presence_mode ("off",
+ * "on" or "ha"), presence_clear_s (number), presence_occupied_entity, presence_control_entity,
+ * presence_pause ("stop" or "hold"), screen_dim_s and screen_off_s (numbers, 0 = never) and
+ * satellite_entity, the read-only presence_state, satellite_state and satellite_discovered (from
+ * status, which may be NULL: "off", "off" and ""), then llm_key_set and llm_provider (always last), in that order. llm may be NULL (key not set, provider ""). There is no MCP switch key (D-19). Returns
  * the length, or -1 when it does not fit in cap (out is then empty).
  */
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
-                        size_t cap);
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm,
+                        const ma_ha_web_status_t *status, char *out, size_t cap);
 
 /*
  * Parse a POST body (len bytes, no NUL needed). Returns 0 and fills *out, or a negative
  * MA_HA_WEB_ERR_*. On error *out is zeroed (nothing to save) and, for MA_HA_WEB_ERR_FIELD,
  * *err_field points to a static name: "url_local", "url_remote", "active", "token", "pipeline",
  * "sensitivity", "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers" or
- * "allow_scripts". brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
+ * "allow_scripts", "presence_mode" (exactly off, on or ha, D-20), "presence_clear_s" (a JSON number
+ * of 30, 60, 120, 300 or 600), "presence_occupied_entity" (empty or input_boolean.*),
+ * "presence_control_entity" (empty, input_boolean.* or switch.*), "presence_pause" (stop or hold),
+ * "screen_dim_s" (0, 30, 60, 120, 300 or 600), "screen_off_s" (0, 300, 600, 1800 or 3600, and
+ * above a posted non-zero dim) or "satellite_entity" (empty or assist_satellite.*). brain is the exact lower-case string; brain_agent at most 63 bytes, no quote,
  * backslash or control character, never conversation.home_assistant; the switches are JSON
  * booleans only. There is no field for an MCP server switch (D-19). Any subset may be present;
  * keys other than those (including the old "url") are ignored.
  */
 int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
                          const char **err_field);
+
+/*
+ * The part of the save rules that needs the stored settings: a non-zero screen_off_s at or before
+ * a non-zero dim time is refused (D-18), the dim time being the posted one when the update sets it
+ * and the stored one otherwise. Returns the invalid field name ("screen_off_s") or NULL. The
+ * handler calls it on a parsed update before saving, so the POST stays all or nothing.
+ */
+const char *ma_ha_web_check_update(const ma_ha_cfg_view_t *stored, const ma_ha_cfg_update_t *u);
 
 /*
  * The error body: {"error":"<field>_invalid"}, or {"error":"invalid_json"} when field is NULL.

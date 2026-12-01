@@ -13,11 +13,19 @@
  *   harness viewx            stdin lines "M id answerer handoff count" then a TAB and kind_a, name_a,
  *                            outcome_a, kind_b, name_b, outcome_b separated by TABs; stdout per M:
  *                            "ACCEPT|DROP id answerer handoff count" and the six fields, TAB separated
- *   harness resolve L T M E U N [H]   H is the handoff flag (default 0)
+ *   harness resolve L T M E U N [H [R]]   H is the handoff flag, R the ringing flag (default 0)
  *   harness layout KIND SLOTS         stdout: req_y req_h badge(0|1) badge_y slots a_y b_y resp_y resp_h line_y
  *   harness toolline KIND             stdin: name line, outcome line; stdout: the composed line (raw bytes)
  *   harness overflow TOTAL | slots TOTAL | badge ANSWERER   stdout: the text, count or "(null)"
  *   harness maperr|mapans|maptool N   the ma_voice_map result for a voice value
+ *   harness homie STATE ANSWERER      1 or 0: ma_face_homie_wanted_for
+ *   harness homie_geom full|mark      one line: "box W H" then "chimney|body|eye_l|eye_r|mouth X Y W H R"
+ *                                     per part and "roof X1 Y1 X2 Y2 X3 Y3 W"
+ *   harness chip N name:remaining:due ...   the chip text for N tracked timers (name may be empty)
+ *   harness px FONT TEXT   width in px (ma_face_text_px)
+ *   harness card NAME K | ring RINGING GENERIC NAME | dot OPEN | doty MINUTES | clock SECONDS
+ *   harness prompt                    stdin lines "M id kind" then a TAB and "request|prompt_text"; stdout per M:
+ *                                     "ACCEPT|DROP id kind LAYOUT|- LABEL|- show_text" then a TAB and the held prompt_text
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,7 +79,7 @@ int main(int argc, char **argv)
         free(out);
         return 0;
     }
-    if (strcmp(argv[1], "resolve") == 0 && (argc == 8 || argc == 9)) {
+    if (strcmp(argv[1], "resolve") == 0 && (argc >= 8 && argc <= 10)) {
         ma_face_inputs_t in = {
             .link = (ma_link_t)atoi(argv[2]),
             .turn = (ma_face_turn_t)atoi(argv[3]),
@@ -79,7 +87,8 @@ int main(int argc, char **argv)
             .error_id = atoi(argv[5]),
             .error_until_ms = (uint32_t)strtoul(argv[6], NULL, 10),
             .now_ms = (uint32_t)strtoul(argv[7], NULL, 10),
-            .handoff = argc == 9 && atoi(argv[8]) != 0,
+            .handoff = argc >= 9 && atoi(argv[8]) != 0,
+            .ringing = argc == 10 && atoi(argv[9]) != 0,
         };
         printf("%d\n", (int)ma_face_resolve(&in));
         return 0;
@@ -241,6 +250,128 @@ int main(int argc, char **argv)
                    latest.tool_a_kind, latest.tool_a_name, latest.tool_a_outcome,
                    latest.tool_b_kind, latest.tool_b_name, latest.tool_b_outcome);
         }
+        return 0;
+    }
+    if (strcmp(argv[1], "homie") == 0 && argc == 4) {
+        printf("%d\n", ma_face_homie_wanted_for(atoi(argv[3]), (ma_face_state_t)atoi(argv[2])) ? 1 : 0);
+        return 0;
+    }
+    if (strcmp(argv[1], "homie_geom") == 0 && argc == 3) {
+        ma_face_homie_geom_t g;
+        memset(&g, 0x7F, sizeof(g));
+        ma_face_homie_geom(strcmp(argv[2], "mark") == 0 ? MA_FACE_HOMIE_GEOM_MARK : MA_FACE_HOMIE_GEOM_FULL, &g);
+        printf("box %d %d\n", g.box_w, g.box_h);
+        const struct { const char *n; const ma_face_hpart_t *p; } parts[] = {
+            {"chimney", &g.chimney}, {"body", &g.body}, {"eye_l", &g.eye_l},
+            {"eye_r", &g.eye_r}, {"mouth", &g.mouth},
+        };
+        for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+            printf("%s %d %d %d %d %d\n", parts[i].n, parts[i].p->x, parts[i].p->y, parts[i].p->w,
+                   parts[i].p->h, parts[i].p->r);
+        }
+        printf("roof %d %d %d %d %d %d %d\n", g.roof[0][0], g.roof[0][1], g.roof[1][0], g.roof[1][1],
+               g.roof[2][0], g.roof[2][1], g.roof_w);
+        return 0;
+    }
+    if (strcmp(argv[1], "prompt") == 0) {
+        static ma_face_view_t latest, in;
+        ma_face_view_init(&latest);
+        char line[4096];
+        while (fgets(line, sizeof(line), stdin)) {
+            line[strcspn(line, "\n")] = '\0';
+            unsigned long id;
+            int kind, used = 0;
+            if (line[0] != 'M' || sscanf(line + 1, "%lu %d%n", &id, &kind, &used) < 2) {
+                return 5;
+            }
+            char *tab = line + 1 + used;
+            char *bar = (*tab == '\t') ? strchr(tab + 1, '|') : NULL;
+            if (bar == NULL) {
+                return 5;
+            }
+            *bar = '\0';
+            memset(&in, 0, sizeof(in));
+            in.turn_id = (uint32_t)id;
+            in.prompt_kind = kind;
+            strncpy(in.request_text, tab + 1, sizeof(in.request_text) - 1);
+            strncpy(in.prompt_text, bar + 1, sizeof(in.prompt_text) - 1);
+            bool ok = ma_face_view_merge(&latest, &in);
+            ma_face_prompt_layout_t pl;
+            bool sel = ma_face_prompt_layout(&latest, &pl);
+            char lay[8];
+            snprintf(lay, sizeof(lay), "%d", sel ? (int)pl.kind : -1);
+            printf("%s %lu %d %s %s %d\t%s\n", ok ? "ACCEPT" : "DROP", (unsigned long)latest.turn_id,
+                   latest.prompt_kind, sel ? lay : "-", sel && pl.label ? pl.label : "-",
+                   sel && pl.show_text, latest.prompt_text);
+        }
+        return 0;
+    }
+    if (strcmp(argv[1], "chip") == 0 && argc >= 3) {
+        ma_face_timers_t t;
+        memset(&t, 0, sizeof(t));
+        t.n = (uint8_t)atoi(argv[2]);
+        for (int i = 0; i < 3 && 3 + i < argc; i++) {
+            char *arg = argv[3 + i];
+            char *c2 = strrchr(arg, ':');
+            if (c2 == NULL) {
+                return 5;
+            }
+            *c2 = '\0';
+            char *c1 = strrchr(arg, ':');
+            if (c1 == NULL) {
+                return 5;
+            }
+            *c1 = '\0';
+            strncpy(t.e[i].name, arg, sizeof(t.e[i].name) - 1);
+            t.e[i].remaining_s = (uint32_t)strtoul(c1 + 1, NULL, 10);
+            t.e[i].due = atoi(c2 + 1) != 0;
+        }
+        char out[96];
+        memset(out, 0x5A, sizeof(out));
+        size_t n = ma_face_chip_text(&t, out, 64);
+        if (out[n] != '\0' || (unsigned char)out[64] != 0x5A) {
+            return 4;
+        }
+        printf("%s\n", out);
+        return 0;
+    }
+    if (strcmp(argv[1], "card") == 0 && argc == 4) {
+        char out[96];
+        memset(out, 0x5A, sizeof(out));
+        size_t n = ma_face_card_name(argv[2], (unsigned)atoi(argv[3]), out, 64);
+        if (out[n] != '\0' || (unsigned char)out[64] != 0x5A) {
+            return 4;
+        }
+        printf("%s\n", out);
+        return 0;
+    }
+    if (strcmp(argv[1], "ring") == 0 && argc == 5) {
+        ma_face_timers_t t;
+        memset(&t, 0, sizeof(t));
+        t.ringing = (uint8_t)atoi(argv[2]);
+        t.ring_generic = atoi(argv[3]) != 0;
+        strncpy(t.ring_name, argv[4], sizeof(t.ring_name) - 1);
+        char l1[96], l3[96];
+        ma_face_ring_lines(&t, l1, 64, l3, 64);
+        printf("%s\n%s\n", l1, l3);
+        return 0;
+    }
+    if (strcmp(argv[1], "dot") == 0 && argc == 3) {
+        printf("%d\n", ma_face_dot_visible(atoi(argv[2]) != 0) ? 1 : 0);
+        return 0;
+    }
+    if (strcmp(argv[1], "doty") == 0 && argc == 3) {
+        printf("%d\n", (int)ma_face_dot_y((uint32_t)strtoul(argv[2], NULL, 10)));
+        return 0;
+    }
+    if (strcmp(argv[1], "clock") == 0 && argc == 3) {
+        char out[32];
+        size_t n = ma_face_fmt_clock((uint32_t)strtoul(argv[2], NULL, 10), out, sizeof(out));
+        printf("%s\n", out);
+        return n == strlen(out) ? 0 : 4;
+    }
+    if (strcmp(argv[1], "px") == 0 && argc == 4) {
+        printf("%u\n", ma_face_text_px(atoi(argv[2]), argv[3]));
         return 0;
     }
     if (strcmp(argv[1], "link") == 0 && argc == 7) {

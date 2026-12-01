@@ -10,6 +10,10 @@ type SavePanelProps = {
   message?: JSX.Element;
   note?: JSX.Element;
   saveLabel?: string;
+  /* Label of the Discard button; defaults to the shared discardBtn copy. */
+  discardLabel?: string;
+  /* True blocks Save for a reason the page shows itself (e.g. a field error). */
+  saveDisabled?: boolean;
 };
 
 export const SavePanel: Component<SavePanelProps> = (props) => {
@@ -21,7 +25,7 @@ export const SavePanel: Component<SavePanelProps> = (props) => {
           disabled={props.saving || !props.dirty}
           onClick={props.onDiscard}
         >
-          {t('discardBtn')}
+          {props.discardLabel ?? (t('discardBtn') as string)}
         </Button>
       </Show>
       <Show when={props.dirty}>
@@ -36,7 +40,7 @@ export const SavePanel: Component<SavePanelProps> = (props) => {
           {props.note}
         </span>
       </Show>
-      <Button variant="primary" onClick={props.onSave} disabled={props.saving || !props.dirty}>
+      <Button variant="primary" onClick={props.onSave} disabled={props.saving || !props.dirty || props.saveDisabled === true}>
         {props.saving ? '…' : (props.saveLabel ?? (t('saveTabBtn') as string))}
       </Button>
     </div>

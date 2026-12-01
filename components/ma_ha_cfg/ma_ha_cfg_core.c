@@ -14,9 +14,26 @@ static void put(char *dst, size_t cap, const char *src)
     dst[n] = '\0';
 }
 
+_Static_assert(MA_HA_CFG_ENTITY_CAP == MA_HA_ENTITY_ID_CAP, "entity id caps must agree");
+
+void ma_ha_cfg_view_defaults(ma_ha_cfg_view_t *v)
+{
+    if (v == NULL) {
+        return;
+    }
+    v->presence_mode = MA_HA_PRES_MODE_OFF;   /* D-19: never on by default */
+    v->presence_clear_s = MA_HA_PRES_CLEAR_DEFAULT_S;
+    put(v->presence_occupied_entity, sizeof(v->presence_occupied_entity), MA_HA_PRES_OCCUPIED_DEFAULT);
+    put(v->presence_control_entity, sizeof(v->presence_control_entity), MA_HA_PRES_CONTROL_DEFAULT);
+    v->presence_pause = MA_HA_PRES_PAUSE_STOP;
+    v->screen_dim_s = MA_HA_SCREEN_DIM_DEFAULT_S;
+    v->screen_off_s = MA_HA_SCREEN_OFF_DEFAULT_S;
+    v->satellite_entity[0] = '\0';
+}
+
 ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg_update_t *u)
 {
-    ma_ha_cfg_effect_t fx = {false, false, false};
+    ma_ha_cfg_effect_t fx = {0};
     if (state == NULL || u == NULL) {
         return fx;
     }
@@ -65,6 +82,48 @@ ma_ha_cfg_effect_t ma_ha_cfg_core_apply(ma_ha_cfg_view_t *state, const ma_ha_cfg
     }
     if (u->has_allow_scripts) {
         state->allow_scripts = u->allow_scripts;
+    }
+    if (u->has_presence_mode) {
+        const ma_ha_pres_mode_t mode = ma_ha_pres_mode_from_stored((unsigned char)u->presence_mode);
+        fx.presence_changed = mode != state->presence_mode;
+        state->presence_mode = mode;
+    }
+    if (u->has_presence_clear_s) {
+        const unsigned short clear_s = ma_ha_pres_clear_from_stored(u->presence_clear_s);
+        fx.presence_changed = fx.presence_changed || clear_s != state->presence_clear_s;
+        state->presence_clear_s = clear_s;
+    }
+    if (u->has_presence_pause) {
+        const ma_ha_pres_pause_t pause = ma_ha_pres_pause_from_stored((unsigned char)u->presence_pause);
+        fx.presence_changed = fx.presence_changed || pause != state->presence_pause;
+        state->presence_pause = pause;
+    }
+    if (u->has_presence_occupied_entity) {
+        fx.entities_changed = fx.entities_changed ||
+            strcmp(state->presence_occupied_entity, u->presence_occupied_entity) != 0;
+        put(state->presence_occupied_entity, sizeof(state->presence_occupied_entity),
+            u->presence_occupied_entity);
+    }
+    if (u->has_presence_control_entity) {
+        fx.entities_changed = fx.entities_changed ||
+            strcmp(state->presence_control_entity, u->presence_control_entity) != 0;
+        put(state->presence_control_entity, sizeof(state->presence_control_entity),
+            u->presence_control_entity);
+    }
+    if (u->has_satellite_entity) {
+        fx.entities_changed = fx.entities_changed ||
+            strcmp(state->satellite_entity, u->satellite_entity) != 0;
+        put(state->satellite_entity, sizeof(state->satellite_entity), u->satellite_entity);
+    }
+    if (u->has_screen_dim_s) {
+        const unsigned long dim = ma_ha_screen_dim_from_stored(u->screen_dim_s);
+        fx.screen_changed = fx.screen_changed || dim != state->screen_dim_s;
+        state->screen_dim_s = dim;
+    }
+    if (u->has_screen_off_s) {
+        const unsigned long off = ma_ha_screen_off_from_stored(u->screen_off_s);
+        fx.screen_changed = fx.screen_changed || off != state->screen_off_s;
+        state->screen_off_s = off;
     }
     fx.connection_changed = fx.erase_token || fx.set_token ||
         strcmp(before.url_local, state->url_local) != 0 ||

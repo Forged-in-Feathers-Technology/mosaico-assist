@@ -33,7 +33,12 @@ OTHER = "https" + ":" + "//other.test"
 
 # D-09, D-13: a device that never saved a brain or a switch.
 FRESH = {"brain": "auto", "brain_agent": "", "allow_locks": False, "allow_alarm": False,
-         "allow_covers": False, "allow_scripts": False, "llm_key_set": False, "llm_provider": ""}
+         "allow_covers": False, "allow_scripts": False, "llm_key_set": False, "llm_provider": "",
+         "presence_mode": "off", "presence_clear_s": 120,
+         "presence_occupied_entity": "input_boolean.mosaico_occupied",
+         "presence_control_entity": "input_boolean.mosaico_camera", "presence_pause": "stop",
+         "screen_dim_s": 120, "screen_off_s": 600, "satellite_entity": "",
+         "presence_state": "off", "satellite_state": "off", "satellite_discovered": ""}
 
 
 def compile_harness(out):
@@ -72,7 +77,8 @@ class HostCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.decode("utf-8")
 
-    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None, llm=None):
+    def get(self, local, token_set, pipeline, sens, cap=2048, remote="", active="local", brain=None, llm=None,
+            extras=()):
         """brain is None (a fresh device) or (brain, agent, locks, alarm, covers, scripts); llm is None
         (the NULL the builder tolerates) or (key_set, provider)."""
         tail = []
@@ -82,20 +88,26 @@ class HostCase(unittest.TestCase):
             if llm is not None:
                 tail += ["1" if llm[0] else "0", llm[1] or "-"]
         rc, _, body = self.run_bin("get", local or "-", remote or "-", active, "1" if token_set else "0",
-                                   pipeline or "-", sens, cap, *tail).rstrip("\n").partition("\t")
+                                   pipeline or "-", sens, cap, *tail, *("+" + e for e in extras)).rstrip("\n").partition("\t")
         return int(rc), body
 
-    def apply(self, local, remote, active, token_set, body, prior=None):
+    def apply(self, local, remote, active, token_set, body, prior=None, extras=()):
         """The stored state after one POST body, through the real parser and ma_ha_cfg_core_apply.
         prior is the stored brain block "brain|agent|locks|alarm|covers|scripts" (default: a fresh device)."""
         raw = body if isinstance(body, str) else json.dumps(body)
         extra = [prior] if prior is not None else []
-        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw, *extra)
+        line = self.run_bin("apply", local or "-", remote or "-", active, "1" if token_set else "0", raw, *extra,
+                            *("+" + e for e in extras))
         row = dict(kv.partition("=")[::2] for kv in line.rstrip("\n").split("\t"))
         row["rc"] = int(row["rc"])
-        for k in ("token_set", "erase", "set", "changed", "locks", "alarm", "covers", "scripts"):
+        for k in ("token_set", "erase", "set", "changed", "locks", "alarm", "covers", "scripts", "pchanged"):
             row[k] = row[k] == "1"
         row["brain"] = ["auto", "claw", "ha", "off"][int(row["brain"])]
+        row["presence"] = ["off", "on", "ha"][int(row["presence"])]
+        for k in ("echanged", "schanged"):
+            row[k] = row[k] == "1"
+        for k in ("clear", "pause", "dim", "off"):
+            row[k] = int(row[k])
         return row
 
     def post(self, bodies):
@@ -140,6 +152,9 @@ class GetBody(HostCase):
         self.assertEqual(list(json.loads(body)),
                          ["url_local", "url_remote", "active", "token_set", "pipeline", "sensitivity",
                           "brain", "brain_agent", "allow_locks", "allow_alarm", "allow_covers", "allow_scripts",
+                          "presence_mode", "presence_clear_s", "presence_occupied_entity", "presence_control_entity",
+                          "presence_pause", "screen_dim_s", "screen_off_s", "satellite_entity",
+                          "presence_state", "satellite_state", "satellite_discovered",
                           "llm_key_set", "llm_provider"])
         self.assertEqual(json.loads(body), {"url_local": BASE, "url_remote": CLOUD, "active": "remote",
                                             "token_set": True, "pipeline": "abc123", "sensitivity": "quick",
@@ -306,7 +321,12 @@ def full_post():
     long = "http" + ":" + "//" + "h" * 180 + ".test"
     return {"url_local": long, "url_remote": long, "active": "remote", "token": "t" * 400,
             "pipeline": "p" * 63, "sensitivity": "quick", "brain": "ha", "brain_agent": "a" * 63,
-            "allow_locks": True, "allow_alarm": True, "allow_covers": True, "allow_scripts": True}
+            "allow_locks": True, "allow_alarm": True, "allow_covers": True, "allow_scripts": True,
+            "presence_mode": "ha", "presence_clear_s": 600,
+            "presence_occupied_entity": "input_boolean." + "o" * 100,
+            "presence_control_entity": "switch." + "c" * 100, "presence_pause": "hold",
+            "screen_dim_s": 600, "screen_off_s": 3600,
+            "satellite_entity": "assist_satellite." + "s" * 100}
 
 
 class BrainAndSwitches(HostCase):
@@ -392,6 +412,225 @@ class BrainAndSwitches(HostCase):
         self.assertEqual(row["rc"], 0)
         self.assertEqual((row["brain"], row["locks"], row["alarm"], row["covers"], row["scripts"]),
                          ("0:0",) * 5)
+
+
+class PresenceMode(HostCase):
+    """D-19, D-20: presence is off until the device's own page says otherwise."""
+
+    def test_presence_default_off_d19(self):
+        # a fresh store: GET says off, the stored-byte reader says off for a missing key
+        _, body = self.get("", False, "", "default")
+        self.assertEqual(json.loads(body)["presence_mode"], "off")
+        self.assertEqual(self.run_bin("presmode", "-").strip(), "off")
+
+    def test_a_posted_mode_is_stored_and_read_back_without_a_reconnect(self):
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "on"})
+        self.assertEqual((st["rc"], st["presence"], st["pchanged"], st["changed"]), (0, "on", True, False))
+        _, body = self.get(BASE, True, "", "default", extras=("presence_mode=1",))
+        self.assertEqual(json.loads(body)["presence_mode"], "on")
+        # the same value again changes nothing
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "on"}, extras=("presence_mode=1",))
+        self.assertEqual((st["presence"], st["pchanged"]), ("on", False))
+
+    def test_every_mode_name_parses_and_anything_else_is_presence_mode_invalid(self):
+        for name, val in (("off", 0), ("on", 1), ("ha", 2)):
+            row, = self.post([{"presence_mode": name}])
+            self.assertEqual((row["rc"], row["presence"]), (0, "1:%d" % val), name)
+        for bad in ("auto", "On", "", "true", 1, True, None):
+            row, = self.post([{"url_local": BASE, "presence_mode": bad}])
+            self.assertEqual((row["rc"], row["err"], row["presence"], row["local"]),
+                             (-2, "presence_mode", "0:0", "0:"), bad)
+        self.assertEqual(json.loads(self.error("presence_mode")[1]), {"error": "presence_mode_invalid"})
+
+    def test_an_invalid_mode_leaves_the_stored_one_unchanged(self):
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "auto"}, extras=("presence_mode=2",))
+        self.assertEqual((st["rc"], st["presence"], st["pchanged"]), (-2, "ha", False))
+
+    def test_a_stored_byte_outside_0_to_2_reads_as_off(self):
+        for stored, want in ((0, "off"), (1, "on"), (2, "ha")):
+            self.assertEqual(self.run_bin("presmode", stored).strip(), want, stored)
+        for stored in (3, 7, 128, 255):
+            self.assertEqual(self.run_bin("presmode", stored).strip(), "off", stored)
+
+    def test_a_save_of_only_presence_never_reconnects(self):
+        st = self.apply(BASE, CLOUD, "remote", True, {"presence_mode": "ha"})
+        self.assertEqual((st["changed"], st["erase"], st["set"], st["pchanged"]), (False, False, False, True))
+
+
+class Phase4Settings(HostCase):
+    """D-15, D-18, D-22, D-24 and the UI-SPEC wire contract: the clear delay, the helpers, the screen
+    times, the manual satellite and the hidden pause strategy."""
+
+    def test_get_of_a_fresh_store_has_every_default(self):
+        _, body = self.get("", False, "", "default")
+        data = json.loads(body)
+        for k, v in FRESH.items():
+            self.assertEqual(data[k], v, k)
+
+    def test_clear_delay_is_a_closed_set_of_numbers(self):
+        for ok in (30, 60, 120, 300, 600):
+            st = self.apply(BASE, "", "local", True, {"presence_clear_s": ok})
+            self.assertEqual((st["rc"], st["clear"]), (0, ok))
+        st = self.apply(BASE, "", "local", True, {"presence_clear_s": 300})
+        self.assertEqual((st["clear"], st["pchanged"], st["changed"]), (300, True, False))
+        for bad in (45, 0, 3600, -60, 120.5, "120", True, None):
+            row, = self.post([{"presence_mode": "on", "presence_clear_s": bad}])
+            self.assertEqual((row["rc"], row["err"], row["presence"]), (-2, "presence_clear_s", "0:0"), bad)
+        self.assertEqual(json.loads(self.error("presence_clear_s")[1]), {"error": "presence_clear_s_invalid"})
+
+    def test_helper_entities_use_the_shared_rule_with_their_domains(self):
+        for field, good, bad in (
+                ("presence_occupied_entity", ("input_boolean.mosaico_occupied", ""),
+                 ("switch.cam", "light.kitchen", "Input_Boolean.x", "input_boolean.", "input_boolean.a-b")),
+                ("presence_control_entity", ("switch.camera", "input_boolean.cam", ""),
+                 ("light.kitchen", "sensor.x", ".x", "switch", 7)),
+                ("satellite_entity", ("assist_satellite.mosaico_assist_9da4", ""),
+                 ("sensor.x", "input_boolean.x", "assist_satellite.", "assist_satellite.a b"))):
+            for v in good:
+                row, = self.post([{field: v}])
+                self.assertEqual(row["rc"], 0, (field, v))
+            for v in bad:
+                row, = self.post([{"presence_mode": "on", field: v}])
+                self.assertEqual((row["rc"], row["err"], row["presence"]), (-2, field, "0:0"), (field, v))
+            self.assertEqual(json.loads(self.error(field)[1]), {"error": field + "_invalid"})
+
+    def test_an_empty_entity_saves_as_empty(self):
+        row, = self.post([{"presence_control_entity": ""}])
+        self.assertEqual((row["rc"], row["ctl"]), (0, "1:"))
+        st = self.apply(BASE, "", "local", True, {"presence_control_entity": ""})
+        self.assertEqual((st["ctl"], st["echanged"]), ("", True))
+
+    def test_the_longest_entity_ids(self):
+        ok = "switch." + "c" * 120   # 127 bytes
+        self.assertEqual(self.post([{"presence_control_entity": ok}])[0]["rc"], 0)
+        self.assertEqual(self.post([{"presence_control_entity": ok + "c"}])[0]["err"], "presence_control_entity")
+
+    def test_pause_strategy_stop_or_hold_default_stop(self):
+        row, = self.post([{"presence_pause": "hold"}])
+        self.assertEqual((row["rc"], row["pause"]), (0, "1:1"))
+        _, body = self.get(BASE, True, "", "default", extras=("presence_pause=1",))
+        self.assertEqual(json.loads(body)["presence_pause"], "hold")
+        for bad in ("pause", "Hold", 1, ""):
+            self.assertEqual(self.post([{"presence_pause": bad}])[0]["err"], "presence_pause", bad)
+        st = self.apply(BASE, "", "local", True, {"presence_pause": "hold"})
+        self.assertEqual((st["pause"], st["pchanged"], st["changed"]), (1, True, False))
+
+    def test_screen_times_closed_sets_and_never(self):
+        for dim in (0, 30, 60, 120, 300, 600):
+            self.assertEqual(self.post([{"screen_dim_s": dim}])[0]["rc"], 0, dim)
+        for off in (0, 300, 600, 1800, 3600):
+            self.assertEqual(self.post([{"screen_off_s": off}])[0]["rc"], 0, off)
+        for bad in (45, 90, 7200, -1, "60", None):
+            self.assertEqual(self.post([{"screen_dim_s": bad}])[0]["err"], "screen_dim_s", bad)
+        for bad in (60, 120, 900, 7200, "300", None):
+            self.assertEqual(self.post([{"screen_off_s": bad}])[0]["err"], "screen_off_s", bad)
+
+    def test_off_at_or_before_dim_is_screen_off_s_invalid(self):
+        row, = self.post([{"screen_dim_s": 600, "screen_off_s": 300}])
+        self.assertEqual((row["rc"], row["err"], row["dim"], row["off"]), (-2, "screen_off_s", "0:0", "0:0"))
+        self.assertEqual(self.post([{"screen_dim_s": 300, "screen_off_s": 300}])[0]["err"], "screen_off_s")
+        self.assertEqual(self.post([{"screen_dim_s": 0, "screen_off_s": 300}])[0]["rc"], 0)
+        self.assertEqual(self.post([{"screen_dim_s": 600, "screen_off_s": 0}])[0]["rc"], 0)
+        self.assertEqual(self.post([{"screen_dim_s": 300, "screen_off_s": 600}])[0]["rc"], 0)
+        self.assertEqual(json.loads(self.error("screen_off_s")[1]), {"error": "screen_off_s_invalid"})
+
+    def test_the_cross_check_uses_the_stored_value_for_the_field_not_posted(self):
+        # stored dim 120: an off of 300 is fine, but a stored dim of 600 refuses it
+        self.assertEqual(self.apply(BASE, "", "local", True, {"screen_off_s": 300})["rc"], 0)
+        st = self.apply(BASE, "", "local", True, {"screen_off_s": 300}, extras=("screen_dim_s=600",))
+        self.assertEqual((st["rc"], st["err"], st["off"]), (-2, "screen_off_s", 600))
+        # a posted dim replaces the stored one in the check
+        st = self.apply(BASE, "", "local", True, {"screen_dim_s": 30, "screen_off_s": 300},
+                        extras=("screen_dim_s=600",))
+        self.assertEqual((st["rc"], st["dim"], st["off"], st["schanged"]), (0, 30, 300, True))
+        # a posted dim past the stored off: not this POST's off field, so it is not refused here
+        st = self.apply(BASE, "", "local", True, {"screen_dim_s": 600}, extras=("screen_off_s=300",))
+        self.assertEqual(st["rc"], 0)
+
+    def test_one_invalid_field_saves_nothing_even_next_to_valid_ones(self):
+        row, = self.post([{"presence_mode": "on", "presence_clear_s": 45, "screen_dim_s": 60,
+                           "satellite_entity": "assist_satellite.x"}])
+        self.assertEqual((row["rc"], row["err"]), (-2, "presence_clear_s"))
+        for k in ("presence", "clear", "dim", "sat"):
+            self.assertTrue(row[k].startswith("0:"), k)
+        st = self.apply(BASE, "", "local", True, {"presence_mode": "on", "presence_clear_s": 45},
+                        extras=("presence_mode=0",))
+        self.assertEqual((st["rc"], st["presence"], st["clear"], st["pchanged"]), (-2, "off", 120, False))
+
+    def test_effects_are_split_and_none_reconnects(self):
+        st = self.apply(BASE, CLOUD, "local", True, {"presence_occupied_entity": "input_boolean.other"})
+        self.assertEqual((st["echanged"], st["pchanged"], st["schanged"], st["changed"]),
+                         (True, False, False, False))
+        st = self.apply(BASE, CLOUD, "local", True, {"satellite_entity": "assist_satellite.x"})
+        self.assertEqual((st["sat"], st["echanged"], st["changed"]), ("assist_satellite.x", True, False))
+        st = self.apply(BASE, CLOUD, "local", True, {"screen_dim_s": 60, "screen_off_s": 1800})
+        self.assertEqual((st["schanged"], st["echanged"], st["pchanged"], st["changed"]),
+                         (True, False, False, False))
+        # the same values change nothing
+        st = self.apply(BASE, CLOUD, "local", True, {"presence_clear_s": 120, "screen_off_s": 600,
+                                                     "presence_occupied_entity": "input_boolean.mosaico_occupied"})
+        self.assertEqual((st["echanged"], st["pchanged"], st["schanged"], st["changed"]),
+                         (False, False, False, False))
+
+    def test_the_new_fields_read_back_in_get(self):
+        _, body = self.get(BASE, True, "", "default",
+                           extras=("presence_clear_s=300", "presence_occupied_entity=input_boolean.a",
+                                   "presence_control_entity=-", "screen_dim_s=0", "screen_off_s=3600",
+                                   "satellite_entity=assist_satellite.x"))
+        data = json.loads(body)
+        self.assertEqual((data["presence_clear_s"], data["presence_occupied_entity"],
+                          data["presence_control_entity"], data["screen_dim_s"], data["screen_off_s"],
+                          data["satellite_entity"]),
+                         (300, "input_boolean.a", "", 0, 3600, "assist_satellite.x"))
+        self.assertIsInstance(data["screen_dim_s"], int)
+
+
+class StatusFields(HostCase):
+    """The read-only presence and satellite status from the boot-time provider, never camera data."""
+
+    def status(self, presence=None, satellite=None, discovered=None):
+        ex = []
+        if presence is not None:
+            ex.append("presence_state=" + (presence or "-"))
+        if satellite is not None:
+            ex.append("satellite_state=" + (satellite or "-"))
+        if discovered is not None:
+            ex.append("satellite_discovered=" + (discovered or "-"))
+        _, body = self.get(BASE, True, "", "default", extras=ex)
+        return json.loads(body)
+
+    def test_the_providers_values_are_reported(self):
+        d = self.status("occupied", "added", "assist_satellite.x")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]),
+                         ("occupied", "added", "assist_satellite.x"))
+        for p in ("off", "wait", "clear", "occupied", "nocam", "error"):
+            self.assertEqual(self.status(p, "off", "")["presence_state"], p)
+        for sat in ("off", "waiting", "added"):
+            self.assertEqual(self.status("off", sat, "")["satellite_state"], sat)
+
+    def test_no_provider_reads_off_off_and_empty(self):
+        d = json.loads(self.get(BASE, True, "", "default")[1])
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+
+    def test_a_value_outside_the_sets_is_replaced_by_off_never_echoed(self):
+        d = self.status("Occupied", "adding", "light.kitchen")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+        d = self.status("frame_0xFF", "paused", "assist_satellite.A b")
+        self.assertEqual((d["presence_state"], d["satellite_state"], d["satellite_discovered"]), ("off", "off", ""))
+        d = self.status("", "", "")
+        self.assertEqual((d["presence_state"], d["satellite_state"]), ("off", "off"))
+        _, body = self.get(BASE, True, "", "default", extras=("presence_state=frame_0xFF",))
+        self.assertNotIn("frame_0xFF", body)
+
+    def test_the_get_body_has_no_camera_data_key(self):
+        d = self.status("occupied", "added", "assist_satellite.x")
+        for key in d:
+            for bad in ("frame", "image", "camera_data", "jpeg", "pixel"):
+                self.assertNotIn(bad, key)
+
+    def test_the_provider_registration_is_in_the_header_and_the_handler_reads_it(self):
+        self.assertIn("ma_ha_web_set_status_provider", (WEB / "include" / "ma_ha_web.h").read_text())
+        self.assertIn("s_status_fn", (WEB / "ma_ha_web.c").read_text())
 
 
 class ConnectionChanged(HostCase):

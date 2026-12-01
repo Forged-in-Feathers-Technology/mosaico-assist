@@ -33,6 +33,15 @@ static int emit(cJSON *root, char *out, size_t cap)
     return rc;
 }
 
+static const char *pres_mode_name(ma_ha_pres_mode_t m)
+{
+    switch (m) {
+    case MA_HA_PRES_MODE_ON: return "on";
+    case MA_HA_PRES_MODE_HA: return "ha";
+    default:                 return "off";
+    }
+}
+
 static const char *brain_name(ma_ha_brain_t b)
 {
     switch (b) {
@@ -62,11 +71,38 @@ static bool provider_ok(const char *p)
     return true;
 }
 
-int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm, char *out,
-                        size_t cap)
+/* One of the closed set, else "off": a provider's value is never echoed as written. */
+static const char *state_in(const char *v, size_t cap, const char *const *set, size_t n)
 {
+    if (v == NULL || strnlen(v, cap) >= cap) {
+        return "off";
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(v, set[i]) == 0) {
+            return set[i];
+        }
+    }
+    return "off";
+}
+
+int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm,
+                        const ma_ha_web_status_t *status, char *out, size_t cap)
+{
+    static const char *const presence_set[] = {"off", "wait", "clear", "occupied", "nocam", "error"};
+    static const char *const satellite_set[] = {"off", "waiting", "added"};
+    static const char *const sat_domain[] = {"assist_satellite"};
     if (view == NULL) {
         return emit(NULL, out, cap);
+    }
+    const char *presence = status == NULL ? "off"
+        : state_in(status->presence_state, sizeof(status->presence_state), presence_set, 6);
+    const char *satellite = status == NULL ? "off"
+        : state_in(status->satellite_state, sizeof(status->satellite_state), satellite_set, 3);
+    const char *discovered = "";
+    if (status != NULL && strnlen(status->satellite_discovered, sizeof(status->satellite_discovered)) <
+                              sizeof(status->satellite_discovered) &&
+        ma_ha_entity_id_valid(status->satellite_discovered, sat_domain, 1)) {
+        discovered = status->satellite_discovered;
     }
     cJSON *root = cJSON_CreateObject();
     if (root == NULL ||
@@ -84,6 +120,18 @@ int ma_ha_web_build_get(const ma_ha_cfg_view_t *view, const ma_ha_web_llm_t *llm
         cJSON_AddBoolToObject(root, "allow_alarm", view->allow_alarm) == NULL ||
         cJSON_AddBoolToObject(root, "allow_covers", view->allow_covers) == NULL ||
         cJSON_AddBoolToObject(root, "allow_scripts", view->allow_scripts) == NULL ||
+        cJSON_AddStringToObject(root, "presence_mode", pres_mode_name(view->presence_mode)) == NULL ||
+        cJSON_AddNumberToObject(root, "presence_clear_s", view->presence_clear_s) == NULL ||
+        cJSON_AddStringToObject(root, "presence_occupied_entity", view->presence_occupied_entity) == NULL ||
+        cJSON_AddStringToObject(root, "presence_control_entity", view->presence_control_entity) == NULL ||
+        cJSON_AddStringToObject(root, "presence_pause",
+                                view->presence_pause == MA_HA_PRES_PAUSE_HOLD ? "hold" : "stop") == NULL ||
+        cJSON_AddNumberToObject(root, "screen_dim_s", (double)view->screen_dim_s) == NULL ||
+        cJSON_AddNumberToObject(root, "screen_off_s", (double)view->screen_off_s) == NULL ||
+        cJSON_AddStringToObject(root, "satellite_entity", view->satellite_entity) == NULL ||
+        cJSON_AddStringToObject(root, "presence_state", presence) == NULL ||
+        cJSON_AddStringToObject(root, "satellite_state", satellite) == NULL ||
+        cJSON_AddStringToObject(root, "satellite_discovered", discovered) == NULL ||
         cJSON_AddBoolToObject(root, "llm_key_set", llm != NULL && llm->llm_key_set) == NULL ||
         cJSON_AddStringToObject(root, "llm_provider",
                                 llm != NULL && provider_ok(llm->llm_provider) ? llm->llm_provider : "") == NULL) {
@@ -136,6 +184,20 @@ static bool agent_id_ok(const char *a)
     return strcmp(a, MA_HA_BUILTIN_AGENT) != 0;
 }
 
+/* A JSON number holding exactly one whole value of a closed set, never a string or a fraction. */
+static bool get_whole(const cJSON *item, unsigned long *dst)
+{
+    if (!cJSON_IsNumber(item) || item->valuedouble < 0 || item->valuedouble > 86400.0) {
+        return false;
+    }
+    const unsigned long v = (unsigned long)item->valuedouble;
+    if ((double)v != item->valuedouble) {
+        return false;
+    }
+    *dst = v;
+    return true;
+}
+
 /* A JSON boolean only: 1, "true" and null are refused (D-13). */
 static bool get_bool(const cJSON *item, bool *dst)
 {
@@ -184,6 +246,18 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
     static const char *const f_alarm = "allow_alarm";
     static const char *const f_covers = "allow_covers";
     static const char *const f_scripts = "allow_scripts";
+    static const char *const f_pres_mode = "presence_mode";
+    static const char *const f_pres_clear = "presence_clear_s";
+    static const char *const f_pres_occ = "presence_occupied_entity";
+    static const char *const f_pres_ctl = "presence_control_entity";
+    static const char *const f_pres_pause = "presence_pause";
+    static const char *const f_scr_dim = "screen_dim_s";
+    static const char *const f_scr_off = "screen_off_s";
+    static const char *const f_sat = "satellite_entity";
+    static const char *const dom_occ[] = {"input_boolean"};
+    static const char *const dom_ctl[] = {"input_boolean", "switch"};
+    static const char *const dom_sat[] = {"assist_satellite"};
+    unsigned long whole = 0;
     if (out == NULL) {
         return MA_HA_WEB_ERR_JSON;
     }
@@ -293,6 +367,80 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
         out->has_allow_scripts = get_bool(item, &out->allow_scripts);
         bad = out->has_allow_scripts ? NULL : f_scripts;
     }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_mode)) != NULL) {
+        /* D-20: exactly off, on or ha. */
+        const char *v = cJSON_IsString(item) ? item->valuestring : NULL;
+        if (v != NULL && strcmp(v, "off") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_OFF;
+        } else if (v != NULL && strcmp(v, "on") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_ON;
+        } else if (v != NULL && strcmp(v, "ha") == 0) {
+            out->presence_mode = MA_HA_PRES_MODE_HA;
+        } else {
+            bad = f_pres_mode;
+        }
+        out->has_presence_mode = (bad == NULL);
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_clear)) != NULL) {
+        if (get_whole(item, &whole) && ma_ha_pres_clear_valid((unsigned)whole)) {   /* D-15 */
+            out->presence_clear_s = (unsigned short)whole;
+            out->has_presence_clear_s = true;
+        } else {
+            bad = f_pres_clear;
+        }
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_occ)) != NULL) {
+        out->has_presence_occupied_entity = true;   /* empty clears; else the shared rule (T-04-13) */
+        if (!copy_str(item, out->presence_occupied_entity, sizeof(out->presence_occupied_entity)) ||
+            (out->presence_occupied_entity[0] != '\0' && !ma_ha_entity_id_valid(out->presence_occupied_entity, dom_occ, 1))) {
+            bad = f_pres_occ;
+        }
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_ctl)) != NULL) {
+        out->has_presence_control_entity = true;
+        if (!copy_str(item, out->presence_control_entity, sizeof(out->presence_control_entity)) ||
+            (out->presence_control_entity[0] != '\0' && !ma_ha_entity_id_valid(out->presence_control_entity, dom_ctl, 2))) {
+            bad = f_pres_ctl;
+        }
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_pres_pause)) != NULL) {
+        const char *v = cJSON_IsString(item) ? item->valuestring : NULL;   /* D-24 */
+        if (v != NULL && strcmp(v, "stop") == 0) {
+            out->presence_pause = MA_HA_PRES_PAUSE_STOP;
+        } else if (v != NULL && strcmp(v, "hold") == 0) {
+            out->presence_pause = MA_HA_PRES_PAUSE_HOLD;
+        } else {
+            bad = f_pres_pause;
+        }
+        out->has_presence_pause = (bad == NULL);
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_scr_dim)) != NULL) {
+        if (get_whole(item, &whole) && ma_ha_screen_dim_valid(whole)) {   /* D-18 */
+            out->screen_dim_s = whole;
+            out->has_screen_dim_s = true;
+        } else {
+            bad = f_scr_dim;
+        }
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_scr_off)) != NULL) {
+        if (get_whole(item, &whole) && ma_ha_screen_off_valid(whole)) {
+            out->screen_off_s = whole;
+            out->has_screen_off_s = true;
+        } else {
+            bad = f_scr_off;
+        }
+    }
+    if (bad == NULL && (item = cJSON_GetObjectItemCaseSensitive(root, f_sat)) != NULL) {
+        out->has_satellite_entity = true;   /* D-22: the manual fallback, assist_satellite only */
+        if (!copy_str(item, out->satellite_entity, sizeof(out->satellite_entity)) ||
+            (out->satellite_entity[0] != '\0' && !ma_ha_entity_id_valid(out->satellite_entity, dom_sat, 1))) {
+            bad = f_sat;
+        }
+    }
+    if (bad == NULL && out->has_screen_dim_s && out->has_screen_off_s &&
+        !ma_ha_screen_times_ok(out->screen_dim_s, out->screen_off_s)) {
+        bad = f_scr_off;
+    }
     cJSON_Delete(root);
     if (bad != NULL) {
         memset(out, 0, sizeof(*out));
@@ -302,6 +450,15 @@ int ma_ha_web_parse_post(const char *body, size_t len, ma_ha_cfg_update_t *out,
         return MA_HA_WEB_ERR_FIELD;
     }
     return 0;
+}
+
+const char *ma_ha_web_check_update(const ma_ha_cfg_view_t *stored, const ma_ha_cfg_update_t *u)
+{
+    if (stored == NULL || u == NULL || !u->has_screen_off_s) {
+        return NULL;
+    }
+    const unsigned long dim = u->has_screen_dim_s ? u->screen_dim_s : stored->screen_dim_s;
+    return ma_ha_screen_times_ok(dim, u->screen_off_s) ? NULL : "screen_off_s";
 }
 
 int ma_ha_web_build_error(const char *field, char *out, size_t cap)
@@ -315,7 +472,12 @@ int ma_ha_web_build_error(const char *field, char *out, size_t cap)
                strcmp(field, "sensitivity") == 0 || strcmp(field, "brain") == 0 ||
                strcmp(field, "brain_agent") == 0 || strcmp(field, "allow_locks") == 0 ||
                strcmp(field, "allow_alarm") == 0 || strcmp(field, "allow_covers") == 0 ||
-               strcmp(field, "allow_scripts") == 0) {
+               strcmp(field, "allow_scripts") == 0 || strcmp(field, "presence_mode") == 0 ||
+               strcmp(field, "presence_clear_s") == 0 ||
+               strcmp(field, "presence_occupied_entity") == 0 ||
+               strcmp(field, "presence_control_entity") == 0 ||
+               strcmp(field, "presence_pause") == 0 || strcmp(field, "screen_dim_s") == 0 ||
+               strcmp(field, "screen_off_s") == 0 || strcmp(field, "satellite_entity") == 0) {
         /* Only the known field names are ever written; anything else is not echoed. */
         snprintf(code, sizeof(code), "%s_invalid", field);
     } else {

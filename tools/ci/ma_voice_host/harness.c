@@ -19,6 +19,8 @@
  *                           ESP-Claw is ready, FIRST_AGENT the first agent HA lists (default none);
  *                           applies from the next press (the default is off)
  *   frames NOW COUNT LEVEL  COUNT frames of 320 samples at LEVEL, 20 ms apart from NOW; prints one FR line
+ *   ask NOW TEXT            a Home Assistant question (ma_voice_core_ha_ask); prints "ASK 0|1" (1 when accepted)
+ *   inturn                  prints "INTURN 0|1" (ma_voice_core_in_turn)
  *   tone_done LISTEN|END|ERROR NOW
  *   frame NOW LEVEL [N]     one frame of N samples (default 320) at a constant amplitude LEVEL
  *   turn N                  the NEXT event line carries turn_id N instead of the current one
@@ -101,11 +103,12 @@ static void print_view(const ma_voice_view_t *v)
     char first[96], last[96];
     tool_str(&v->tool_first, v->tool_count, first, sizeof first);
     tool_str(&v->tool_last, v->tool_count, last, sizeof last);
-    printf("VIEW state=%s muted=%d link=%d err=%s blink=%d clear=%d ans=%s handoff=%d tools=%u first=%s last=%s "
-           "req=\"%s\" resp=\"%s\"",
+    printf("VIEW state=%s muted=%d link=%d err=%s blink=%d clear=%d origin=%s prompt=%d ans=%s handoff=%d tools=%u "
+           "first=%s last=%s req=\"%s\" resp=\"%s\"",
            state_name(v->turn_state), v->muted, v->link_up, err_name(v->error), v->blink_mic_icon, v->clear_caption,
-           ans_name(v->answerer), v->handoff, (unsigned)v->tool_count, first, last, v->request_text,
-           v->response_text);
+           v->origin == MA_VOICE_ORIGIN_HA_QUESTION ? "question" : "press",
+           v->prompt_kind == MA_VOICE_PROMPT_QUESTION ? 1 : 0, ans_name(v->answerer), v->handoff,
+           (unsigned)v->tool_count, first, last, v->request_text, v->response_text);
 }
 
 static void drain(uint32_t now)
@@ -131,6 +134,7 @@ static void drain(uint32_t now)
         case MA_VOICE_ACT_VIEW: print_view(&a[i].view); break;
         case MA_VOICE_ACT_HANDOFF_AGENT: printf("HANDOFF_AGENT \"%s\"", a[i].text); break;
         case MA_VOICE_ACT_CANCEL_AGENT: printf("CANCEL_AGENT"); break;
+        case MA_VOICE_ACT_SEND_ANSWER: printf("SEND_ANSWER \"%s\"", a[i].text); break;
         }
         printf("\n");
     }
@@ -358,6 +362,13 @@ static int run_script(const char *path)
             uint32_t now = (uint32_t)strtoul(token(&rest), NULL, 10);
             ma_voice_core_tick(&g_core, now);
             drain(now);
+        } else if (strcmp(cmd, "ask") == 0) {
+            uint32_t now = (uint32_t)strtoul(token(&rest), NULL, 10);
+            const bool taken = ma_voice_core_ha_ask(&g_core, rest, now);
+            printf("ASK %d\n", taken ? 1 : 0);
+            drain(now);
+        } else if (strcmp(cmd, "inturn") == 0) {
+            printf("INTURN %d\n", ma_voice_core_in_turn(&g_core) ? 1 : 0);
         } else if (strcmp(cmd, "tap") == 0) {
             uint32_t now = (uint32_t)strtoul(token(&rest), NULL, 10);
             ma_voice_core_tap(&g_core, now);

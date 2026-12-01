@@ -106,6 +106,9 @@ static void emit_view(ma_voice_core_t *c, bool blink, bool clear)
     a.view.tool_count = c->tool_count;
     a.view.tool_first = c->tool_first;
     a.view.tool_last = c->tool_last;
+    a.view.origin = c->origin;
+    a.view.prompt_kind = c->prompt_active ? MA_VOICE_PROMPT_QUESTION : MA_VOICE_PROMPT_NONE;
+    a.view.prompt_text = c->prompt_text;
     emit(c, &a);
 }
 
@@ -282,7 +285,16 @@ static void end_turn(ma_voice_core_t *c, uint32_t now, ma_voice_outcome_t outcom
         c->muted = true;
         c->pending_mute = false;
     }
+    /* D-21: every question turn ends with exactly one answer, on every path, before its last view. */
+    if (c->origin == MA_VOICE_ORIGIN_HA_QUESTION && !c->answer_sent) {
+        emit_text(c, MA_VOICE_ACT_SEND_ANSWER, c->answer_text);
+        c->answer_sent = true;
+    }
+    c->prompt_active = false;
+    c->prompt_text[0] = '\0';
+    c->q_prompting = false;
     emit_view(c, false, (flags & F_CLEAR) != 0);
+    c->origin = MA_VOICE_ORIGIN_PRESS;  /* the idle view above was the turn's last; later views belong to no turn */
 }
 
 static void cancel_turn(ma_voice_core_t *c, uint32_t now)
@@ -322,11 +334,18 @@ static void fail(ma_voice_core_t *c, uint32_t now, ma_voice_error_t err)
     end_turn(c, now, outcome_for(err), err, flags);
 }
 
-static void start_turn(ma_voice_core_t *c, uint32_t now)
+/* The part of a turn start that press and question share. */
+static void turn_reset(ma_voice_core_t *c, uint32_t now, ma_voice_origin_t origin)
 {
     c->turn_id++;
     c->counters.turns_started++;
     apply_brain(c);
+    c->origin = origin;
+    c->q_prompting = false;
+    c->prompt_active = false;
+    c->prompt_text[0] = '\0';
+    c->answer_text[0] = '\0';
+    c->answer_sent = false;
     c->answerer = MA_VOICE_ANSWER_NONE;
     c->handoff = false;
     c->brain_kind = BRAIN_NONE;
@@ -336,9 +355,19 @@ static void start_turn(ma_voice_core_t *c, uint32_t now)
     c->tool_count = 0;
     memset(&c->tool_first, 0, sizeof c->tool_first);
     memset(&c->tool_last, 0, sizeof c->tool_last);
-    c->state = MA_VOICE_TONE_IN;
     c->press_ms = now;
     c->error = MA_VOICE_ERR_NONE;
+    c->request_text[0] = '\0';
+    c->response_text[0] = '\0';
+    c->url[0] = '\0';
+    malat_reset(c);
+}
+
+/* The listening leg, state side: the press and the question after its prompt run exactly the same code (D-03). */
+static void listen_setup(ma_voice_core_t *c, uint32_t now)
+{
+    c->state = MA_VOICE_TONE_IN;
+    c->stt_start_ms = now;
     c->tone_done_seen = false;
     c->capture_open = false;
     c->reply_timer = false;
@@ -353,13 +382,21 @@ static void start_turn(ma_voice_core_t *c, uint32_t now)
     c->gate_speech_run = 0;
     c->gate_silence_ms = 0;
     c->gate_armed = false;
-    c->request_text[0] = '\0';
-    c->response_text[0] = '\0';
-    c->url[0] = '\0';
-    malat_reset(c);
-    emit_view(c, false, true);
+}
+
+/* The listening leg, action side: the listen tone, then the run request. */
+static void listen_emit(ma_voice_core_t *c)
+{
     emit_tone(c, MA_TONE_LISTEN);
     emit_kind(c, MA_VOICE_ACT_SEND_RUN_STT);
+}
+
+static void start_turn(ma_voice_core_t *c, uint32_t now)
+{
+    turn_reset(c, now, MA_VOICE_ORIGIN_PRESS);
+    listen_setup(c, now);
+    emit_view(c, false, true);
+    listen_emit(c);
 }
 
 /* Capture is over (HA's vad end, the cap or the Quick gate): stop the stream and wait for the text. */
@@ -396,6 +433,30 @@ void ma_voice_core_press(ma_voice_core_t *c, uint32_t now_ms)
         return;
     }
     start_turn(c, now_ms);
+}
+
+bool ma_voice_core_ha_ask(ma_voice_core_t *c, const char *prompt, uint32_t now_ms)
+{
+    if (c->state != MA_VOICE_IDLE || !c->link_up || prompt == NULL || blank(prompt)) {
+        return false;  /* nothing started, nothing emitted: the hub answers the helper itself */
+    }
+    turn_reset(c, now_ms, MA_VOICE_ORIGIN_HA_QUESTION);
+    copy_text(c->prompt_text, sizeof c->prompt_text, prompt);
+    c->prompt_active = true;
+    c->q_prompting = true;
+    c->state = MA_VOICE_THINKING;  /* the TTS stage of a press turn, entered directly: HA's own voice speaks the prompt */
+    c->stage = STAGE_TTS;
+    c->run_active = true;
+    c->run_started = false;
+    c->run_unsub = false;
+    c->run_id = 0;
+    c->handler_id = 0;
+    c->have_text = false;
+    c->reply_timer = true;
+    c->reply_deadline_ms = now_ms + c->cfg.reply_timeout_ms;
+    emit_view(c, false, true);
+    emit_text(c, MA_VOICE_ACT_SEND_RUN_TTS, c->prompt_text);
+    return true;
 }
 
 void ma_voice_core_tap(ma_voice_core_t *c, uint32_t now_ms)
@@ -492,7 +553,7 @@ bool ma_voice_core_frame(ma_voice_core_t *c, const int16_t *pcm, size_t samples,
 void ma_voice_core_tick(ma_voice_core_t *c, uint32_t now_ms)
 {
     if ((c->state == MA_VOICE_TONE_IN || c->state == MA_VOICE_LISTENING) && !c->run_started &&
-        now_ms - c->press_ms >= c->cfg.run_start_timeout_ms) {
+        now_ms - c->stt_start_ms >= c->cfg.run_start_timeout_ms) {
         fail(c, now_ms, MA_VOICE_ERR_HA_UNREACHABLE);  /* checked first: never open capture for a dead HA */
         return;
     }
@@ -547,8 +608,36 @@ static void on_stt_text(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t no
         fail(c, now, MA_VOICE_ERR_NOTHING_HEARD);
         return;
     }
+    if (c->origin == MA_VOICE_ORIGIN_HA_QUESTION) {
+        /* D-21: the transcript goes back to HA's helper and nowhere else: no router, no brain, no TTS. */
+        copy_text(c->answer_text, sizeof c->answer_text, e->text);
+        c->prompt_active = false;
+        c->prompt_text[0] = '\0';
+        c->state = MA_VOICE_THINKING;
+        emit_view(c, false, false);  /* the transcript as the request (Layout H) */
+        end_turn(c, now, MA_VOICE_OUTCOME_OK, MA_VOICE_ERR_NONE, F_UNSUB);
+        return;
+    }
     c->state = MA_VOICE_THINKING;
     emit_view(c, false, false);
+}
+
+/* The prompt of a question has played: listen exactly as after a press, unless the mic is muted (D-03). */
+static void on_prompt_done(ma_voice_core_t *c, uint32_t now)
+{
+    c->q_prompting = false;
+    if (c->muted || c->pending_mute) {
+        /* mute is the user's master: no tone, no capture; the icon blinks once and HA gets an empty answer */
+        emit_view(c, true, false);
+        end_turn(c, now, MA_VOICE_OUTCOME_OK, MA_VOICE_ERR_NONE, 0);
+        return;
+    }
+    if (c->run_active && !c->run_unsub) {
+        emit_unsub(c);  /* the prompt's TTS run is still open: close it before the STT run */
+    }
+    listen_setup(c, now);
+    emit_view(c, false, false);  /* LISTENING, the prompt still on show */
+    listen_emit(c);
 }
 
 /* Speak `text` through the TTS run: the same tail for HA's own text and for a brain's reply. */
@@ -846,7 +935,11 @@ void ma_voice_core_event(ma_voice_core_t *c, const ma_voice_evt_t *e, uint32_t n
         break;
     case MA_VOICE_EVT_PLAYBACK_DONE:
         if (c->state == MA_VOICE_SPEAKING) {
-            end_turn(c, now_ms, MA_VOICE_OUTCOME_OK, MA_VOICE_ERR_NONE, 0);
+            if (c->q_prompting) {
+                on_prompt_done(c, now_ms);
+            } else {
+                end_turn(c, now_ms, MA_VOICE_OUTCOME_OK, MA_VOICE_ERR_NONE, 0);
+            }
         }
         break;
     default:
@@ -878,6 +971,11 @@ bool ma_voice_core_take_malat(ma_voice_core_t *c, ma_voice_malat_t *out)
 ma_voice_turn_state_t ma_voice_core_state(const ma_voice_core_t *c)
 {
     return c->state;
+}
+
+bool ma_voice_core_in_turn(const ma_voice_core_t *c)
+{
+    return c->state != MA_VOICE_IDLE;
 }
 
 uint32_t ma_voice_core_turn_id(const ma_voice_core_t *c)

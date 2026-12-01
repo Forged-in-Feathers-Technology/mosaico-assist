@@ -59,6 +59,14 @@ typedef enum {
     IN_AGENT_REPLY,   /* slot->text is the reply, turn is the turn it was submitted under */
     IN_AGENT_ERROR,   /* val is a ma_voice_error_t */
     IN_AGENT_TOOL,    /* slot->tool is one tool line */
+    IN_TIMER,         /* slot->timer is one Wyoming timer event (plan 04-14) */
+    IN_ANN_READY,     /* turn = announcement id, val = rate, arg = samples */
+    IN_ANN_CANCEL,    /* turn = announcement id */
+    IN_ANN_FEED,      /* turn = announcement id, flag = the feed played to the end */
+    IN_CFG,           /* the cfg changed: re-read the screen times */
+    IN_PRES,          /* val = ma_voice_sat_pres_t, flag = camera stream open */
+    IN_QUESTION,      /* slot->text is a prompt from HA's question helper (plan 04-15) */
+    IN_SCREEN,        /* the agent's screen request waits in the hub's request slot (plan 04-17) */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -75,6 +83,7 @@ typedef struct {
     char mime[MA_HA_MIME_MAX];
     ma_voice_tool_t tool;   /* IN_AGENT_TOOL; inside the range on_message clears */
     ma_conv_result_t conv;
+    ma_timer_evt_t timer;   /* IN_TIMER; set whole by the poster, never cleared by the memset above */
 } msg_slot_t;
 
 typedef struct {
@@ -82,6 +91,7 @@ typedef struct {
     bool flag;
     int val;
     uint32_t turn;
+    uint32_t arg;
     msg_slot_t *slot;
 } in_t;
 
@@ -112,6 +122,8 @@ static ma_ha_link_status_t s_link_status = MA_LINK_UNCONFIGURED;   /* last appli
  * s_link_status on every pass and applies the difference (WR-04). */
 static volatile ma_ha_link_status_t s_link_latest = MA_LINK_UNCONFIGURED;
 static volatile bool s_link_reported;   /* the link has reported at least once */
+static volatile int8_t s_cam_latest = -1;  /* newest camera stream state posted: -1 none (review CR-02) */
+static int8_t s_cam_applied = -1;          /* the state the hub has; a dropped post is healed by sync_cam() */
 static bool s_link_applied;             /* s_link_status holds a reported value */
 static uint32_t s_stt_id, s_conv_id, s_tts_id, s_run_cmd;
 static char s_mime[MA_HA_MIME_MAX];
@@ -135,6 +147,7 @@ static bool s_play_finishing;
 static uint32_t s_finish_ms;
 
 static ma_voice_turn_state_t s_prev_state = MA_VOICE_IDLE;
+static bool s_prev_in_turn;   /* the last in_turn edge sent to the hub (plan 04-14) */
 static uint32_t s_last_tick_ms;
 
 static int s_vol_latest = 80;
@@ -162,10 +175,85 @@ static bool post(const in_t *in, TickType_t wait)
     return true;
 }
 
+bool ma_voice_post_screen_request(void)
+{
+    in_t in = {.kind = IN_SCREEN};
+    return post(&in, 0);
+}
+
 void ma_voice_post_tap(void)
 {
     in_t in = {.kind = IN_TAP};
-    (void)post(&in, 0);
+    if (!post(&in, 0)) {
+        ESP_LOGW(TAG, "MATOUCH tap dropped: voice queue full");  /* R1 diagnosis; a tap is rare */
+    }
+}
+
+static void slot_release(msg_slot_t *slot);
+
+/* ---- hub posts (plan 04-14): any task, copy and return, never call a core from here ---- */
+
+void ma_voice_post_timer_event(const ma_timer_evt_t *e)
+{
+    msg_slot_t *slot = NULL;
+    if (e == NULL || s_free == NULL || xQueueReceive(s_free, &slot, pdMS_TO_TICKS(20)) != pdTRUE) {
+        s_dropped_in++;
+        return;
+    }
+    slot->timer = *e;
+    in_t in = {.kind = IN_TIMER, .slot = slot};
+    if (!post(&in, pdMS_TO_TICKS(20))) {
+        slot_release(slot);
+    }
+}
+
+void ma_voice_post_announce_ready(uint32_t id, uint32_t rate, uint32_t samples)
+{
+    in_t in = {.kind = IN_ANN_READY, .turn = id, .val = (int)rate, .arg = samples};
+    if (!post(&in, pdMS_TO_TICKS(100))) {
+        ma_voice_sat_release_unposted(id);   /* the pool slot must never be left held */
+    }
+}
+
+void ma_voice_post_announce_cancel(uint32_t id)
+{
+    in_t in = {.kind = IN_ANN_CANCEL, .turn = id};
+    (void)post(&in, pdMS_TO_TICKS(100));
+}
+
+void ma_voice_post_feed_result(uint32_t id, bool ok)
+{
+    in_t in = {.kind = IN_ANN_FEED, .turn = id, .flag = ok};
+    (void)post(&in, pdMS_TO_TICKS(200));   /* the hub's watchdog ends an announcement whose report is lost */
+}
+
+static void post_pres(ma_voice_sat_pres_t kind, bool open)
+{
+    in_t in = {.kind = IN_PRES, .val = (int)kind, .flag = open};
+    (void)post(&in, pdMS_TO_TICKS(20));
+}
+
+void ma_voice_post_presence_wake(void)
+{
+    post_pres(MA_SAT_PRES_WAKE, false);
+}
+
+void ma_voice_post_presence_clear(void)
+{
+    post_pres(MA_SAT_PRES_CLEAR, false);
+}
+
+void ma_voice_post_camera_stream(bool open)
+{
+    s_cam_latest = open ? 1 : 0;   /* before the post: a dropped post is healed by sync_cam() */
+    post_pres(MA_SAT_PRES_CAMERA, open);
+}
+
+static void cfg_cb(void *ctx)
+{
+    (void)ctx;
+    in_t in = {.kind = IN_CFG};
+    (void)post(&in, pdMS_TO_TICKS(20));
 }
 
 void ma_voice_post_mute(bool muted)
@@ -228,6 +316,28 @@ static void on_message(const ma_ha_msg_t *m, const char *json, size_t len, void 
     in_t in = {.kind = IN_MSG, .slot = slot};
     if (!post(&in, pdMS_TO_TICKS(50))) {
         slot_release(slot);
+    }
+}
+
+/* HA-06 (D-21): a prompt in HA's question helper. Runs on the link task: copy into a pool slot and post.
+ * When that cannot be done the HA script must not wait on a prompt the device will never speak, so the
+ * answer is written empty at once (the link's lock is recursive: a callback may send). */
+static void on_question(const char *prompt, void *ctx)
+{
+    (void)ctx;
+    msg_slot_t *slot = NULL;
+    if (prompt == NULL || s_free == NULL || xQueueReceive(s_free, &slot, pdMS_TO_TICKS(50)) != pdTRUE) {
+        s_dropped_in++;
+        (void)ma_ha_link_send_answer("");
+        return;
+    }
+    memset(slot, 0, offsetof(msg_slot_t, conv));
+    strlcpy(slot->text, prompt, sizeof slot->text);
+    in_t in = {.kind = IN_QUESTION, .slot = slot};
+    if (!post(&in, pdMS_TO_TICKS(50))) {
+        memset(slot->text, 0, sizeof slot->text);
+        slot_release(slot);
+        (void)ma_ha_link_send_answer("");
     }
 }
 
@@ -473,6 +583,11 @@ static void after_core(void)
         }
     }
     s_prev_state = st;
+    const bool in_turn = ma_voice_core_in_turn(s_core);
+    if (in_turn != s_prev_in_turn) {
+        s_prev_in_turn = in_turn;   /* before the call: the hub may run actions that call the core again */
+        ma_voice_sat_turn_edge(in_turn, ma_voice_core_turn_id(s_core), now_ms());
+    }
     ma_voice_malat_t m;
     while (ma_voice_core_take_malat(s_core, &m)) {
         char line[200];
@@ -608,6 +723,14 @@ static void exec(const ma_voice_action_t *a, uint32_t now)
     case MA_VOICE_ACT_VIEW:
         ma_voice_glue_apply_view(&a->view, a->turn_id);
         break;
+    case MA_VOICE_ACT_SEND_ANSWER: {
+        /* D-21, D-04: exactly one per question turn; the text may be empty. Never logged. */
+        const esp_err_t aerr = ma_ha_link_send_answer(a->text != NULL ? a->text : "");
+        if (aerr != ESP_OK) {
+            ESP_LOGW(TAG, "q_out send failed: %s", esp_err_to_name(aerr));
+        }
+        break;
+    }
     default:
         break;
     }
@@ -645,6 +768,11 @@ static void pump(void)
                 e.code = loc[i].code;
                 e.error = loc[i].err;
                 ma_voice_core_event(s_core, &e, now);
+                if (e.kind == MA_VOICE_EVT_PLAYBACK_STARTED) {
+                    ma_voice_sat_turn_playback(true, e.turn_id, now);
+                } else if (e.kind == MA_VOICE_EVT_PLAYBACK_DONE || e.kind == MA_VOICE_EVT_PLAYBACK_FAILED) {
+                    ma_voice_sat_turn_playback(false, e.turn_id, now);
+                }
             }
         }
     }
@@ -882,6 +1010,48 @@ static void sync_link(void)
     refresh_eos();
 }
 
+/* The hub's two ways back into the voice core (plan 04-14): the Phase 3 press and tap handling, unchanged. */
+static void hub_press(uint32_t now)
+{
+    const bool was_active = ma_voice_core_state(s_core) != MA_VOICE_IDLE;
+    if (!was_active) {
+        s_turn_tools = 0;
+    }
+    refresh_eos();
+    refresh_brain();
+    ma_voice_core_press(s_core, now);
+    pump();
+    drop_stale_tone(was_active);
+}
+
+/* The hub's question ops (plan 04-15): the arbiter started a question item. */
+static bool hub_ask(const char *prompt, uint32_t now)
+{
+    s_turn_tools = 0;
+    refresh_eos();
+    const bool ok = ma_voice_core_ha_ask(s_core, prompt, now);
+    pump();   /* the voice edge inside it hands the arbiter over (ma_arb_voice, never item_done first) */
+    return ok;
+}
+
+static void hub_answer_empty(uint32_t now)
+{
+    (void)now;
+    (void)ma_ha_link_send_answer("");
+}
+
+static void hub_pass(bool press, uint32_t now)
+{
+    if (press) {
+        hub_press(now);
+        return;
+    }
+    const bool was_active = ma_voice_core_state(s_core) != MA_VOICE_IDLE;
+    ma_voice_core_tap(s_core, now);
+    pump();
+    drop_stale_tone(was_active);
+}
+
 static void handle(const in_t *in)
 {
     const uint32_t now = now_ms();
@@ -889,19 +1059,10 @@ static void handle(const in_t *in)
     s_tone_started = false;
     switch ((in_kind_t)in->kind) {
     case IN_PRESS:
-        if (!was_active) {
-            s_turn_tools = 0;
-        }
-        refresh_eos();
-        refresh_brain();
-        ma_voice_core_press(s_core, now);
-        pump();
-        drop_stale_tone(was_active);
+        ma_voice_sat_input(true, now);   /* power stage, then the arbiter, which starts the turn */
         break;
     case IN_TAP:
-        ma_voice_core_tap(s_core, now);
-        pump();
-        drop_stale_tone(was_active);
+        ma_voice_sat_input(false, now);
         break;
     case IN_MUTE:
         ma_voice_core_set_mute(s_core, in->flag, now);
@@ -946,14 +1107,60 @@ static void handle(const in_t *in)
     case IN_AGENT_TOOL:
         handle_agent(in);
         break;
+    case IN_TIMER:
+        if (in->slot != NULL) {
+            ma_voice_sat_timer_event(&in->slot->timer, now);
+            slot_release(in->slot);
+        }
+        break;
+    case IN_ANN_READY:
+        ma_voice_sat_announce_ready(in->turn, (uint32_t)in->val, in->arg, now);
+        break;
+    case IN_ANN_CANCEL:
+        ma_voice_sat_announce_cancel(in->turn, now);
+        break;
+    case IN_ANN_FEED:
+        ma_voice_sat_feed_result(in->turn, in->flag, now);
+        break;
+    case IN_CFG:
+        ma_voice_sat_cfg_changed(now);
+        break;
+    case IN_PRES:
+        if ((ma_voice_sat_pres_t)in->val == MA_SAT_PRES_CAMERA) {
+            s_cam_applied = in->flag ? 1 : 0;
+        }
+        ma_voice_sat_presence((ma_voice_sat_pres_t)in->val, in->flag, now);
+        break;
+    case IN_SCREEN:
+        ma_voice_sat_screen_request(now);
+        break;
+    case IN_QUESTION:
+        if (in->slot != NULL) {
+            ma_voice_sat_question(in->slot->text, now);
+            memset(in->slot->text, 0, sizeof in->slot->text);   /* the pool slot keeps no prompt */
+            slot_release(in->slot);
+        }
+        break;
     }
 }
 
 /* ---- periodic work between inputs ---- */
 
+/* Apply the newest camera stream state if the hub missed it (a dropped IN_PRES post). Idempotent. */
+static void sync_cam(void)
+{
+    const int8_t latest = s_cam_latest;
+    if (latest < 0 || latest == s_cam_applied) {
+        return;
+    }
+    s_cam_applied = latest;
+    ma_voice_sat_presence(MA_SAT_PRES_CAMERA, latest == 1, now_ms());
+}
+
 static void periodic(void)
 {
     sync_link();
+    sync_cam();
     uint32_t now = now_ms();
 
     for (int i = 0; i < 8 && s_capturing; i++) {
@@ -975,6 +1182,8 @@ static void periodic(void)
         }
         pump();  /* after the frame was written: the last frame belongs to the stream */
     }
+
+    ma_voice_sat_tick(now_ms());
 
     now = now_ms();
     if (ma_voice_core_state(s_core) != MA_VOICE_IDLE && now - s_last_tick_ms >= 20) {
@@ -1011,7 +1220,7 @@ static void service_task(void *arg)
     for (;;) {
         const bool busy = s_capturing || s_tone.active || s_play_active ||
                           ma_voice_core_state(s_core) != MA_VOICE_IDLE;
-        if (xQueueReceive(s_q, &in, pdMS_TO_TICKS(busy ? 10 : 250)) == pdTRUE) {
+        if (xQueueReceive(s_q, &in, pdMS_TO_TICKS(busy ? 10 : 200)) == pdTRUE) {
             handle(&in);
             while (xQueueReceive(s_q, &in, 0) == pdTRUE) {
                 handle(&in);
@@ -1066,6 +1275,12 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         cfg.eos_mode = MA_EOS_QUICK;
     }
     ma_voice_core_init(s_core, &cfg);
+    static const ma_voice_sat_ops_t hub_ops = {.start_turn = hub_press, .pass = hub_pass,
+                                                .ask = hub_ask, .answer_empty = hub_answer_empty};
+    ma_voice_sat_init(&hub_ops, now_ms());
+    if (ma_ha_cfg_add_change_cb(cfg_cb, NULL) != ESP_OK) {
+        ESP_LOGW(TAG, "cfg callback slot");
+    }
 
     (void)ma_voice_sink_ha_init();
     err = ma_voice_glue_init();
@@ -1124,7 +1339,8 @@ esp_err_t ma_voice_service_start(app_settings_service_handle_t settings)
         }
     }
 
-    static const ma_ha_link_cbs_t link_cbs = {.on_status = on_status, .on_message = on_message, .ctx = NULL};
+    static const ma_ha_link_cbs_t link_cbs = {.on_status = on_status, .on_message = on_message,
+                                           .on_question = on_question, .ctx = NULL};
     err = ma_ha_link_start(&link_cbs);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "link: %s", esp_err_to_name(err));

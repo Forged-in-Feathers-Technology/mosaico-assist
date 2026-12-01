@@ -6,6 +6,7 @@ It checks the state precedence, the caption sanitiser (golden strings, bounded A
 the touch recogniser thresholds and the device error copy against the UI-SPEC text. It does not run
 on the board.
 """
+import json
 import re
 import shutil
 import subprocess
@@ -25,7 +26,7 @@ HARNESS = HERE / "ma_face_host" / "harness.c"
 MODEL_H = INCLUDE / "ma_face_model.h"
 
 # ma_face_state_t
-IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED, THINKING_AGENT = range(8)
+IDLE, LISTENING, THINKING, SPEAKING, MUTED, ERROR, DISCONNECTED, THINKING_AGENT, RINGING = range(9)
 # ma_link_t
 UNCONFIGURED, WIFI_DOWN, PROVISIONING, HA_DOWN, AUTH_FAILED, UP = range(6)
 # ma_face_turn_t
@@ -65,7 +66,8 @@ VOICE_TO_FACE = {
 }
 EYE, OK, CLOSE = "\uf06e", "\uf00c", "\uf00d"  # LV_SYMBOL_EYE_OPEN, LV_SYMBOL_OK, LV_SYMBOL_CLOSE
 READ, CONTROL, BLOCKED, FAILED = range(4)
-LAYOUT_P, LAYOUT_H, LAYOUT_A = range(3)
+LAYOUT_P, LAYOUT_H, LAYOUT_A, LAYOUT_N = range(4)
+PROMPT_NONE, PROMPT_ANNOUNCE, PROMPT_QUESTION = range(3)
 BOTTOM = 456
 
 
@@ -95,10 +97,12 @@ class FaceModelCases(unittest.TestCase):
         return done.stdout.decode()
 
     # ---- precedence ----
-    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000, handoff=None):
+    def resolve(self, link=UP, turn=T_IDLE, muted=0, error=0, until=0, now=1000, handoff=None, ringing=None):
         args = ["resolve", link, turn, muted, error, until, now]
-        if handoff is not None:
-            args.append(handoff)
+        if handoff is not None or ringing is not None:
+            args.append(handoff or 0)
+        if ringing is not None:
+            args.append(ringing)
         return int(self.run_h(args))
 
     def test_resolve_idle_when_nothing_set(self):
@@ -382,6 +386,21 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual([int(self.run_h(["maptool", v])) for v in range(4)], [READ, CONTROL, BLOCKED, FAILED])
         self.assertEqual(int(self.run_h(["maptool", 77])), FAILED)
 
+    # ---- ringing timer (plan 04-12, D-07, D-08) ----
+    def test_ringing_ranks_above_turn_states_and_muted(self):
+        for turn in (T_IDLE, T_LISTENING, T_THINKING, T_SPEAKING):
+            self.assertEqual(self.resolve(turn=turn, muted=1, ringing=1), RINGING)
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, ringing=1), RINGING)
+
+    def test_ringing_ranks_below_error_and_disconnected(self):
+        self.assertEqual(self.resolve(turn=T_THINKING, error=3, until=2000, now=1999, ringing=1), ERROR)
+        self.assertEqual(self.resolve(link=HA_DOWN, ringing=1), DISCONNECTED)
+        self.assertEqual(self.resolve(error=3, until=2000, now=2500, ringing=1), RINGING)
+
+    def test_ringing_false_keeps_phase3_results(self):
+        self.assertEqual(self.resolve(turn=T_THINKING, handoff=1, ringing=0), THINKING_AGENT)
+        self.assertEqual(self.resolve(muted=1, ringing=0), MUTED)
+
     # ---- thinking-agent (D-05) ----
     def test_thinking_with_handoff_is_thinking_agent(self):
         self.assertEqual(self.resolve(turn=T_THINKING, handoff=1), THINKING_AGENT)
@@ -427,7 +446,7 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual(self.layout(LAYOUT_A, 9), a2)  # more slots than exist count as two
 
     def test_no_row_of_any_layout_ends_below_456_or_overlaps_the_next(self):
-        for kind in (LAYOUT_P, LAYOUT_H, LAYOUT_A):
+        for kind in (LAYOUT_P, LAYOUT_H, LAYOUT_A, LAYOUT_N):
             for slots in range(3):
                 l = self.layout(kind, slots)
                 rows = [(l["req_y"], l["req_h"]), (l["resp_y"], l["resp_h"])]
@@ -533,6 +552,224 @@ class FaceModelCases(unittest.TestCase):
         out = self.viewx(self.vx(1, 3, 1, 1, (1, "N" * 200, "O" * 200)))
         fields = out[0].split("\t")
         self.assertEqual((len(fields[2]), len(fields[3])), (47, 23))
+
+
+    # ---- Layout N, announcements and HA questions (plan 04-09, HA-05, HA-06) ----
+    def test_layout_n_is_a_label_row_and_a_three_line_text_row(self):
+        n = self.layout(LAYOUT_N, 0)
+        self.assertEqual((n["req_y"], n["req_h"], n["resp_y"], n["resp_h"]), (296, 24, 328, 84))
+        self.assertEqual((n["has_badge"], n["badge_y"], n["tool_slots"], n["tool_a_y"], n["tool_b_y"]), (0, 0, 0, 0, 0))
+        self.assertEqual(self.layout(LAYOUT_N, 2), n)  # N never carries tool rows
+
+    def prompt(self, *views):
+        """views: (turn_id, kind, request_text, prompt_text); returns one dict per merge."""
+        stdin = "".join("M %d %d\t%s|%s\n" % v for v in views).encode()
+        out = []
+        for line in self.run_h(["prompt"], stdin).splitlines():
+            head, _, held = line.partition("\t")
+            verdict, turn, kind, layout, rest = head.split(" ", 4)
+            label, show = rest.rsplit(" ", 1)
+            out.append({"verdict": verdict, "turn": int(turn), "kind": int(kind), "layout": layout,
+                        "label": label, "show": int(show), "text": held})
+        return out
+
+    def test_prompt_kind_selects_layout_n_with_its_label(self):
+        a, q = self.prompt((1, PROMPT_ANNOUNCE, "", "Dinner is ready"), (2, PROMPT_QUESTION, "", "Lock the door?"))
+        self.assertEqual((a["layout"], a["label"], a["show"], a["text"]), (str(LAYOUT_N), "Announcement", 1, "Dinner is ready"))
+        self.assertEqual((q["layout"], q["label"], q["show"]), (str(LAYOUT_N), "Home Assistant asks", 1))
+        self.assertIn("Home Assistant asks", MODEL_H.read_text())
+
+    def test_prompt_none_keeps_the_phase_3_layouts(self):
+        (n,) = self.prompt((1, PROMPT_NONE, "turn on the lamp", ""))
+        self.assertEqual((n["layout"], n["label"], n["show"]), ("-", "-", 0))
+
+    def test_empty_prompt_text_gives_the_label_row_only(self):
+        a, q = self.prompt((1, PROMPT_ANNOUNCE, "", ""), (2, PROMPT_QUESTION, "", ""))
+        self.assertEqual((a["layout"], a["show"]), (str(LAYOUT_N), 0))
+        self.assertEqual((q["layout"], q["show"]), (str(LAYOUT_N), 0))
+
+    def test_a_question_with_a_transcript_selects_layout_h(self):
+        asked, answered = self.prompt((7, PROMPT_QUESTION, "", "Lock the door?"),
+                                      (7, PROMPT_QUESTION, "yes please", ""))
+        self.assertEqual(asked["layout"], str(LAYOUT_N))
+        self.assertEqual((answered["layout"], answered["label"]), (str(LAYOUT_H), "-"))
+        # an announcement never has a transcript
+        (ann,) = self.prompt((8, PROMPT_ANNOUNCE, "stray", "Hello"))
+        self.assertEqual(ann["layout"], str(LAYOUT_N))
+
+    def test_prompt_survives_the_turn_and_clears_on_the_next(self):
+        a, b, c = self.prompt((3, PROMPT_ANNOUNCE, "", "Hello"), (3, PROMPT_NONE, "", ""), (4, PROMPT_NONE, "hi", ""))
+        self.assertEqual((a["kind"], a["text"]), (PROMPT_ANNOUNCE, "Hello"))
+        self.assertEqual((b["kind"], b["text"]), (PROMPT_ANNOUNCE, "Hello"))  # same turn: kept
+        self.assertEqual((c["kind"], c["text"], c["layout"]), (PROMPT_NONE, "", "-"))  # new turn: cleared
+
+    def test_prompt_text_is_sanitised_and_bounded(self):
+        (p,) = self.prompt((1, PROMPT_ANNOUNCE, "", "Caf\u00e9 \u2018hi\u2019 x"))
+        self.assertEqual(p["text"], "Cafe 'hi' x")
+        (long,) = self.prompt((1, PROMPT_ANNOUNCE, "", "x" * 400))
+        self.assertEqual(len(long["text"]), 255)
+
+    def test_an_older_turn_prompt_is_dropped(self):
+        a, b = self.prompt((5, PROMPT_QUESTION, "", "Newer?"), (4, PROMPT_ANNOUNCE, "", "Older"))
+        self.assertEqual((b["verdict"], b["kind"], b["text"]), ("DROP", PROMPT_QUESTION, "Newer?"))
+
+    # ---- timers, ring and camera dot (plan 04-09, HA-04, PRES-03) ----
+    def clock(self, seconds):
+        return self.run_h(["clock", seconds]).rstrip("\n")
+
+    def chip(self, *timers):
+        """timers: (name, remaining_s, due)."""
+        args = ["chip", len(timers)] + ["%s:%d:%d" % t for t in timers]
+        return self.run_h(args).rstrip("\n")
+
+    def test_clock_formats(self):
+        self.assertEqual([self.clock(s) for s in (272, 9, 0, 59, 600, 3599, 3600, 3725, 36000)],
+                         ["4:32", "0:09", "0:00", "0:59", "10:00", "59:59", "1:00:00", "1:02:05", "10:00:00"])
+
+    def test_chip_text_named_more_and_unnamed(self):
+        self.assertEqual(self.chip(("pasta", 272, 0)), "pasta 4:32")
+        self.assertEqual(self.chip(("pasta", 272, 0), ("tea", 400, 0), ("eggs", 900, 0)), "pasta 4:32 +2")
+        self.assertEqual(self.chip(("pasta", 272, 0), ("tea", 400, 0)), "pasta 4:32 +1")
+        self.assertEqual(self.chip(("", 9, 0)), "Timer 0:09")
+        self.assertEqual(self.chip(("pasta", 3725, 0)), "pasta 1:02:05")
+
+    def test_chip_due_timer_waiting_during_a_turn_reads_zero(self):
+        self.assertEqual(self.chip(("pasta", 0, 1)), "pasta 0:00")
+        self.assertEqual(self.chip(("pasta", 17, 1)), "pasta 0:00")
+
+    def test_chip_with_no_timer_is_empty(self):
+        self.assertEqual(self.run_h(["chip", 0]).rstrip("\n"), "")
+
+    def test_names_are_cut_to_nine_plus_dots_on_the_chip_and_eleven_on_the_card(self):
+        self.assertEqual(self.chip(("abcdefghijklmnopqrst", 272, 0)), "abcdefghi... 4:32")
+        self.assertEqual(self.run_h(["card", "abcdefghijklmnopqrst", 1]).rstrip("\n"), "abcdefghijk...")
+        self.assertEqual(self.chip(("exactly12chr", 272, 0)), "exactly12chr 4:32")  # 12 characters stay
+        self.assertEqual(self.run_h(["card", "exactly14chars", 1]).rstrip("\n"), "exactly14chars")
+
+    def test_card_unnamed_slot_reads_timer_k(self):
+        self.assertEqual(self.run_h(["card", "", 2]).rstrip("\n"), "Timer 2")
+
+    def test_hostile_timer_names_are_sanitised(self):
+        self.assertEqual(self.chip(("K\u00fcche\x1b\u65e5", 5, 0)), "Kuche ? 0:05")
+        self.assertEqual(self.run_h(["card", "%s%n", 1]).rstrip("\n"), "%s%n")
+
+    def ring(self, ringing, generic, name):
+        return self.run_h(["ring", ringing, generic, name]).split("\n")[:2]
+
+    def test_ring_lines(self):
+        self.assertEqual(self.ring(1, 0, "pasta"), ["pasta is done", ""])
+        self.assertEqual(self.ring(3, 0, "pasta"), ["pasta is done", "+2 more done"])
+        self.assertEqual(self.ring(1, 1, "pasta"), ["Timer done", ""])
+        self.assertEqual(self.ring(1, 0, ""), ["Timer done", ""])
+        self.assertEqual(self.ring(2, 0, "a" * 30)[0], "aaaaaaaaa... is done")
+        self.assertEqual(self.ring(2, 1, "x")[1], "+1 more done")
+        self.assertIn('MA_FACE_RING_HINT "Tap or press to stop"', MODEL_H.read_text())
+
+    def test_camera_dot_follows_the_stream_and_burn_in_cycle(self):
+        self.assertEqual((self.run_h(["dot", 1]), self.run_h(["dot", 0])), ("1\n", "0\n"))
+        self.assertEqual([int(self.run_h(["doty", m])) for m in (0, 9, 10, 20, 30, 40, 50, 60)],
+                         [240, 240, 248, 232, 240, 240, 248, 232])
+
+    # ---- golden widths: the worst case never leaves its box ----
+    ADVANCES = json.loads((HERE / "ma_face_host" / "montserrat_advances.json").read_text())
+
+    def px(self, font, text):
+        adv = self.ADVANCES["fonts"][str(font)]
+        return sum((adv[str(ord(c))] + 8) >> 4 for c in text)
+
+    def test_the_c_width_tables_equal_the_committed_advance_table(self):
+        for font in (20, 24, 32):
+            for code in range(0x20, 0x7F):
+                self.assertEqual(int(self.run_h(["px", font, chr(code)])), self.px(font, chr(code)), (font, code))
+
+    def test_golden_widths(self):
+        limits = {"chip": 304, "ring": 384, "card": 200, "label": 384}
+        worst = []
+        for letter in ("W", "M", "w", "m", "@", "%"):
+            for n in (3, 9, 11, 12, 14, 20, 47):
+                name = letter * n
+                for timers in (1, 2, 3):
+                    for remaining in (0, 599, 3600, 36000):
+                        entries = [(name, remaining, 0)] * timers
+                        text = self.chip(*entries)
+                        worst.append(("chip", text, self.px(24, text)))
+                worst.append(("card", self.run_h(["card", name, 1]).rstrip("\n"), None))
+                ring = self.ring(3, 0, name)[0]
+                worst.append(("ring", ring, self.px(32, ring)))
+        for kind, text, width in worst:
+            if kind == "card":
+                width = self.px(24, text)
+            self.assertLessEqual(width, limits[kind], (kind, text, width))
+        for kind, font, text in (("label", 20, "Home Assistant asks"), ("label", 20, "Announcement"),
+                                 ("ring", 32, "Timer done"), ("ring", 24, "+2 more done"),
+                                 ("ring", 24, "Tap or press to stop")):
+            self.assertLessEqual(self.px(font, text), limits[kind], text)
+
+    def test_the_cap_still_wins_for_narrow_names(self):
+        # a name of narrow letters is cut by the 12 character rule, not by the width rule
+        self.assertEqual(self.chip(("i" * 20, 272, 0)), "i" * 9 + "... 4:32")
+        self.assertEqual(self.ring(1, 0, "i" * 20)[0], "i" * 9 + "... is done")
+
+    # ---- Homie (plan 04-09, D-09, D-25) ----
+    def homie_wanted(self, state, answerer):
+        return int(self.run_h(["homie", state, answerer]))
+
+    def test_homie_wanted_only_when_the_agent_answers_in_a_turn_or_idle_state(self):
+        ANSWER_NONE, ANSWER_HA, ANSWER_HA_AI, ANSWER_AGENT = range(4)
+        for state in (THINKING, THINKING_AGENT, SPEAKING, IDLE):
+            self.assertEqual(self.homie_wanted(state, ANSWER_AGENT), 1, state)
+            for other in (ANSWER_NONE, ANSWER_HA, ANSWER_HA_AI):
+                self.assertEqual(self.homie_wanted(state, other), 0, (state, other))
+        for state in (LISTENING, MUTED, ERROR, DISCONNECTED):
+            self.assertEqual(self.homie_wanted(state, ANSWER_AGENT), 0, state)
+
+    def homie_geom(self, size):
+        parts = {}
+        for line in self.run_h(["homie_geom", size]).splitlines():
+            f = line.split()
+            parts[f[0]] = tuple(int(x) for x in f[1:])
+        return parts
+
+    def test_homie_geom_full_reproduces_the_ui_spec_table(self):
+        g = self.homie_geom("full")
+        self.assertEqual(g["box"], (160, 144))
+        self.assertEqual(g["chimney"], (112, 8, 20, 36, 4))
+        self.assertEqual(g["body"], (24, 56, 112, 88, 20))
+        # eyes 16 x 32 radius 8 centred at x 64 and 96, y 96; mouth 24 x 8 radius 4 centred at x 80, y 124
+        self.assertEqual(g["eye_l"], (64 - 8, 96 - 16, 16, 32, 8))
+        self.assertEqual(g["eye_r"], (96 - 8, 96 - 16, 16, 32, 8))
+        self.assertEqual(g["mouth"], (80 - 12, 124 - 4, 24, 8, 4))
+        self.assertEqual(g["roof"], (8, 56, 80, 8, 152, 56, 14))
+
+    def test_homie_geom_mark_is_the_same_six_parts_inside_a_40_by_36_box(self):
+        g = self.homie_geom("mark")
+        self.assertEqual(g["box"], (40, 36))
+        bw, bh = g["box"]
+        for name in ("chimney", "body", "eye_l", "eye_r", "mouth"):
+            x, y, w, h, r = g[name]
+            self.assertTrue(x >= 0 and y >= 0 and x + w <= bw and y + h <= bh, (name, g[name]))
+            self.assertTrue(w >= 2 and h >= 2, (name, g[name]))
+        x1, y1, x2, y2, x3, y3, rw = g["roof"]
+        self.assertGreaterEqual(rw, 2)
+        for x, y in ((x1, y1), (x2, y2), (x3, y3)):  # round caps reach half the width further
+            self.assertTrue(rw // 2 <= x <= bw - rw // 2 and rw // 2 <= y <= bh - rw // 2, (x, y, rw))
+
+    def test_homie_mark_geometry(self):
+        header = MODEL_H.read_text()
+        mx = int(re.search(r"#define MA_FACE_MARK_X\s+(\d+)", header).group(1))
+        my = int(re.search(r"#define MA_FACE_MARK_Y\s+(\d+)", header).group(1))
+        self.assertEqual((mx, my), (32, 70))
+        bw, bh = self.homie_geom("mark")["box"]
+        mark = (mx, my, mx + bw, my + bh)  # half open x0, y0, x1, y1
+
+        def clear(zone):
+            x0, y0, x1, y1 = zone
+            return mark[2] <= x0 or mark[0] >= x1 or mark[3] <= y0 or mark[1] >= y1
+
+        self.assertTrue(clear((24, 24, 457, 69)), "chip zone x 24..456, y 24..68")
+        self.assertTrue(clear((80, 76, 401, 101)), "title box x 80..400, y 76..100")
+        self.assertTrue(clear((48, 112, 433, 393)), "body zone x 48..432, y 112..392")
+        self.assertTrue(mark[0] >= 0 and mark[2] <= 480 and mark[1] >= 0 and mark[3] <= 480)
 
 
 if __name__ == "__main__":

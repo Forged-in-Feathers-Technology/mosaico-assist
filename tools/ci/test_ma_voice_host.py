@@ -23,8 +23,10 @@ SOURCES = [COMP / "ma_voice_core.c", COMP / "ma_router.c", COMP / "ma_reply.c", 
 INCLUDES = [COMP / "include", ROOT / "components" / "ma_tone" / "include", PROTO / "include", CJSON]
 
 ACTION = re.compile(r'^A t=(\d+) turn=(\d+) (\w+)(?: (.*))?$')
-VIEW = re.compile(r'state=(\w+) muted=(\d) link=(\d) err=(\w+) blink=(\d) clear=(\d) ans=(\w+) handoff=(\d) '
-                  r'tools=(\d+) first=(\S+) last=(\S+) req="(.*?)" resp="(.*)"$')
+VIEW = re.compile(r'state=(?P<state>\w+) muted=(?P<muted>\d) link=(?P<link>\d) err=(?P<err>\w+) blink=(?P<blink>\d) '
+                  r'clear=(?P<clear>\d) origin=(?P<origin>\w+) prompt=(?P<prompt>\d) ans=(?P<ans>\w+) '
+                  r'handoff=(?P<handoff>\d) tools=(?P<tools>\d+) first=(?P<first>\S+) last=(?P<last>\S+) '
+                  r'req="(?P<req>.*?)" resp="(?P<resp>.*)"$')
 CONVERSATION = re.compile(r'^"(.*)" agent=(\S*) conv=(\S*)$')
 
 
@@ -56,6 +58,8 @@ class Result:
         self.mapriv = None
         self.fwd = []
         self.routes = []    # (route, fail) from every CONV_JSON
+        self.inturn = []    # every INTURN line, in order
+        self.asks = []      # every ASK line (1 when ma_voice_core_ha_ask took the question)
         for ln in self.lines:
             m = ACTION.match(ln)
             if m:
@@ -69,6 +73,10 @@ class Result:
             elif ln.startswith("ROUTE "):
                 kv = dict(x.split("=") for x in ln.split()[1:])
                 self.routes.append((int(kv["route"]), int(kv["fail"])))
+            elif ln.startswith("INTURN "):
+                self.inturn.append(int(ln.split()[1]))
+            elif ln.startswith("ASK "):
+                self.asks.append(int(ln.split()[1]))
             elif ln.startswith("F t="):
                 self.fwd.append(ln.endswith("fwd=1"))
 
@@ -77,10 +85,10 @@ class Result:
         t, turn, kind, rest = act
         if kind == "VIEW":
             v = VIEW.match(rest)
-            return "VIEW(%s)" % v.group(1)
+            return "VIEW(%s)" % v.group("state")
         if kind == "SEND_CONVERSATION":
             return "SEND_CONVERSATION(%s)" % CONVERSATION.match(rest).group(1)
-        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT"):
+        if kind in ("PLAY_TONE", "SEND_RUN_TTS", "HANDOFF_AGENT", "SEND_ANSWER"):
             return "%s(%s)" % (kind, rest.strip('"'))
         if kind == "PLAY_URL":
             return "PLAY_URL"
@@ -88,10 +96,11 @@ class Result:
 
     def view(self, act):
         m = VIEW.match(act[3])
-        return {"state": m.group(1), "muted": m.group(2) == "1", "link": m.group(3) == "1", "err": m.group(4),
-                "blink": m.group(5) == "1", "clear": m.group(6) == "1", "ans": m.group(7),
-                "handoff": m.group(8) == "1", "tools": int(m.group(9)), "first": m.group(10), "last": m.group(11),
-                "req": m.group(12), "resp": m.group(13)}
+        return {"state": m.group("state"), "muted": m.group("muted") == "1", "link": m.group("link") == "1",
+                "err": m.group("err"), "blink": m.group("blink") == "1", "clear": m.group("clear") == "1",
+                "origin": m.group("origin"), "prompt": m.group("prompt") == "1", "ans": m.group("ans"),
+                "handoff": m.group("handoff") == "1", "tools": int(m.group("tools")), "first": m.group("first"),
+                "last": m.group("last"), "req": m.group("req"), "resp": m.group("resp")}
 
     def conversation(self, act):
         """(text, agent_id, conversation_id) of a SEND_CONVERSATION action."""
@@ -908,6 +917,13 @@ class GoldenRouting(VoiceBase):
             self.assertEqual((v["tools"], v["first"], v["last"]), (e["view"]["tools"], e["view"]["first"], e["view"]["last"]))
         return r, post
 
+    def test_press_turns_of_the_corpus_are_origin_press_and_never_answer(self):
+        for case in self.cases():
+            with self.subTest(case["name"]):
+                r = self.play(case)
+                self.assertEqual(r.where("SEND_ANSWER"), [])
+                self.assertTrue(all(r.view(a)["origin"] == "press" and not r.view(a)["prompt"] for a in r.where("VIEW")))
+
     def test_every_golden_case(self):
         for case in self.cases():
             with self.subTest(case["name"]):
@@ -933,6 +949,219 @@ class GoldenRouting(VoiceBase):
                         self.assertNotIn("Sorry", a[3])
                     self.assertTrue(r.where("HANDOFF_AGENT") or r.where("SEND_CONVERSATION")[1:])
         self.assertEqual(seen, {0, 1, 2, 3}, "the corpus must exercise every route")
+
+
+# ---- HA question turns (HA-06, D-03, D-04, D-21) ----
+
+Q_PROMPT = "Do you want the porch light on?"
+Q_ASK = "link 1 0\ninturn\nask 0 %s\ninturn\nevent RUN_STARTED 20 3 1\n" % Q_PROMPT
+Q_PLAYING = Q_ASK + "event TTS_URL 300 /api/tts_proxy/q.mp3\nevent RUN_END 301\nevent PLAYBACK_STARTED 400\n"
+Q_PROMPT_DONE = Q_PLAYING + "event PLAYBACK_DONE 2400\n"
+Q_LISTENING = Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\nevent RUN_STARTED 2610 4 1\nframes 2620 5 1000\n"
+Q_ANSWERED = Q_LISTENING + "event VAD_END 3000\nevent STT_TEXT 3100 yes please\nevent RUN_END 3101\ninturn\n"
+Q_SILENT = Q_LISTENING + "event VAD_END 3000\nevent STT_TEXT 3100    \ninturn\n"
+ROUTING_KINDS = ("SEND_CONVERSATION", "HANDOFF_AGENT", "CANCEL_AGENT")
+
+
+class QuestionTurn(VoiceBase):
+    def test_a_question_is_spoken_listened_to_and_answered_on_the_press_sequence(self):
+        r = self.run_script(Q_ANSWERED)
+        start = next(i for i, a in enumerate(r.acts) if a[2] == "SEND_RUN_TTS")
+        kinds = [r.compact(a) for a in r.acts[start - 1:]]
+        self.assertEqual(kinds, [
+            "VIEW(thinking)", "SEND_RUN_TTS(%s)" % Q_PROMPT, "PLAY_URL", "VIEW(speaking)",
+            # the same listening sequence as a press: view, listen tone, run request, capture
+            "VIEW(listening)", "PLAY_TONE(LISTEN)", "SEND_RUN_STT", "OPEN_CAPTURE",
+            "CLOSE_CAPTURE", "SEND_END_OF_AUDIO", "PLAY_TONE(END)", "VIEW(thinking)",
+            "VIEW(thinking)", "SEND_UNSUBSCRIBE", "SEND_ANSWER(yes please)", "VIEW(idle)"])
+        self.assertEqual(r.where("SEND_ANSWER")[0][3], '"yes please"')
+
+    def test_question_views_carry_the_origin_and_the_prompt_until_the_transcript(self):
+        r = self.run_script(Q_ANSWERED)
+        views = [r.view(a) for a in r.where("VIEW")][1:]  # the first is the link-up view
+        self.assertTrue(all(v["origin"] == "question" for v in views))
+        self.assertEqual([v["prompt"] for v in views], [True, True, True, True, False, False])
+        self.assertEqual(views[-3]["req"], "")      # end of audio: nothing heard yet
+        self.assertEqual(views[-2]["req"], "yes please")  # Layout H: the transcript is the request
+        self.assertEqual(views[-1]["state"], "idle")
+
+    def test_d03_the_mic_opens_only_after_the_prompt_has_played_and_the_tone_and_guard(self):
+        r = self.run_script(Q_ANSWERED)
+        opens = r.where("OPEN_CAPTURE")
+        self.assertEqual(len(opens), 1)
+        self.assertGreaterEqual(opens[0][0], 2560 + 40)  # PLAYBACK_DONE 2400, tone done 2560, guard 40
+        kinds = r.kinds()
+        self.assertLess(kinds.index("PLAY_URL"), kinds.index("OPEN_CAPTURE"))
+        self.assertLess(kinds.index("PLAY_TONE(LISTEN)"), kinds.index("OPEN_CAPTURE"))
+        # while the prompt is still playing nothing opens, however long it takes
+        r2 = self.run_script(Q_PLAYING + "tone_done LISTEN 900\ntick 1000\ntick 2000\n")
+        self.assertEqual(r2.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r2.cnt["opens"], 0)
+
+    def test_hs06_the_transcript_is_never_routed(self):
+        r = self.run_script(Q_ANSWERED)
+        for kind in ROUTING_KINDS:
+            self.assertEqual(r.where(kind), [], kind)
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)  # the prompt only: no second TTS run
+        self.assertEqual(len(r.where("SEND_ANSWER")), 1)
+
+    def test_in_turn_is_true_from_ask_until_idle(self):
+        r = self.run_script(Q_ANSWERED)
+        self.assertEqual(r.inturn, [0, 1, 0])
+
+    def test_ask_is_refused_without_emitting_anything(self):
+        script = "ask 0 hi\nlink 1 0\nask 5 \nask 6    \npress 10\nask 20 hi\ninturn\n"
+        r = self.run_script(script)
+        self.assertEqual(r.asks, [0, 0, 0, 0])
+        self.assertEqual([a[2] for a in r.acts if a[0] in (0, 5, 6, 20)], ["VIEW"])  # only the link-up view at 0
+        self.assertEqual(r.where("SEND_RUN_TTS"), [])
+        self.assertEqual(r.inturn, [1])  # the press turn runs on, untouched
+
+    def test_the_prompt_is_cut_on_a_utf8_boundary_to_255_bytes(self):
+        r = self.run_script("link 1 0\nask 0 " + "\u00e9" * 200)
+        text = r.where("SEND_RUN_TTS")[0][3].strip('"')
+        self.assertEqual(len(text.encode("utf-8")), 254)
+        self.assertEqual(text, "\u00e9" * 127)
+
+
+class QuestionEnds(VoiceBase):
+    def tail(self, r, since):
+        return [r.compact(a) for a in r.acts if a[0] >= since]
+
+    def test_question_silent_d04(self):
+        r = self.run_script(Q_SILENT)
+        after = self.tail(r, 3100)
+        self.assertEqual(after, ["SEND_UNSUBSCRIBE", "PLAY_TONE(ERROR)", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.view(r.where("VIEW")[-1])["err"], "nothing_heard")
+        self.assertEqual(len(r.where("SEND_RUN_TTS")), 1)  # the prompt is not repeated
+        self.assertEqual(r.inturn[-1], 0)
+
+    def test_question_muted(self):
+        r = self.run_script("link 1 0\nmute 1 5\n" + Q_PROMPT_DONE.split("\n", 1)[1])
+        after = self.tail(r, 2400)
+        self.assertEqual(after, ["VIEW(speaking)", "SEND_ANSWER()", "VIEW(idle)"])
+        views = [r.view(a) for a in r.acts if a[0] >= 2400 and a[2] == "VIEW"]
+        self.assertTrue(views[0]["blink"])
+        self.assertFalse(views[1]["blink"])
+        self.assertTrue(views[1]["muted"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["opens"], 0)
+        self.assertNotIn("PLAY_TONE(LISTEN)", r.kinds())  # the prompt itself plays: only the listen tone is absent
+
+    def test_question_pending_mute_during_the_prompt_also_keeps_the_mic_shut(self):
+        r = self.run_script(Q_PLAYING + "mute 1 1000\nevent PLAYBACK_DONE 2400\n")
+        self.assertEqual(self.tail(r, 2400), ["VIEW(speaking)", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertTrue(r.view(r.where("VIEW")[-1])["muted"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+
+    def test_a_tap_during_the_prompt_stops_it_and_answers_empty(self):
+        r = self.run_script(Q_PLAYING + "tap 1000\ntick 1100\n")
+        self.assertEqual(self.tail(r, 1000), ["STOP_PLAYBACK", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.where("OPEN_CAPTURE"), [])
+        self.assertEqual(r.cnt["cancels"], 1)
+
+    def test_a_press_during_the_prompt_never_starts_a_turn(self):
+        r = self.run_script(Q_PLAYING + "press 1000\n")
+        self.assertEqual(self.tail(r, 1000), ["STOP_PLAYBACK", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.cnt["turns"], 1)
+
+    def test_a_press_while_listening_cancels_and_answers_empty(self):
+        r = self.run_script(Q_LISTENING + "press 2800\n")
+        self.assertEqual(self.tail(r, 2800), ["CLOSE_CAPTURE", "SEND_UNSUBSCRIBE", "SEND_ANSWER()", "VIEW(idle)"])
+        self.assertEqual(r.malat[-1].split()[2], "outcome=cancel")
+
+    def test_question_failures_use_the_phase_2_error_mapping_and_still_answer_empty(self):
+        cases = {
+            "tts run error": (Q_ASK + "event RUN_ERROR 100 -\n", "error_pipeline_error"),
+            "prompt reply timeout": (Q_ASK + "tick 20000\n", "error_too_long"),
+            "prompt playback failed": (Q_PLAYING + "event PLAYBACK_FAILED 500\n", "error_reply_audio_failed"),
+            "link lost while listening": (Q_LISTENING + "link 0 3000\n", "error_ha_unreachable"),
+            "run start timeout": (Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\ntick 7500\n", "error_ha_unreachable"),
+            "hub busy": (Q_PROMPT_DONE + "event BUSY 2450\n", "error_busy"),
+        }
+        for name, (script, outcome) in cases.items():
+            with self.subTest(name):
+                r = self.run_script(script)
+                self.assertEqual(r.malat[-1].split()[2], "outcome=" + outcome)
+                self.assertEqual([a[3] for a in r.where("SEND_ANSWER")], ['""'])
+                self.assertEqual(r.kinds()[-2:], ["SEND_ANSWER()", "VIEW(idle)"])
+                if name in ("tts run error", "prompt reply timeout", "prompt playback failed", "hub busy"):
+                    self.assertEqual(r.where("OPEN_CAPTURE"), [])  # the mic never opened for a prompt that failed
+
+QUESTION_SCRIPTS = {
+    "answered": Q_ANSWERED,
+    "silent": Q_SILENT,
+    "muted": "link 1 0\nmute 1 5\n" + Q_PROMPT_DONE.split("\n", 1)[1],
+    "tap during the prompt": Q_PLAYING + "tap 1000\n",
+    "press during the prompt": Q_PLAYING + "press 1000\n",
+    "press before the prompt url": Q_ASK + "press 100\n",
+    "press while listening": Q_LISTENING + "press 2800\n",
+    "tap while listening": Q_LISTENING + "tap 2800\n",
+    "mute while listening": Q_LISTENING + "mute 1 2800\n",
+    "tts run error": Q_ASK + "event RUN_ERROR 100 -\n",
+    "prompt tts reply timeout": Q_ASK + "tick 20000\n",
+    "prompt playback failure": Q_PLAYING + "event PLAYBACK_FAILED 500\n",
+    "link loss while listening": Q_LISTENING + "link 0 3000\n",
+    "link loss during the prompt": Q_PLAYING + "link 0 1000\n",
+    "run start timeout": Q_PROMPT_DONE + "tone_done LISTEN 2560\ntick 2600\ntick 7500\n",
+    "listening cap then no transcript": Q_LISTENING + "tick 22700\ntick 42700\n",
+    "no transcript run end": Q_LISTENING + "event VAD_END 3000\nevent RUN_END 3100\n",
+    "no transcript reply timeout": Q_LISTENING + "event VAD_END 3000\ntick 23000\n",
+    "hub busy": Q_PROMPT_DONE + "event BUSY 2450\n",
+}
+
+
+class QuestionInvariant(VoiceBase):
+    def test_question_one_answer_invariant(self):
+        for name, script in QUESTION_SCRIPTS.items():
+            with self.subTest(name):
+                r = self.run_script(script + "inturn\n")
+                answers = r.where("SEND_ANSWER")
+                self.assertEqual(len(answers), 1, "exactly one answer")
+                kinds = r.kinds()
+                # the answer is the last action before the idle view that ends the turn
+                self.assertEqual(kinds[-1], "VIEW(idle)")
+                self.assertEqual(kinds[-2].split("(")[0], "SEND_ANSWER")
+                for kind in ROUTING_KINDS:
+                    self.assertEqual(r.where(kind), [], kind)
+                self.assertEqual(len(r.where("SEND_RUN_TTS")), 1, "only the prompt is ever spoken")
+                self.assertEqual(len(r.malat), 1)
+                start = next(i for i, a in enumerate(r.acts) if a[2] == "SEND_RUN_TTS")
+                views = [r.view(a) for a in r.acts[start - 1:] if a[2] == "VIEW"]  # the view that opens the turn
+                self.assertTrue(all(v["origin"] == "question" for v in views))
+                self.assertEqual(r.inturn[-1], 0)
+                # nothing but the answered path carries a transcript
+                if name != "answered":
+                    self.assertEqual(answers[0][3], '""')
+
+    def test_the_mic_never_opens_before_the_prompt_is_done_or_when_muted(self):
+        for name, script in QUESTION_SCRIPTS.items():
+            with self.subTest(name):
+                r = self.run_script(script)
+                for a in r.where("OPEN_CAPTURE"):
+                    self.assertGreaterEqual(a[0], 2400, "capture before the prompt's PLAYBACK_DONE")
+                if name in ("muted", "tts run error", "prompt tts reply timeout", "prompt playback failure",
+                            "press before the prompt url", "tap during the prompt", "press during the prompt",
+                            "link loss during the prompt"):
+                    self.assertEqual(r.where("OPEN_CAPTURE"), [])
+                    self.assertEqual(r.cnt["opens"], 0)
+
+    def test_in_turn_is_false_again_right_after_a_failed_question_and_after_the_error_hold(self):
+        r = self.run_script(Q_ASK + "event RUN_ERROR 100 -\ninturn\ntick 5100\ninturn\n")
+        self.assertEqual(r.inturn, [0, 1, 0, 0])  # before ask, after ask, after the failure, after 5 s
+        self.assertEqual(r.view(r.where("VIEW")[-1])["err"], "pipeline_error")
+
+    def test_press_turns_are_origin_press_and_never_send_an_answer(self):
+        r = self.run_script(HAPPY + "inturn\n")
+        self.assertEqual(r.where("SEND_ANSWER"), [])
+        self.assertTrue(all(r.view(a)["origin"] == "press" and not r.view(a)["prompt"] for a in r.where("VIEW")))
+        self.assertEqual(r.inturn, [0])
+
+    def test_after_a_question_the_next_views_belong_to_no_question(self):
+        r = self.run_script(Q_ANSWERED + "mute 1 4000\npress 4100\n")
+        views = [r.view(a) for a in r.acts if a[0] >= 4000 and a[2] == "VIEW"]
+        self.assertTrue(views and all(v["origin"] == "press" for v in views))
+        self.assertEqual(len(r.where("SEND_ANSWER")), 1)
 
 
 class SourceRules(unittest.TestCase):

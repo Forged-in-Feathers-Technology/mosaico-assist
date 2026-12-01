@@ -82,3 +82,28 @@ largest free block did not shrink.
 With no press, the device sends no microphone audio. The device log check (`MAPRIV`) after five
 minutes of idle time shows no capture opened and no audio frame sent. A network capture that
 confirms this from outside the device is still outstanding; see the evidence page.
+
+## Announcements, questions and timers (Phase 4)
+
+Home Assistant can start things on the device without a press. They join the same loop, and
+they are ordered so nothing you are saying is cut off.
+
+- **Priority (D-17):** a voice turn outranks a ringing timer, which outranks an announcement,
+  which outranks an agent screen. A lower item waits; an agent screen that is preempted is
+  dropped and the face returns.
+- **Announcements:** `assist_satellite.announce` reaches the device over the Wyoming satellite.
+  An announcement that arrives during a turn waits and plays right after the answer (D-02).
+  The device plays no chime of its own (D-01). A press while it plays stops it and does not start
+  listening.
+- **Questions (D-21):** a script writes a prompt into a helper; the device speaks it through the
+  same text-to-speech path, then opens the microphone exactly as a press would (D-03, so the
+  rule that no audio is captured before a trigger still holds: Home Assistant asked, and the
+  face and chime say so). The answer goes into a second helper. Silence ends the turn as
+  "Didn't hear anything" and returns an empty answer (D-04). See [HA-BENCH.md](HA-BENCH.md) for
+  the script.
+- **Timers:** a timer set by voice is kept by Home Assistant and shown by the device. At zero it
+  rings; a ring that comes due during a turn waits until the answer ends. A press while it rings
+  only stops it (D-08). At volume 0 the ring is visual only: the ring view shows and no tone plays.
+
+The device still starts no turn on its own: an announcement or a ring never opens the microphone.
+Only a question does, and only after its prompt has played, and never while the microphone is muted.
