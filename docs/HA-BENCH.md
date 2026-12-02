@@ -1,5 +1,7 @@
 # Home Assistant bench procedure (spikes S3, S4, S5)
 
+> This file is the bench record. New users: follow [SETUP.md](SETUP.md) instead.
+
 This is the written procedure for the steps only you can do on your Home Assistant. The
 executor has prepared the code first and proved its refusals with tests: nothing below
 makes any script touch your home until you have done the steps and the executor has
@@ -275,7 +277,8 @@ The page's Presence block has three modes:
 The device setting is always the master. **Off on the device always wins**: switching the
 Home Assistant helper on does nothing while the page says Off, and HA can start the camera only in
 Let Home Assistant control. The first time you pick On or Let Home Assistant control the page asks
-for a one-time consent. Changing the mode, the clear delay (30 seconds to 10 minutes, default 2
+once, and then the device asks on its screen: the camera starts only after you tap Allow there
+(30 seconds without an answer is a Deny). Changing the mode, the clear delay (30 seconds to 10 minutes, default 2
 minutes) or Save applies at once, no restart.
 
 While the camera streams, a **red dot** shows on the screen. It follows the camera itself: it
