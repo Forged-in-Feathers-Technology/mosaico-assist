@@ -59,6 +59,18 @@ void ma_voice_post_presence_wake(void);
 void ma_voice_post_presence_clear(void);
 void ma_voice_post_camera_stream(bool open);
 
+/** Camera consent (D-13, D-14). The presence task asks (true) or withdraws (false) the on-device prompt; the
+ * hub opens it only when it can be answered (never over audio) and reports back through the consent hook:
+ * `shown(true/false)` when the prompt becomes visible or hidden (the 30 s window runs while visible) and
+ * `answer(allow)` for a deliberate tap on Allow or Deny, or for an AI-button press (which is Deny). The hook is
+ * registered once in main.c; both calls run on the service task and must return at once. */
+void ma_voice_post_consent_ask(bool ask);
+typedef struct {
+    void (*answer)(bool allow);
+    void (*shown)(bool shown);
+} ma_voice_consent_hook_t;
+void ma_voice_set_consent_hook(const ma_voice_consent_hook_t *hook);
+
 /** Called on the service task at every voice-turn edge (PRES-04): presence pauses while in_turn.
  * Runs inside the hub: it must return at once. NULL clears. */
 void ma_voice_set_turn_hook(void (*fn)(bool in_turn, void *ctx), void *ctx);

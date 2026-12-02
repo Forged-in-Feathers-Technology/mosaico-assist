@@ -63,10 +63,12 @@ typedef struct {
 #if CONFIG_MA_TOUCH_TRACE
     uint32_t taps, taps_wake_only; /* R1: taps that reached the hub, and those used only to wake (bench only) */
 #endif
+    uint32_t consent_shown, consent_answers;   /* plan 05-09: prompt opened, answers forwarded (end of the MASAT line) */
     uint32_t questions;   /* started (not in the MASAT line: its format is fixed by plan 04-14) */
 } sat_counters_t;
 
 static void settle(uint32_t now);
+static void consent_sync(uint32_t now);
 
 static ma_arb_t s_arb;
 static ma_timer_core_t s_timer;
@@ -92,6 +94,9 @@ static struct {
 static ma_voice_announce_src_t s_src;
 static ma_voice_screen_sink_t s_sink;
 static bool s_sink_set;
+static ma_voice_consent_hook_t s_cons_hook;   /* plan 05-09: registered once by main.c */
+static bool s_cons_want;                      /* presence asks for the camera prompt */
+static bool s_cons_shown;                     /* the hub opened it and it has not been closed */
 static void (*s_turn_hook)(bool in_turn, void *ctx);
 static void *s_turn_hook_ctx;
 
@@ -556,13 +561,84 @@ static void settle(uint32_t now)
             break;
         }
     }
+    consent_sync(now);
     exec_timer_acts(now);
     s_settling = false;
-    ma_screen_power_hold(&s_pwr, ma_arb_level(&s_arb) != MA_ARB_FACE, now);
+    ma_screen_power_hold(&s_pwr, ma_arb_level(&s_arb) != MA_ARB_FACE || s_cons_shown, now);
     apply_stage();
     if (s_timers_dirty) {
         push_timers(now);
     }
+}
+
+/* ---- camera consent prompt (plan 05-09, D-13, D-14) ---- */
+
+/* The prompt shows only where it can be answered and never cuts audio: at the face level (task 1). */
+static bool cons_can_show(void)
+{
+    return ma_arb_level(&s_arb) == MA_ARB_FACE;
+}
+
+static void cons_close(uint32_t now)
+{
+    if (!s_cons_shown) {
+        return;
+    }
+    s_cons_shown = false;
+    ma_face_consent_set(false);
+    if (s_cons_hook.shown != NULL) {
+        s_cons_hook.shown(false);
+    }
+    ma_screen_power_activity(&s_pwr, now);   /* the dim count restarts from the close */
+}
+
+/* Run after every input and arbiter drain (inside settle). */
+static void consent_sync(uint32_t now)
+{
+    if (s_cons_shown) {
+        if (!s_cons_want || !cons_can_show()) {
+            cons_close(now);
+        }
+        return;
+    }
+    if (!s_cons_want || !cons_can_show()) {
+        return;
+    }
+    wake(now);   /* ACTIVE and held before the prompt opens: a tap that only wakes a dim screen is never an answer */
+    s_cons_shown = true;
+    ma_face_consent_set(true);
+    s_c.consent_shown++;
+    s_any = true;
+    if (s_cons_hook.shown != NULL) {
+        s_cons_hook.shown(true);
+    }
+}
+
+void ma_voice_sat_consent_ask(bool ask, uint32_t now)
+{
+    if (!s_ready) {
+        return;
+    }
+    s_cons_want = ask;
+    s_any = true;
+    settle(now);
+}
+
+/* The face reported a tap on a button of the open prompt. Presence is told the answer first (it only
+ * accepts it while the prompt is still reported visible), then that the prompt is gone. */
+void ma_voice_sat_consent_answer(bool allow, uint32_t now)
+{
+    if (!s_ready || !s_cons_shown) {
+        return;   /* a stale tap after the hub already took the prompt down */
+    }
+    s_cons_want = false;   /* answered: do not reopen while presence withdraws the ask */
+    s_c.consent_answers++;
+    s_any = true;
+    if (s_cons_hook.answer != NULL) {
+        s_cons_hook.answer(allow);
+    }
+    cons_close(now);
+    settle(now);
 }
 
 /* ---- the agent screen request (plan 04-17, UI-04) ---- */
@@ -777,16 +853,18 @@ static void log_masat(uint32_t now)
     s_log_ms = now;
     s_any = false;
 #if CONFIG_MA_TOUCH_TRACE
-    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu taps=%lu taps_wake_only=%lu arb=%d stage=%s",
+    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu taps=%lu taps_wake_only=%lu arb=%d stage=%s consent_shown=%lu consent_answers=%lu",
              (unsigned long)s_c.turn_edges, (unsigned long)s_c.announces, (unsigned long)s_c.announce_stops,
              (unsigned long)s_c.rings, (unsigned long)s_c.ring_stops, (unsigned long)s_c.dropped,
              (unsigned long)s_c.taps, (unsigned long)s_c.taps_wake_only, (int)ma_arb_level(&s_arb),
-             stage_name(ma_screen_power_stage(&s_pwr)));
+             stage_name(ma_screen_power_stage(&s_pwr)), (unsigned long)s_c.consent_shown,
+             (unsigned long)s_c.consent_answers);
 #else
-    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu arb=%d stage=%s",
+    ESP_LOGI(TAG, "MASAT turn_edges=%lu announces=%lu announce_stops=%lu rings=%lu ring_stops=%lu dropped=%lu arb=%d stage=%s consent_shown=%lu consent_answers=%lu",
              (unsigned long)s_c.turn_edges, (unsigned long)s_c.announces, (unsigned long)s_c.announce_stops,
              (unsigned long)s_c.rings, (unsigned long)s_c.ring_stops, (unsigned long)s_c.dropped,
-             (int)ma_arb_level(&s_arb), stage_name(ma_screen_power_stage(&s_pwr)));
+             (int)ma_arb_level(&s_arb), stage_name(ma_screen_power_stage(&s_pwr)), (unsigned long)s_c.consent_shown,
+             (unsigned long)s_c.consent_answers);
 #endif
 }
 
@@ -880,6 +958,15 @@ void ma_voice_set_screen_sink(const ma_voice_screen_sink_t *sink)
     }
     s_sink = *sink;
     s_sink_set = true;
+}
+
+void ma_voice_set_consent_hook(const ma_voice_consent_hook_t *hook)
+{
+    if (hook == NULL) {
+        memset(&s_cons_hook, 0, sizeof s_cons_hook);
+        return;
+    }
+    s_cons_hook = *hook;
 }
 
 void ma_voice_set_turn_hook(void (*fn)(bool in_turn, void *ctx), void *ctx)

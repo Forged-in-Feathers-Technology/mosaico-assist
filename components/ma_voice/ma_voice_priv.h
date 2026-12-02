@@ -110,12 +110,17 @@ void ma_voice_sat_cfg_changed(uint32_t now_ms);
 void ma_voice_sat_question(const char *prompt, uint32_t now_ms);
 /* Plan 04-17: the agent's screen request was copied into the hub's request slot; run it (service task). */
 void ma_voice_sat_screen_request(uint32_t now_ms);
+/* Plan 05-09 (D-13): presence asks for, or withdraws, the camera prompt; the face reported a tap on Allow or Deny. */
+void ma_voice_sat_consent_ask(bool ask, uint32_t now_ms);
+void ma_voice_sat_consent_answer(bool allow, uint32_t now_ms);
 typedef enum { MA_SAT_PRES_WAKE = 0, MA_SAT_PRES_CLEAR, MA_SAT_PRES_CAMERA } ma_voice_sat_pres_t;
 void ma_voice_sat_presence(ma_voice_sat_pres_t kind, bool open, uint32_t now_ms);
 
 /* ---- posts into the service queue (ma_voice_service.c); any task, never blocks ---- */
 
 void ma_voice_post_tap(void);
+/* Plan 05-09: the face's on_consent (LVGL task): a tap on Allow (true) or Deny (false). */
+void ma_voice_post_consent_answer(bool allow);
 /* Plan 04-17: wake the service task for the pending screen request. False when the queue is full. */
 bool ma_voice_post_screen_request(void);
 /* The announcement feeder's report (feeder task): ok = played to the end, not ok = the feed failed. */

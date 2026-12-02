@@ -934,6 +934,12 @@ static void main_pres_on_clear(void *ctx)
     ma_voice_post_presence_clear();
 }
 
+static void main_pres_on_consent(bool ask, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_consent_ask(ask);   /* presence task: only post; the hub opens the prompt when it can be answered */
+}
+
 static void main_pres_control(bool on, void *ctx)
 {
     (void)ctx;
@@ -1427,7 +1433,11 @@ void app_main(void)
                                                    .on_publish = main_pres_on_publish,
                                                    .on_wake = main_pres_on_wake,
                                                    .on_clear = main_pres_on_clear,
+                                                   .on_consent = main_pres_on_consent,
                                                    .ctx = NULL};
+        static const ma_voice_consent_hook_t consent_hook = {.answer = ma_presence_consent_answer,
+                                                             .shown = ma_presence_consent_shown};
+        ma_voice_set_consent_hook(&consent_hook);
         ma_presence_settings_t pres_set = {.mode = MA_PRES_MODE_OFF};
         (void)main_pres_settings(&pres_set);
         ESP_ERROR_CHECK_WITHOUT_ABORT(ma_presence_start(&pres_cbs, &pres_set));

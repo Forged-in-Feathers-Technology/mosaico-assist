@@ -175,6 +175,12 @@ static void on_cancel_tap(void *ctx)
     ma_voice_post_tap();
 }
 
+static void on_consent(bool allow, void *ctx)
+{
+    (void)ctx;
+    ma_voice_post_consent_answer(allow);   /* LVGL task: only post; the hub decides whether it counts */
+}
+
 static void on_mute(bool muted, void *ctx)
 {
     (void)ctx;
@@ -205,6 +211,7 @@ esp_err_t ma_voice_glue_init(void)
         .on_cancel_tap = on_cancel_tap,
         .on_mute = on_mute,
         .on_volume = on_volume,
+        .on_consent = on_consent,
         .ctx = NULL,
     };
     ma_face_set_callbacks(&cbs);
