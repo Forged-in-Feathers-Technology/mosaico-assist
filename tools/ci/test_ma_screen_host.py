@@ -207,6 +207,27 @@ class Arbiter(HostCase):
         self.assertEqual(s[2]["level"], FACE_L)
         self.assertEqual(s[4]["acts"], [])
 
+    def test_drop_hides_a_shown_screen_as_preempted_and_it_never_returns(self):
+        s = self.arb("screen 0 0 0", "drop 10", "tick 70000", "drop 20")
+        self.assertEqual((s[1]["acts"], s[1]["level"], s[1]["shown"]), ([("HIDE_SCREEN", "preempted")], FACE_L, 0))
+        self.assertEqual((s[2]["acts"], s[3]["acts"]), ([], []))
+
+    def test_drop_does_nothing_without_a_screen_during_a_held_request_or_at_ring_level(self):
+        s = self.arb("drop 0", "voice 10 1 7", "screen 20 7 0", "drop 30", "play 40 7 start", "enq 50 ring 3",
+                     "drop 60", "voice 70 0 7", "drop 80")
+        self.assertEqual((s[0]["acts"], s[0]["level"]), ([], FACE_L))
+        # the held request stays held through the drop and shows when the turn's answer starts
+        self.assertEqual((s[3]["acts"], s[3]["level"], s[3]["shown"]), ([], VOICE_L, 0))
+        self.assertEqual(s[4]["acts"], [("SHOW_SCREEN", 60000)])
+        self.assertEqual((s[6]["acts"], s[6]["level"], s[6]["shown"]), ([], VOICE_L, 1))
+        self.assertEqual(s[7]["acts"], [("HIDE_SCREEN", "preempted"), ("START_ITEM", "ring", 3)])
+        self.assertEqual((s[8]["acts"], s[8]["level"], s[8]["shown"]), ([], RING_L, 0))
+
+    def test_a_ring_that_preempted_a_screen_leaves_nothing_for_drop(self):
+        s = self.arb("screen 0 0 0", "enq 10 ring 3", "drop 20")
+        self.assertEqual(s[1]["acts"], [("HIDE_SCREEN", "preempted"), ("START_ITEM", "ring", 3)])
+        self.assertEqual((s[2]["acts"], s[2]["level"]), ([], RING_L))
+
     def test_a_shown_screen_is_preempted_by_a_ring_and_by_a_voice_turn(self):
         s = self.arb("screen 0 0 0", "enq 10 ring 3", "done 20 ring 3", "screen 30 0 0", "voice 40 1 8")
         self.assertEqual(s[1]["acts"], [("HIDE_SCREEN", "preempted"), ("START_ITEM", "ring", 3)])

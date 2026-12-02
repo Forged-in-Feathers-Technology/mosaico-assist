@@ -297,6 +297,15 @@ ma_arb_verdict_t ma_arb_screen_request(ma_arb_t *a, uint32_t owner_turn, uint32_
     return MA_ARB_SCREEN_SHOWN;
 }
 
+void ma_arb_screen_drop(ma_arb_t *a, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (a->voice || a->playing) {
+        return;
+    }
+    hide_shown(a, MA_ARB_HIDE_PREEMPTED);
+}
+
 void ma_arb_input(ma_arb_t *a, ma_arb_input_t input, uint32_t now_ms)
 {
     (void)now_ms;

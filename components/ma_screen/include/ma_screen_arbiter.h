@@ -147,6 +147,12 @@ void ma_arb_item_cancel(ma_arb_t *a, ma_arb_item_t item, uint32_t id, uint32_t n
 ma_arb_verdict_t ma_arb_screen_request(ma_arb_t *a, uint32_t owner_turn, uint32_t seconds,
                                        uint32_t now_ms, uint32_t *screen_seq);
 
+/* The hub needs the screen for something that outranks a silent agent screen but is not an item of the
+ * arbiter (the camera consent prompt, plan 05-09): a shown agent screen is hidden as preempted (HIDE_SCREEN)
+ * and, like every hidden screen, never comes back. Does nothing without a shown screen, and nothing while a
+ * voice turn, ring or announcement owns the screen (a turn-owned request that is still held stays held). */
+void ma_arb_screen_drop(ma_arb_t *a, uint32_t now_ms);
+
 void ma_arb_input(ma_arb_t *a, ma_arb_input_t input, uint32_t now_ms);
 void ma_arb_tick(ma_arb_t *a, uint32_t now_ms);
 
