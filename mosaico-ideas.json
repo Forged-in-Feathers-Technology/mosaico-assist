@@ -1,21 +1,23 @@
 {
   "schema": "mosaico-ideas/project-release/1",
   "project": {
-    "title": "ESP-MOSAICO-CLAW",
-    "categories": ["communication", "display", "audio"]
+    "title": "mosaico-assist",
+    "categories": ["smart-home", "audio", "display"],
+    "tags": ["home-assistant", "voice-assistant", "assist", "push-to-talk", "esp-claw"],
+    "license": "Apache-2.0"
   },
-  "website": {"readme": "README.md"},
+  "website": {"readme": "docs/ideas/README.md"},
   "device": {
-    "default_locale": "zh-CN",
+    "default_locale": "en",
     "presentations": {
       "zh-CN": {
-        "name": "Mosaico 智能助手",
-        "description": "支持语音交互、相机和触屏应用。",
+        "name": "mosaico-assist",
+        "description": "Home Assistant 语音助手，内置设备端 AI 代理。按下 AI 按钮并说话，由 Home Assistant 回答。这是替代固件，会取代 Mosaico Claw；Vibe Mode 会保留，可随时切回。",
         "font": "fatfs_image/system/fonts/NotoSansSC-Regular-sub.ttf"
       },
       "en": {
-        "name": "Mosaico Claw",
-        "description": "AI assistant with voice, camera and touchscreen apps.",
+        "name": "mosaico-assist",
+        "description": "Home Assistant voice satellite with an on-device AI agent. Press the AI button and speak; Home Assistant answers. Alternative firmware: it replaces Mosaico Claw, and Vibe Mode stays so you can go back.",
         "font": "components/mosaic_ui/common/fonts/NotoSans-Regular.ttf"
       }
     }
