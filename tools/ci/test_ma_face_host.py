@@ -670,6 +670,14 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual([int(self.run_h(["doty", m])) for m in (0, 9, 10, 20, 30, 40, 50, 60)],
                          [240, 240, 248, 232, 240, 240, 248, 232])
 
+    # ---- camera consent prompt (plan 05-08, D-13) ----
+    def consent_hit(self, x, y):
+        return self.run_h(["consenthit", x, y]).strip()
+
+    def test_consent_prompt_button_centres_hit_their_button(self):
+        self.assertEqual(self.consent_hit(144, 340), "HIT deny")
+        self.assertEqual(self.consent_hit(336, 340), "HIT allow")
+
     # ---- golden widths: the worst case never leaves its box ----
     ADVANCES = json.loads((HERE / "ma_face_host" / "montserrat_advances.json").read_text())
 

@@ -590,6 +590,136 @@ static lv_obj_t *make_dot(lv_obj_t *top)
     return d;
 }
 
+/* ---- the camera consent prompt (plan 05-08, D-13, D-14): geometry from ma_face_model.h, copy from the 05-UI-SPEC addendum ---- */
+
+#define CONSENT_PAD 24
+#define CONSENT_RADIUS 32
+#define CONSENT_BTN_RADIUS 36
+#define COLOR_CONSENT_FILL 0x1B2126
+#define COLOR_CONSENT_DIM 0x8A97A0
+#define COLOR_CONSENT_DENY 0x2A323A
+#define COLOR_CONSENT_ALLOW 0xF2F6F8
+#define COLOR_BLACK 0x000000
+#define CONSENT_TITLE_Y 136 /* absolute y of the title and the rest, as the addendum gives them */
+#define CONSENT_BODY_Y 184
+#define CONSENT_HINT_Y 264
+
+static lv_obj_t *s_consent;
+static volatile bool s_consent_flag; /* readable from any task (ma_face_consent_open) */
+
+static lv_obj_t *consent_label(lv_obj_t *parent, const lv_font_t *font, uint32_t rgb, int32_t x, int32_t y,
+                               int32_t w, int32_t h, lv_text_align_t align, lv_label_long_mode_t mode,
+                               const char *text)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    if (l == NULL) {
+        return NULL;
+    }
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_long_mode(l, mode);
+    lv_obj_set_size(l, w, h);
+    lv_obj_set_pos(l, x, y);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
+    lv_obj_set_style_text_align(l, align, 0);
+    lv_label_set_text(l, text);
+    return l;
+}
+
+/* A button: a filled rounded box at its model position with its label centred; two objects. */
+static bool consent_button(lv_obj_t *panel, int32_t abs_x, uint32_t fill, uint32_t text_rgb, const char *text)
+{
+    lv_obj_t *b = lv_obj_create(panel);
+    if (b == NULL) {
+        return false;
+    }
+    lv_obj_remove_style_all(b);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(b, MA_FACE_CONSENT_BTN_W, MA_FACE_CONSENT_BTN_H);
+    lv_obj_set_pos(b, abs_x - MA_FACE_CONSENT_PANEL_X, MA_FACE_CONSENT_BTN_Y - MA_FACE_CONSENT_PANEL_Y);
+    lv_obj_set_style_radius(b, CONSENT_BTN_RADIUS, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(fill), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(b, 0, 0);
+    lv_obj_set_style_shadow_width(b, 0, 0);
+    const int32_t h = lv_font_get_line_height(&lv_font_montserrat_24);
+    return consent_label(b, &lv_font_montserrat_24, text_rgb, 0, (MA_FACE_CONSENT_BTN_H - h) / 2,
+                         MA_FACE_CONSENT_BTN_W, h, LV_TEXT_ALIGN_CENTER, LV_LABEL_LONG_CLIP, text) != NULL;
+}
+
+static void consent_close(void)
+{
+    if (s_consent != NULL) {
+        lv_obj_delete(s_consent); /* all 8 objects go with the panel */
+    }
+    s_consent = NULL;
+    s_consent_flag = false;
+}
+
+static bool consent_build(lv_obj_t *top)
+{
+    consent_close();
+    lv_obj_t *p = lv_obj_create(top);
+    if (p == NULL) {
+        return false;
+    }
+    lv_obj_remove_style_all(p);
+    lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(p, MA_FACE_CONSENT_PANEL_W, MA_FACE_CONSENT_PANEL_H);
+    lv_obj_set_pos(p, MA_FACE_CONSENT_PANEL_X, MA_FACE_CONSENT_PANEL_Y);
+    lv_obj_set_style_radius(p, CONSENT_RADIUS, 0);
+    lv_obj_set_style_bg_color(p, lv_color_hex(COLOR_CONSENT_FILL), 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(p, 0, 0);
+    lv_obj_set_style_shadow_width(p, 0, 0);
+    /* z-order: just above the stage cover, so the chip, the card and the dot (created later) stay above it */
+    lv_obj_move_to_index(p, s_cover != NULL ? (int32_t)lv_obj_get_index(s_cover) + 1 : 0);
+    s_consent = p;
+    const int32_t inner_w = MA_FACE_CONSENT_PANEL_W - 2 * CONSENT_PAD;
+    const int32_t title_h = lv_font_get_line_height(&lv_font_montserrat_32);
+    const int32_t line20 = lv_font_get_line_height(&lv_font_montserrat_20);
+    const int32_t oy = MA_FACE_CONSENT_PANEL_Y;
+    bool ok = consent_label(p, &lv_font_montserrat_32, COLOR_TEXT, CONSENT_PAD, CONSENT_TITLE_Y - oy, inner_w,
+                            title_h, LV_TEXT_ALIGN_CENTER, LV_LABEL_LONG_CLIP, "Turn on the camera?") != NULL;
+    ok = ok && consent_label(p, &lv_font_montserrat_20, COLOR_CONSENT_DIM, CONSENT_PAD, CONSENT_BODY_Y - oy,
+                             inner_w, 3 * line20, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_WRAP,
+                             "A settings change asked to start the camera for presence. Frames never leave the device.") != NULL;
+    ok = ok && consent_label(p, &lv_font_montserrat_20, COLOR_CONSENT_DIM, CONSENT_PAD, CONSENT_HINT_Y - oy, inner_w,
+                             line20, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_CLIP, "No answer in 30 s means no.") != NULL;
+    ok = ok && consent_button(p, MA_FACE_CONSENT_DENY_X, COLOR_CONSENT_DENY, COLOR_TEXT, "Deny");
+    ok = ok && consent_button(p, MA_FACE_CONSENT_ALLOW_X, COLOR_CONSENT_ALLOW, COLOR_BLACK, "Allow");
+    if (!ok) {
+        consent_close();
+        return false;
+    }
+    s_consent_flag = true;
+    return true;
+}
+
+void ma_face_overlay_consent_set(bool open, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (!s_built) {
+        return;
+    }
+    if (!open) {
+        consent_close();
+        return;
+    }
+    if (s_consent != NULL) {
+        return; /* already up: a repeat does not rebuild */
+    }
+    card_close(); /* the prompt owns the screen; the card would only sit under it */
+    if (!consent_build(lv_display_get_layer_top(s_disp))) {
+        ESP_LOGW(TAG, "consent prompt objects could not be created");
+    }
+}
+
+bool ma_face_overlay_consent_is_open(void)
+{
+    return s_consent_flag;
+}
+
 bool ma_face_overlay_build(lv_display_t *disp)
 {
     ma_mem_mark("overlay.pre");

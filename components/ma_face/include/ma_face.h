@@ -49,11 +49,15 @@ esp_err_t ma_face_set_view(const ma_face_view_t *v);
  *                  follows; ma_face_set_muted() confirms or corrects it).
  *   on_volume      the slider: (pct, false) while dragging, (pct, true) once on release. pct is a
  *                  multiple of 5 in 0..100.
+ *   on_consent     a tap on Allow (allow true) or Deny (allow false) of the camera consent prompt
+ *                  (plan 05-08, D-13). Only a tap on one of the two buttons answers; the prompt is
+ *                  already closed when this runs. Runs on the LVGL task: post only.
  */
 typedef struct {
     void (*on_cancel_tap)(void *ctx);
     void (*on_mute)(bool muted, void *ctx);
     void (*on_volume)(int pct, bool final, void *ctx);
+    void (*on_consent)(bool allow, void *ctx);
     void *ctx;
 } ma_face_cbs_t;
 
@@ -127,6 +131,21 @@ void ma_face_screen_hide(uint32_t screen_seq);
 
 /** True from ma_face_screen_show until the matching hide (any task). A tap then reaches the hub. */
 bool ma_face_screen_shown(void);
+
+/* ---- plan 05-08: the camera consent prompt (D-13, D-14) ---- */
+
+/**
+ * Open (true) or close (false) the "Turn on the camera?" prompt (any task). It is drawn on the display's
+ * top layer within one tick, below the camera dot and the timer chip, and adds nothing to the face
+ * screen. While it is open only a tap on Allow or Deny answers (ma_face_cbs_t.on_consent); every other
+ * tap and every swipe is consumed. Opening hides the strip and closes the timer card. A tap on a button
+ * closes the prompt itself; closing it again here is harmless. When to show it (arbitration, the 30 s
+ * window, the power stage) belongs to the caller.
+ */
+void ma_face_consent_set(bool open);
+
+/** True while the prompt is drawn (any task). */
+bool ma_face_consent_open(void);
 
 #ifdef __cplusplus
 }

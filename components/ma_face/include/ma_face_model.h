@@ -346,6 +346,29 @@ bool ma_face_dot_visible(bool stream_open);
 /* Dot centre y after `lit_minutes` lit: 240, 248, 232, 240, repeating every 10 minutes. */
 int32_t ma_face_dot_y(uint32_t lit_minutes);
 
+/* ---- camera consent prompt (plan 05-08, D-13, D-14; 05-UI-SPEC addendum) ---- */
+
+#define MA_FACE_CONSENT_PANEL_X 48
+#define MA_FACE_CONSENT_PANEL_Y 112
+#define MA_FACE_CONSENT_PANEL_W 384
+#define MA_FACE_CONSENT_PANEL_H 288
+#define MA_FACE_CONSENT_BTN_Y 304
+#define MA_FACE_CONSENT_BTN_W 160
+#define MA_FACE_CONSENT_BTN_H 72
+#define MA_FACE_CONSENT_DENY_X 64
+#define MA_FACE_CONSENT_ALLOW_X 256
+
+typedef enum {
+    MA_FACE_CONSENT_HIT_NONE = 0,
+    MA_FACE_CONSENT_HIT_ALLOW,
+    MA_FACE_CONSENT_HIT_DENY,
+} ma_face_consent_hit_t;
+
+/* Which prompt button a touch at (x, y) lands on. The button rectangles are half open (Deny x 64..223,
+ * Allow x 256..415, both y 304..375); every other point, the gap between them included, is NONE. Nothing
+ * but a button hit may ever count as an answer. */
+ma_face_consent_hit_t ma_face_consent_hit(int32_t x, int32_t y);
+
 /* ---- link wording (UI-SPEC "Copywriting Contract", D-12, PR-02) ---- */
 
 typedef struct {
