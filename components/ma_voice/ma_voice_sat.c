@@ -573,10 +573,26 @@ static void settle(uint32_t now)
 
 /* ---- camera consent prompt (plan 05-09, D-13, D-14) ---- */
 
-/* The prompt shows only where it can be answered and never cuts audio: at the face level (task 1). */
+/* The prompt outranks only the face and a silent agent screen: a voice turn, a ringing timer, an
+ * announcement or an HA question owns the speaker and the screen, and the prompt waits for it. */
 static bool cons_can_show(void)
 {
-    return ma_arb_level(&s_arb) == MA_ARB_FACE;
+    const ma_arb_level_t l = ma_arb_level(&s_arb);
+    return l == MA_ARB_FACE || l == MA_ARB_SCREEN;
+}
+
+/* Hide a shown agent screen (preempted, never comes back) and execute what the arbiter says. */
+static void cons_drop_screen(uint32_t now)
+{
+    if (!ma_arb_screen_shown(&s_arb)) {
+        return;
+    }
+    ma_arb_screen_drop(&s_arb, now);
+    ma_arb_act_t aa[MA_ARB_ACTIONS_MAX];
+    const size_t n = ma_arb_take_actions(&s_arb, aa, MA_ARB_ACTIONS_MAX);
+    for (size_t i = 0; i < n; i++) {
+        exec_arb_act(&aa[i], now);
+    }
 }
 
 static void cons_close(uint32_t now)
@@ -587,23 +603,28 @@ static void cons_close(uint32_t now)
     s_cons_shown = false;
     ma_face_consent_set(false);
     if (s_cons_hook.shown != NULL) {
-        s_cons_hook.shown(false);
+        s_cons_hook.shown(false);   /* the 30 s window stops counting while it is hidden */
     }
     ma_screen_power_activity(&s_pwr, now);   /* the dim count restarts from the close */
 }
 
-/* Run after every input and arbiter drain (inside settle). */
+/* Run after every input and arbiter drain (inside settle). The prompt opens when it is wanted and the level is
+ * the face or an agent screen (which it replaces); it closes when the ask is withdrawn or the level rises above
+ * an agent screen, and it comes back by the same rule with a fresh window (presence restarts it on shown(true)). */
 static void consent_sync(uint32_t now)
 {
     if (s_cons_shown) {
         if (!s_cons_want || !cons_can_show()) {
             cons_close(now);
+        } else {
+            cons_drop_screen(now);   /* an agent screen requested while the prompt is up does not cover it */
         }
         return;
     }
     if (!s_cons_want || !cons_can_show()) {
         return;
     }
+    cons_drop_screen(now);
     wake(now);   /* ACTIVE and held before the prompt opens: a tap that only wakes a dim screen is never an answer */
     s_cons_shown = true;
     ma_face_consent_set(true);
@@ -751,6 +772,15 @@ void ma_voice_sat_input(bool press, uint32_t now)
         s_c.taps++;
     }
 #endif
+    if (press && s_cons_shown) {
+        /* An AI-button press on the open prompt is Deny (T-05-42); the normal press path then runs below. */
+        s_cons_want = false;
+        s_c.consent_answers++;
+        if (s_cons_hook.answer != NULL) {
+            s_cons_hook.answer(false);
+        }
+        cons_close(now);
+    }
     if (press) {
         ma_screen_power_press(&s_pwr, now);  /* wakes, never consumed: it still acts */
         if (ma_face_card_open()) {
