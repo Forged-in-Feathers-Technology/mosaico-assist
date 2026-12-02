@@ -1,0 +1,10 @@
+# Direct requirements of the Ideas host environment (plan 05-14). tools/host/requirements-ideas.lock
+# is compiled from this file, constrained by tools/ci/requirements-iris.lock so the Iris host
+# packages that mosaico.py needs keep their locked versions. The names and versions are the ones
+# the user approved on 2026-12-01: upstream's ranges (mosaico-tools/requirements-ideas.txt and
+# shared/ideas/requirements.txt) resolved with the 2026-11-10 cooldown cutoff.
+# System library libraqm >= 0.9 comes from the distribution, not from pip.
+Pillow==11.3.0
+freetype-py==2.5.1
+jsonschema==4.26.0
+markdown-it-py==4.2.0
