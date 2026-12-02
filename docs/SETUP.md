@@ -22,7 +22,7 @@ If it goes wrong: to enter Vibe Mode again, hold the AI button while pressing Re
    it): you need it for the device web page, for example `http://<device-ip>`.
 
 What the device shows: the face, then a reconnecting message until Wi-Fi is up.
-If it goes wrong: a wrong password or a 5 GHz-only network keeps the device on its set-up network.
+If it goes wrong: re-enter the Wi-Fi name and password; the device stays on its set-up network until it joins.
 
 ## 3. Create a user and a token in Home Assistant
 
