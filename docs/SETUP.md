@@ -16,13 +16,17 @@ If it goes wrong: to enter Vibe Mode again, hold the AI button while pressing Re
 
 ## 2. Join the device to Wi-Fi
 
-1. On first start the device opens its own set-up network. Join it from your phone and follow the
-   on-device set-up to pick your Wi-Fi and enter its password.
-2. The device restarts and joins your network. Note its address (your router's client list shows
-   it): you need it for the device web page, for example `http://<device-ip>`.
+1. Easiest: join Wi-Fi from Vibe Mode before you install. In Vibe Mode, open **Settings**, pick
+   your Wi-Fi and enter its password. Download Ideas needs Wi-Fi anyway, and mosaico-assist starts
+   on the same network after it installs.
+2. If mosaico-assist starts without Wi-Fi, it opens its own set-up network instead. Join it from
+   your phone and follow the on-device set-up to pick your Wi-Fi and enter its password; the
+   device restarts and joins your network.
+3. Note the device's address (your router's client list shows it): you need it for the device web
+   page, for example `http://<device-ip>`.
 
 What the device shows: the face, then a reconnecting message until Wi-Fi is up.
-If it goes wrong: re-enter the Wi-Fi name and password; the device stays on its set-up network until it joins.
+If it goes wrong: re-enter the Wi-Fi name and password from the set-up network; the device stays on it until it joins.
 
 ## 3. Create a user and a token in Home Assistant
 
