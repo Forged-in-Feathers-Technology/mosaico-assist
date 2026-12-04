@@ -844,3 +844,19 @@ int32_t ma_face_dot_y(uint32_t lit_minutes)
     static const int32_t k_y[4] = {240, 248, 232, 240};
     return k_y[(lit_minutes / 10) % 4];
 }
+
+/* ---- camera consent prompt (plan 05-08) ---- */
+
+ma_face_consent_hit_t ma_face_consent_hit(int32_t x, int32_t y)
+{
+    if (y < MA_FACE_CONSENT_BTN_Y || y >= MA_FACE_CONSENT_BTN_Y + MA_FACE_CONSENT_BTN_H) {
+        return MA_FACE_CONSENT_HIT_NONE;
+    }
+    if (x >= MA_FACE_CONSENT_DENY_X && x < MA_FACE_CONSENT_DENY_X + MA_FACE_CONSENT_BTN_W) {
+        return MA_FACE_CONSENT_HIT_DENY;
+    }
+    if (x >= MA_FACE_CONSENT_ALLOW_X && x < MA_FACE_CONSENT_ALLOW_X + MA_FACE_CONSENT_BTN_W) {
+        return MA_FACE_CONSENT_HIT_ALLOW;
+    }
+    return MA_FACE_CONSENT_HIT_NONE;
+}

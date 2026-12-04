@@ -2,7 +2,8 @@
 """Judge the one-hour presence soak (Phase 4 SC5, PRES-04, UI-SPEC backstop) from a board log.
 
 The firmware (CONFIG_MA_SOAK_MARKS) prints one MAMEM line labelled soak.<n> every
-CONFIG_MA_SOAK_PERIOD_S seconds. The rows come from parse_mem.parse; every other MAMEM mark in
+CONFIG_MA_SOAK_PERIOD_S seconds. Soak marks exist only in bench builds
+(`tools/host/docker_build.sh LABEL --profile tools/cmake/profiles/bench.cmake`, D-15). The rows come from parse_mem.parse; every other MAMEM mark in
 the log counts only for the floor rule. The verdict:
 
   PASS        all rules hold

@@ -67,6 +67,8 @@ typedef enum {
     IN_PRES,          /* val = ma_voice_sat_pres_t, flag = camera stream open */
     IN_QUESTION,      /* slot->text is a prompt from HA's question helper (plan 04-15) */
     IN_SCREEN,        /* the agent's screen request waits in the hub's request slot (plan 04-17) */
+    IN_CONSENT_ASK,   /* flag = presence asks (true) or withdraws (false) the camera prompt (plan 05-09) */
+    IN_CONSENT_ANSWER,/* flag = a tap on Allow (true) or Deny (false) reached the face (plan 05-09) */
 } in_kind_t;
 
 /* What the link told us, copied out of the callback (the link's pointers die with the call). */
@@ -123,6 +125,8 @@ static ma_ha_link_status_t s_link_status = MA_LINK_UNCONFIGURED;   /* last appli
 static volatile ma_ha_link_status_t s_link_latest = MA_LINK_UNCONFIGURED;
 static volatile bool s_link_reported;   /* the link has reported at least once */
 static volatile int8_t s_cam_latest = -1;  /* newest camera stream state posted: -1 none (review CR-02) */
+static volatile int8_t s_cons_latest = -1; /* newest prompt ask posted: -1 none; a dropped post is healed by sync_cons() */
+static int8_t s_cons_applied = -1;
 static int8_t s_cam_applied = -1;          /* the state the hub has; a dropped post is healed by sync_cam() */
 static bool s_link_applied;             /* s_link_status holds a reported value */
 static uint32_t s_stt_id, s_conv_id, s_tts_id, s_run_cmd;
@@ -181,11 +185,26 @@ bool ma_voice_post_screen_request(void)
     return post(&in, 0);
 }
 
+void ma_voice_post_consent_ask(bool ask)
+{
+    s_cons_latest = ask ? 1 : 0;   /* before the post, like the camera state */
+    in_t in = {.kind = IN_CONSENT_ASK, .flag = ask};
+    (void)post(&in, pdMS_TO_TICKS(20));
+}
+
+void ma_voice_post_consent_answer(bool allow)
+{
+    in_t in = {.kind = IN_CONSENT_ANSWER, .flag = allow};
+    (void)post(&in, pdMS_TO_TICKS(100));   /* a deliberate tap: wait a little rather than lose it */
+}
+
 void ma_voice_post_tap(void)
 {
     in_t in = {.kind = IN_TAP};
     if (!post(&in, 0)) {
+#if CONFIG_MA_TOUCH_TRACE
         ESP_LOGW(TAG, "MATOUCH tap dropped: voice queue full");  /* R1 diagnosis; a tap is rare */
+#endif
     }
 }
 
@@ -1134,6 +1153,13 @@ static void handle(const in_t *in)
     case IN_SCREEN:
         ma_voice_sat_screen_request(now);
         break;
+    case IN_CONSENT_ASK:
+        s_cons_applied = in->flag ? 1 : 0;
+        ma_voice_sat_consent_ask(in->flag, now);
+        break;
+    case IN_CONSENT_ANSWER:
+        ma_voice_sat_consent_answer(in->flag, now);
+        break;
     case IN_QUESTION:
         if (in->slot != NULL) {
             ma_voice_sat_question(in->slot->text, now);
@@ -1157,10 +1183,22 @@ static void sync_cam(void)
     ma_voice_sat_presence(MA_SAT_PRES_CAMERA, latest == 1, now_ms());
 }
 
+/* Same for the prompt ask: apply the newest one if its post was dropped. Idempotent. */
+static void sync_cons(void)
+{
+    const int8_t latest = s_cons_latest;
+    if (latest < 0 || latest == s_cons_applied) {
+        return;
+    }
+    s_cons_applied = latest;
+    ma_voice_sat_consent_ask(latest == 1, now_ms());
+}
+
 static void periodic(void)
 {
     sync_link();
     sync_cam();
+    sync_cons();
     uint32_t now = now_ms();
 
     for (int i = 0; i < 8 && s_capturing; i++) {

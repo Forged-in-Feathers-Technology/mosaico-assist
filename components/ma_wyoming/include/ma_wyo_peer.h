@@ -43,3 +43,14 @@ void ma_wyo_device_name(const uint8_t mac[6], char *name, size_t ncap, char *hos
 typedef enum { MA_WYO_SAT_OFF = 0, MA_WYO_SAT_WAITING, MA_WYO_SAT_ADDED } ma_wyo_sat_state_t;
 
 const char *ma_wyo_sat_state_name(ma_wyo_sat_state_t s);
+
+/* D-16: seconds to wait before the next mDNS registration try, given `fails` earlier failed tries
+ * counted from the delay after the first failure: delay(0)=5, delay(1)=15, delay(2)=60 and 60 from
+ * then on (one try a minute at most). */
+uint32_t ma_wyo_mdns_retry_delay_s(uint32_t fails);
+
+/* True when a failed mDNS registration is to be tried again: `fails` failed tries so far (0 = none,
+ * always due), the last try at `last_try_s`, the clock at `now_s`. The wait is
+ * delay(fails - 1), so the first retry follows the first failure by 5 s. A clock that went
+ * backwards (now before last) counts as due. */
+bool ma_wyo_mdns_retry_due(uint32_t fails, int64_t last_try_s, int64_t now_s);

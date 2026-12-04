@@ -14,6 +14,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRIPT = HERE / "check_sdkconfig_safe.py"
 KCONFIG = ROOT / "components/app_claw/Kconfig"
+# D-15: the diagnostics are declared in three more Kconfig files; build_inside.sh passes all four.
+DIAG_KCONFIGS = [ROOT / "components/ma_memprobe/Kconfig", ROOT / "components/ma_face/Kconfig",
+                 ROOT / "components/ma_presence/Kconfig"]
+ALL_KCONFIGS = [KCONFIG] + DIAG_KCONFIGS
+DIAGNOSTICS = ["MA_SOAK_MARKS", "MA_TOUCH_TRACE", "MA_PRESENCE_BENCH_LUMA"]
 
 FORBIDDEN = [
     "APP_CLAW_CAP_IM_QQ", "APP_CLAW_CAP_IM_FEISHU", "APP_CLAW_CAP_IM_TG",
@@ -27,6 +32,7 @@ def good_lines(camera=True):
     lines = ["# CONFIG_%s is not set" % s for s in FORBIDDEN]
     lines += ["CONFIG_%s=y" % s for s in REQUIRED]
     lines += ["CONFIG_APP_CLAW_CAP_IM_LOCAL=y", "CONFIG_APP_CLAW_CAP_MCP_SERVER=y"]
+    lines.append("# CONFIG_MA_BENCH_BUILD is not set")
     lines.append("CONFIG_ESP_BOARD_DEV_CAMERA_SUPPORT=y" if camera
                  else "# CONFIG_ESP_BOARD_DEV_CAMERA_SUPPORT is not set")
     return lines
@@ -38,12 +44,20 @@ class CheckerCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
 
-    def run_checker(self, lines, kconfig=KCONFIG, extra=()):
+    def run_checker(self, lines, kconfig=None, extra=()):
+        """kconfig: one path, a list of paths, or None for all four real Kconfig files."""
+        if kconfig is None:
+            kconfig = ALL_KCONFIGS
+        elif not isinstance(kconfig, (list, tuple)):
+            kconfig = [kconfig]
         sdk = self.tmp / "sdkconfig"
         sdk.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        args = []
+        for path in kconfig:
+            args += ["--kconfig", str(path)]
         proc = subprocess.run(
-            [sys.executable, str(SCRIPT), "--sdkconfig", str(sdk), "--kconfig", str(kconfig),
-             *extra], capture_output=True, text=True, timeout=60)
+            [sys.executable, str(SCRIPT), "--sdkconfig", str(sdk), *args, *extra],
+            capture_output=True, text=True, timeout=60)
         return proc.returncode, proc.stdout, proc.stderr
 
     def edit(self, lines, drop=(), replace=None):
@@ -159,6 +173,73 @@ class KconfigGuard(CheckerCase):
         text = KCONFIG.read_text(encoding="utf-8")
         for symbol in FORBIDDEN + REQUIRED:
             self.assertRegex(text, r"(?m)^\s*config %s\s*$" % symbol)
+
+
+class Diagnostics(CheckerCase):
+    """D-15: bench diagnostics are off in a release build and allowed only with the bench switch."""
+
+    def test_release_shape_passes_and_reports_bench_false(self):
+        out_file = self.tmp / "report.json"
+        lines = good_lines() + ["# CONFIG_%s is not set" % s for s in DIAGNOSTICS]
+        code, out, _ = self.run_checker(lines, extra=["--json-out", str(out_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("bench off", out)
+        report = json.loads(out_file.read_text(encoding="utf-8"))
+        self.assertIs(report["bench"], False)
+        self.assertEqual(report["diagnostics"]["CONFIG_MA_TOUCH_TRACE"], "n")
+
+    def test_diagnostic_on_without_bench_fails(self):
+        for symbol in DIAGNOSTICS:
+            lines = good_lines() + ["CONFIG_%s=y" % symbol]
+            code, out, _ = self.run_checker(lines)
+            self.assertEqual(code, 1, symbol)
+            self.assertIn("[diagnostic-on] CONFIG_%s=y without CONFIG_MA_BENCH_BUILD=y" % symbol, out)
+
+    def test_diagnostic_on_with_bench_passes_and_reports_bench_true(self):
+        out_file = self.tmp / "report.json"
+        lines = self.edit(good_lines(), drop=["MA_BENCH_BUILD"])
+        lines += ["CONFIG_MA_BENCH_BUILD=y", "CONFIG_MA_SOAK_MARKS=y", "CONFIG_MA_TOUCH_TRACE=y",
+                  "# CONFIG_MA_PRESENCE_BENCH_LUMA is not set"]
+        code, out, _ = self.run_checker(lines, extra=["--json-out", str(out_file)])
+        self.assertEqual(code, 0, out)
+        self.assertIn("bench on", out)
+        report = json.loads(out_file.read_text(encoding="utf-8"))
+        self.assertIs(report["bench"], True)
+
+    def test_missing_diagnostic_line_is_fine_with_bench_off(self):
+        code, out, _ = self.run_checker(good_lines())
+        self.assertEqual(code, 0, out)
+
+    def test_missing_diagnostic_line_fails_with_bench_on(self):
+        lines = self.edit(good_lines(), drop=["MA_BENCH_BUILD"]) + ["CONFIG_MA_BENCH_BUILD=y"]
+        code, out, _ = self.run_checker(lines)
+        self.assertEqual(code, 1)
+        self.assertIn("[diagnostic-on] CONFIG_MA_SOAK_MARKS has no line", out)
+
+    def test_diagnostic_symbol_missing_from_every_kconfig_fails(self):
+        code, out, _ = self.run_checker(good_lines(), kconfig=[KCONFIG])
+        self.assertEqual(code, 1)
+        for symbol in DIAGNOSTICS + ["MA_BENCH_BUILD"]:
+            self.assertIn("[symbol-renamed] CONFIG_%s" % symbol, out)
+
+    def test_two_kconfig_files_are_unioned(self):
+        code, out, _ = self.run_checker(good_lines(), kconfig=[KCONFIG, DIAG_KCONFIGS[0],
+                                                              DIAG_KCONFIGS[1], DIAG_KCONFIGS[2]])
+        self.assertEqual(code, 0, out)
+        partial = self.run_checker(good_lines(), kconfig=[KCONFIG, DIAG_KCONFIGS[0]])
+        self.assertEqual(partial[0], 1)
+        self.assertIn("CONFIG_MA_TOUCH_TRACE", partial[1])
+        self.assertNotIn("[symbol-renamed] CONFIG_MA_SOAK_MARKS", partial[1])
+
+    def test_real_kconfig_files_declare_the_switch_and_gate_each_diagnostic(self):
+        for path, symbol in ((DIAG_KCONFIGS[0], "MA_SOAK_MARKS"), (DIAG_KCONFIGS[1], "MA_TOUCH_TRACE"),
+                             (DIAG_KCONFIGS[2], "MA_PRESENCE_BENCH_LUMA")):
+            text = path.read_text(encoding="utf-8")
+            block = text[text.index("config %s\n" % symbol):]
+            block = block[:block.index("\n\n    config ")] if "\n\n    config " in block else block
+            self.assertIn("depends on MA_BENCH_BUILD", block, symbol)
+            self.assertIn("default n", block, symbol)
+        self.assertIn("config MA_BENCH_BUILD", DIAG_KCONFIGS[0].read_text(encoding="utf-8"))
 
 
 class InputsAndOutput(CheckerCase):

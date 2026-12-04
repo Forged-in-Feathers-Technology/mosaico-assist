@@ -14,7 +14,7 @@ export type HaAgent = { id: string; name: string };
 export type HaPresenceMode = 'off' | 'on' | 'ha';
 
 /* What the device reports about the camera; read-only. */
-export type HaPresenceState = 'off' | 'wait' | 'clear' | 'occupied' | 'nocam' | 'error';
+export type HaPresenceState = 'off' | 'wait' | 'clear' | 'occupied' | 'nocam' | 'error' | 'ask' | 'denied';
 
 export type HaSatelliteState = 'off' | 'waiting' | 'added';
 
@@ -108,7 +108,13 @@ function presenceModeOf(value: unknown): HaPresenceMode {
 }
 
 function presenceStateOf(value: unknown): HaPresenceState {
-  return value === 'wait' || value === 'clear' || value === 'occupied' || value === 'nocam' || value === 'error'
+  return value === 'wait' ||
+    value === 'clear' ||
+    value === 'occupied' ||
+    value === 'nocam' ||
+    value === 'error' ||
+    value === 'ask' ||
+    value === 'denied'
     ? value
     : 'off';
 }

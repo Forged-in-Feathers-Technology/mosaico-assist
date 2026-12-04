@@ -25,6 +25,7 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
+#include "nvs.h"
 #include "driver/ppa.h"
 
 #include "ma_memprobe.h"
@@ -34,6 +35,11 @@
 #include "human_face_detect.hpp"
 
 static const char *TAG = "ma_pres";
+
+/* The on-device consent grant (D-19): u8 under key `granted`, 1 = on, 2 = ha, absent = none. Written only from
+ * save_grant(), which only a CONSENT_SAVE action reaches, and a non-off CONSENT_SAVE exists only after an Allow. */
+#define CONSENT_NS "ma_pres"
+#define CONSENT_KEY "granted"
 
 #define TASK_STACK 12288
 #define TASK_PRIO 3
@@ -47,7 +53,7 @@ static const char *TAG = "ma_pres";
 #define PAUSE_DEFAULT MA_PRES_PAUSE_STOP
 #endif
 
-typedef enum { MSG_SETTINGS = 1, MSG_TURN, MSG_REMOTE } msg_kind_t;
+typedef enum { MSG_SETTINGS = 1, MSG_TURN, MSG_REMOTE, MSG_CONSENT_ANSWER, MSG_CONSENT_SHOWN } msg_kind_t;
 
 typedef struct {
     msg_kind_t kind;
@@ -119,6 +125,88 @@ static uint32_t now_ms(void)
 static void refresh_state(void)
 {
     s_state_name = ma_presence_core_state_name(&s_core);
+}
+
+/* ---------------------------------------------------------------------------------------- consent */
+
+static ma_pres_mode_t load_grant(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(CONSENT_NS, NVS_READONLY, &h) != ESP_OK) {
+        return MA_PRES_MODE_OFF;
+    }
+    uint8_t v = 0;
+    const esp_err_t err = nvs_get_u8(h, CONSENT_KEY, &v);
+    nvs_close(h);
+    if (err != ESP_OK) {
+        return MA_PRES_MODE_OFF;
+    }
+    return v == 1 ? MA_PRES_MODE_ON : v == 2 ? MA_PRES_MODE_HA : MA_PRES_MODE_OFF;
+}
+
+/* A flash write must not run on a task whose stack is in PSRAM (cache_utils.c asserts a sane stack while the
+ * cache is off), and the presence task's stack is. The write runs on a short-lived internal-stack task and the
+ * presence task waits for it. */
+typedef struct {
+    ma_pres_mode_t mode;
+    esp_err_t err;
+    TaskHandle_t waiter;
+} save_job_t;
+static save_job_t s_save_job;
+static bool s_save_busy;
+
+static void save_worker(void *arg)
+{
+    save_job_t *j = (save_job_t *)arg;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CONSENT_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        if (j->mode == MA_PRES_MODE_ON || j->mode == MA_PRES_MODE_HA) {
+            err = nvs_set_u8(h, CONSENT_KEY, j->mode == MA_PRES_MODE_ON ? 1 : 2);
+        } else {
+            err = nvs_erase_key(h, CONSENT_KEY);
+            if (err == ESP_ERR_NVS_NOT_FOUND) {
+                err = ESP_OK;
+            }
+        }
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    j->err = err;
+    xTaskNotifyGive(j->waiter);
+    vTaskDelete(nullptr);
+}
+
+/* Store (ON or HA) or forget (OFF) the grant. A failure is logged once with the code only and leaves the
+ * in-RAM consent as it is. */
+static void save_grant(ma_pres_mode_t mode)
+{
+    static bool logged;
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (!s_save_busy) {
+        s_save_busy = true;
+        s_save_job.mode = mode;
+        s_save_job.err = ESP_FAIL;
+        s_save_job.waiter = xTaskGetCurrentTaskHandle();
+        (void)ulTaskNotifyTake(pdTRUE, 0); /* clear a stale notification */
+        if (xTaskCreate(save_worker, "ma_pres_nvs", 4096, &s_save_job, TASK_PRIO, nullptr) == pdPASS) {
+            if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000)) != 0) {
+                err = s_save_job.err;
+                s_save_busy = false;
+            } else {
+                err = ESP_ERR_TIMEOUT; /* the worker still owns the job: stay busy, never reuse it */
+            }
+        } else {
+            err = ESP_ERR_NO_MEM;
+            s_save_busy = false;
+        }
+    }
+    if (err != ESP_OK && !logged) {
+        logged = true;
+        ESP_LOGW(TAG, "consent store failed: %d", (int)err);
+    }
 }
 
 /* ---------------------------------------------------------------------------------------- camera */
@@ -459,6 +547,19 @@ static void drain_actions(void)
                     s_cbs.on_wake(s_cbs.ctx);
                 }
                 break;
+            case MA_PRES_ACT_CONSENT_ASK:
+                if (s_cbs.on_consent != nullptr) {
+                    s_cbs.on_consent(true, s_cbs.ctx);
+                }
+                break;
+            case MA_PRES_ACT_CONSENT_CLOSE:
+                if (s_cbs.on_consent != nullptr) {
+                    s_cbs.on_consent(false, s_cbs.ctx);
+                }
+                break;
+            case MA_PRES_ACT_CONSENT_SAVE:
+                save_grant((ma_pres_mode_t)acts[i].granted_mode);
+                break;
             case MA_PRES_ACT_STATE:
             default:
                 break;
@@ -502,6 +603,12 @@ static void handle_msg(const msg_t *m)
             refresh_camera(true);
         }
         ma_presence_core_set_remote(&s_core, m->flag, now_ms());
+        break;
+    case MSG_CONSENT_ANSWER:
+        ma_presence_core_consent(&s_core, m->flag, now_ms());
+        break;
+    case MSG_CONSENT_SHOWN:
+        ma_presence_core_consent_shown(&s_core, m->flag, now_ms());
         break;
     }
 }
@@ -609,6 +716,8 @@ extern "C" esp_err_t ma_presence_start(const ma_presence_cbs_t *cbs, const ma_pr
     ma_presence_core_cfg_default(&cfg);
     cfg.pause = PAUSE_DEFAULT;
     ma_presence_core_init(&s_core, &cfg, now_ms()); /* mode OFF: the camera stays closed until the first message */
+    /* a stored grant equal to the first mode starts without a prompt; any other asks (D-19) */
+    ma_presence_core_restore_consent(&s_core, load_grant());
     refresh_state();
 
     BaseType_t ok = pdFAIL;
@@ -666,6 +775,32 @@ extern "C" void ma_presence_set_remote(bool on)
     m.kind = MSG_REMOTE;
     m.flag = on;
     (void)xQueueSend(s_q, &m, 0);
+}
+
+extern "C" void ma_presence_consent_answer(bool allow)
+{
+    if (!s_started) {
+        return;
+    }
+    msg_t m = {};
+    m.kind = MSG_CONSENT_ANSWER;
+    m.flag = allow;
+    if (xQueueSend(s_q, &m, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "consent answer dropped: queue full");
+    }
+}
+
+extern "C" void ma_presence_consent_shown(bool shown)
+{
+    if (!s_started) {
+        return;
+    }
+    msg_t m = {};
+    m.kind = MSG_CONSENT_SHOWN;
+    m.flag = shown;
+    if (xQueueSend(s_q, &m, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "consent shown dropped: queue full");
+    }
 }
 
 extern "C" const char *ma_presence_state_name(void)

@@ -670,6 +670,39 @@ class FaceModelCases(unittest.TestCase):
         self.assertEqual([int(self.run_h(["doty", m])) for m in (0, 9, 10, 20, 30, 40, 50, 60)],
                          [240, 240, 248, 232, 240, 240, 248, 232])
 
+    # ---- camera consent prompt (plan 05-08, D-13) ----
+    def test_consent_prompt_button_centres_hit_their_button(self):
+        self.assertEqual(self.run_h(["consenthit", 144, 340]).strip(), "HIT deny")
+        self.assertEqual(self.run_h(["consenthit", 336, 340]).strip(), "HIT allow")
+
+    def test_consent_prompt_edges_are_inside_and_one_pixel_out_is_not(self):
+        # (x0, x1) inclusive columns and (y0, y1) inclusive rows of each button
+        for name, (x0, x1) in (("deny", (64, 223)), ("allow", (256, 415))):
+            for x in (x0, x1):
+                for y in (304, 375):
+                    self.assertEqual(self.run_h(["consenthit", x, y]).strip(), "HIT " + name, (x, y))
+            for x, y in ((x0 - 1, 340), (x1 + 1, 340), (x0 + 10, 303), (x0 + 10, 376)):
+                self.assertEqual(self.run_h(["consenthit", x, y]).strip(), "HIT none", (name, x, y))
+
+    def test_consent_prompt_gap_between_the_buttons_answers_nothing(self):
+        for x in (224, 225, 240, 255):
+            self.assertEqual(self.run_h(["consenthit", x, 340]).strip(), "HIT none", x)
+
+    def test_consent_prompt_panel_text_area_and_outside_answer_nothing(self):
+        for x, y in ((240, 136), (100, 200), (240, 264), (60, 120), (431, 399), (0, 0), (479, 479),
+                     (240, 111), (240, 400), (47, 340), (432, 340), (144, 280), (336, 303)):
+            self.assertEqual(self.run_h(["consenthit", x, y]).strip(), "HIT none", (x, y))
+
+    def test_consent_prompt_buttons_are_at_least_64_px_wide_and_high(self):
+        header = MODEL_H.read_text()
+        for macro in ("BTN_W", "BTN_H"):
+            self.assertGreaterEqual(int(re.search(r"#define MA_FACE_CONSENT_%s\s+(\d+)" % macro, header).group(1)), 64, macro)
+        # and the hit area really spans that much: count the hit pixels along one row and one column
+        wide = sum(1 for x in range(0, 480) if self.run_h(["consenthit", x, 340]).strip() == "HIT deny")
+        high = sum(1 for y in range(0, 480) if self.run_h(["consenthit", 144, y]).strip() == "HIT deny")
+        self.assertGreaterEqual(wide, 64)
+        self.assertGreaterEqual(high, 64)
+
     # ---- golden widths: the worst case never leaves its box ----
     ADVANCES = json.loads((HERE / "ma_face_host" / "montserrat_advances.json").read_text())
 

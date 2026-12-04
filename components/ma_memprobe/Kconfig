@@ -1,14 +1,26 @@
 menu "Mosaico Assist memory probe"
 
+    config MA_BENCH_BUILD
+        bool "Bench build: allow the bench diagnostics that release builds keep off"
+        default n
+        help
+            D-15: release builds ship without bench diagnostics (soak marks, touch tracing,
+            the frame-derived luma summary). Each of those symbols depends on this one, so
+            with it off they cannot resolve to y. Only the bench profile turns it on:
+            tools/host/docker_build.sh LABEL --profile tools/cmake/profiles/bench.cmake.
+            tools/ci/check_sdkconfig_safe.py fails a build that has a diagnostic on
+            without this switch.
+
     config MA_SOAK_MARKS
         bool "Print one MAMEM line labelled soak.N every period (Phase 4 soak)"
-        default y
+        default n
+        depends on MA_BENCH_BUILD
         help
             One MAMEM line labelled soak.<n> every MA_SOAK_PERIOD_S seconds, from an
             esp_timer callback, for the one-hour presence soak judged by
             tools/ci/check_soak.py. ma_mem_soak_start() arms it; main.c calls that.
-            The mark carries the existing MAMEM fields only. Phase 5 decides whether
-            release builds keep it.
+            The mark carries the existing MAMEM fields only. D-15: bench builds only;
+            release builds do not carry it (the MAMEM boot marks stay).
 
     config MA_SOAK_PERIOD_S
         int "Seconds between soak marks"

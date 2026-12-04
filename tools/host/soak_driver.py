@@ -2,7 +2,8 @@
 """Drive the one-hour presence soak (Phase 4 SC5, PRES-04). Run by the user, never by CI.
 
 The soak needs a mix of load while the camera and presence run. The device marks its own
-memory (CONFIG_MA_SOAK_MARKS, one MAMEM line a minute); this script supplies the schedule:
+memory (CONFIG_MA_SOAK_MARKS, one MAMEM line a minute; soak marks exist only in bench builds:
+`tools/host/docker_build.sh LABEL --profile tools/cmake/profiles/bench.cmake`); this script supplies the schedule:
 
   - every --screen-every minutes (default 6) it posts one web-chat message to the device that
     asks the agent for a list screen (POST /api/webim/sessions once, then POST /api/webim/send

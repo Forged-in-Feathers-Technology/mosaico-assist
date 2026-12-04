@@ -136,3 +136,16 @@ const char *ma_wyo_sat_state_name(ma_wyo_sat_state_t s)
         return "off";
     }
 }
+
+uint32_t ma_wyo_mdns_retry_delay_s(uint32_t fails)
+{
+    return fails == 0 ? 5u : (fails == 1 ? 15u : 60u);
+}
+
+bool ma_wyo_mdns_retry_due(uint32_t fails, int64_t last_try_s, int64_t now_s)
+{
+    if (fails == 0 || now_s < last_try_s) {
+        return true;
+    }
+    return now_s - last_try_s >= (int64_t)ma_wyo_mdns_retry_delay_s(fails - 1);
+}

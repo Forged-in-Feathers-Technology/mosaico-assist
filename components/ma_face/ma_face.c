@@ -106,6 +106,7 @@ static bool s_pend_close_card;           /* ma_face_close_card, guarded by s_mut
 static int s_pend_dot = -1;              /* ma_face_set_camera_dot: -1 none, 0 closed, 1 open */
 static int s_pend_stage = -1;            /* ma_face_set_stage: -1 none, else ma_face_stage_t */
 static bool s_pend_look;                 /* ma_face_look_up */
+static int s_pend_consent = -1;          /* ma_face_consent_set: -1 none, 0 close, 1 open (plan 05-08) */
 static volatile ma_face_stage_t s_stage_pub = MA_FACE_STAGE_ACTIVE;
 
 /* touch events: single producer (the display_service touch observer), single consumer (the tick) */
@@ -117,9 +118,14 @@ static volatile uint8_t s_evq_w;
 static volatile uint8_t s_evq_r;
 /* MATOUCH counters (R1 diagnosis): touch-downs seen by the observer, events queued, queue full,
  * taps processed, taps forwarded to the hub, taps not forwarded (by reason) */
+#if CONFIG_MA_TOUCH_TRACE /* bench builds only (D-15): release builds carry no touch tracing */
 static volatile uint32_t s_tch_downs, s_tch_events, s_tch_evq_full;
 static uint32_t s_tch_taps, s_tch_fwd, s_tch_card, s_tch_chip, s_tch_ignored, s_tch_log_sum;
 static uint8_t s_tch_last_state, s_tch_last_stage;
+#define TCH(stmt) do { stmt; } while (0)
+#else
+#define TCH(stmt) ((void)0)
+#endif
 
 /* LVGL task only */
 static lv_obj_t *s_eye[2];
@@ -263,6 +269,20 @@ bool ma_face_card_open(void)
     return ma_face_overlay_card_is_open();
 }
 
+void ma_face_consent_set(bool open)
+{
+    if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+        return;
+    }
+    s_pend_consent = open ? 1 : 0;
+    xSemaphoreGive(s_mutex);
+}
+
+bool ma_face_consent_open(void)
+{
+    return ma_face_overlay_consent_is_open();
+}
+
 bool ma_face_set_camera_dot(bool stream_open)
 {
     if (s_mutex == NULL || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
@@ -303,6 +323,7 @@ typedef struct {
     int dot;   /* -1 none */
     int stage; /* -1 none */
     bool look;
+    int consent; /* -1 none, 0 close, 1 open */
 } pend_t;
 
 /* LVGL task: the newest timer snapshot, once per change. */
@@ -313,6 +334,7 @@ static bool take_timers(ma_face_timers_t *out, pend_t *p)
     p->dot = -1;
     p->stage = -1;
     p->look = false;
+    p->consent = -1;
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(5)) != pdTRUE) {
         return false;
     }
@@ -320,6 +342,8 @@ static bool take_timers(ma_face_timers_t *out, pend_t *p)
     p->dot = s_pend_dot;
     p->stage = s_pend_stage;
     p->look = s_pend_look;
+    p->consent = s_pend_consent;
+    s_pend_consent = -1;
     s_pend_close_card = false;
     s_pend_dot = -1;
     s_pend_stage = -1;
@@ -1145,17 +1169,17 @@ static void touch_observer_cb(const display_service_touch_snapshot_t *snap, void
     (void)ctx;
     const bool pressed = (snap != NULL && snap->count > 0);
     if (pressed && !s_rec.down) {
-        s_tch_downs++;
+        TCH(s_tch_downs++);
     }
     const int16_t x = pressed ? (int16_t)snap->points[0].x : 0;
     const int16_t y = pressed ? (int16_t)snap->points[0].y : 0;
     ma_touch_evt_t e =
         ma_touch_rec_feed_face(&s_rec, pressed, x, y, lv_tick_get(), ma_face_strip_wanted());
     if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) >= 8) {
-        s_tch_evq_full++;
+        TCH(s_tch_evq_full++);
     }
     if (e != MA_TOUCH_NONE && (uint8_t)(s_evq_w - s_evq_r) < 8) {
-        s_tch_events++;
+        TCH(s_tch_events++);
         s_evx[s_evq_w & 7] = s_rec.start_x;
         s_evy[s_evq_w & 7] = s_rec.start_y;
         s_evq[s_evq_w & 7] = (uint8_t)e;
@@ -1171,6 +1195,19 @@ static void process_touch(uint32_t now)
         const int32_t tx = s_evx[slot];
         const int32_t ty = s_evy[slot];
         s_evq_r++;
+        if (ma_face_overlay_consent_is_open()) {
+            /* D-13: while the prompt is open only a tap on one of its two buttons answers. Everything else
+             * (any other tap, a swipe, a strip gesture) is consumed here, before the card, chip and cancel paths. */
+            const ma_face_consent_hit_t hit = (e == MA_TOUCH_TAP) ? ma_face_consent_hit(tx, ty) : MA_FACE_CONSENT_HIT_NONE;
+            if (hit != MA_FACE_CONSENT_HIT_NONE) {
+                ma_face_overlay_consent_set(false, now); /* closed before the callback: a second tap cannot answer twice */
+                ma_face_cbs_t c = get_cbs();
+                if (c.on_consent != NULL) {
+                    c.on_consent(hit == MA_FACE_CONSENT_HIT_ALLOW, c.ctx);
+                }
+            }
+            continue;
+        }
         if (ma_face_screen_shown() && e != MA_TOUCH_TAP) {
             continue; /* an agent screen answers to a tap only: no strip, no card, no swipe */
         }
@@ -1188,17 +1225,17 @@ static void process_touch(uint32_t now)
             ma_face_strip_show(false, now);
             break;
         case MA_TOUCH_TAP:
-            s_tch_taps++;
-            s_tch_last_state = (uint8_t)s_state;
-            s_tch_last_stage = (uint8_t)s_stage;
+            TCH(s_tch_taps++);
+            TCH(s_tch_last_state = (uint8_t)s_state);
+            TCH(s_tch_last_stage = (uint8_t)s_stage);
             if (ma_face_overlay_card_is_open()) {
-                s_tch_card++;
+                TCH(s_tch_card++);
                 ma_face_overlay_card_set(false, now); /* any tap closes the card and is consumed */
                 break;
             }
             if (s_state != MA_FACE_RINGING && s_stage == MA_FACE_STAGE_ACTIVE &&
                 (!turn_running(s_state) || s_cur.prompt_n) && ma_face_overlay_chip_hit(tx, ty)) {
-                s_tch_chip++;
+                TCH(s_tch_chip++);
                 ma_face_strip_show(false, now);
                 ma_face_overlay_card_set(true, now);
                 break;
@@ -1209,11 +1246,11 @@ static void process_touch(uint32_t now)
                 ma_face_screen_shown()) {
                 ma_face_cbs_t c = get_cbs();
                 if (c.on_cancel_tap != NULL) {
-                    s_tch_fwd++;
+                    TCH(s_tch_fwd++);
                     c.on_cancel_tap(c.ctx);
                 }
             } else {
-                s_tch_ignored++;
+                TCH(s_tch_ignored++);
             }
             break;
         case MA_TOUCH_NONE:
@@ -1263,6 +1300,7 @@ static void fps_tick(uint32_t now)
                      (unsigned)(s_frames - s_win_frames), (unsigned)FPS_WINDOW_MS,
                      (unsigned)s_win_anim_ms, (unsigned)s_win_peak_anims);
         }
+#if CONFIG_MA_TOUCH_TRACE
         const uint32_t sum = s_tch_downs + s_tch_events + s_tch_evq_full + s_tch_taps;
         if (sum != s_tch_log_sum) { /* only when a touch happened in this window */
             s_tch_log_sum = sum;
@@ -1271,6 +1309,7 @@ static void fps_tick(uint32_t now)
                      (unsigned)s_tch_fwd, (unsigned)s_tch_card, (unsigned)s_tch_chip, (unsigned)s_tch_ignored,
                      (unsigned)s_tch_last_state, (unsigned)s_tch_last_stage);
         }
+#endif
         s_win_frames = s_frames;
         s_win_anim_ms = 0;
         s_win_peak_anims = 0;
@@ -1302,6 +1341,12 @@ static void tick_cb(lv_timer_t *t)
     }
     if (pend.close_card) {
         ma_face_overlay_card_set(false, now);
+    }
+    if (pend.consent >= 0) {
+        if (pend.consent > 0) {
+            ma_face_strip_show(false, now); /* the strip would sit over the buttons */
+        }
+        ma_face_overlay_consent_set(pend.consent > 0, now);
     }
     if (pend.dot >= 0) {
         ma_face_overlay_set_dot(pend.dot != 0);

@@ -28,9 +28,10 @@ menu "Mosaico presence (plan 04-19)"
     config MA_PRESENCE_BENCH_LUMA
         bool "Bench only: log a per-minute frame brightness summary (MALUMA)"
         default n
+        depends on MA_BENCH_BUILD
         help
             Logs the min, average and max of the per-frame mean brightness and the face hits once a minute,
             for camera bench work. Numbers only, but derived from frames, so release builds keep it off
-            (Phase 4 security audit T-04-51).
+            (Phase 4 security audit T-04-51; D-15 enforces it with `depends on MA_BENCH_BUILD`).
 
 endmenu

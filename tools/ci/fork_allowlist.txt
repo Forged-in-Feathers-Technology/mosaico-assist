@@ -60,6 +60,20 @@ components/http_server/frontend_source/src/components/ui/SavePanel.tsx
 components/http_server/frontend_source/src/pages/LlmPage.tsx
 components/http_server/frontend_source/dist/index.html.gz
 
+# Phase 5 plan 05-04 (D-01): unlicensed vendor assets removed from the SYSTEM image
+fatfs_image/system/.recovery/music/
+fatfs_image/system/.recovery/photos/
+fatfs_image/system/apps/flappybird/
+components/mosaic_ui/common/mosaic_app_modules.cmake
+components/mosaic_ui/CMakeLists.txt
+
+# Phase 5 release, flasher site, Ideas listing and build profiles
+.github/workflows/release.yml
+tools/release/
+web/
+mosaico-ideas.json
+tools/cmake/profiles/
+
 # Local-only project instructions; kept untracked through .git/info/exclude
 .claude/CLAUDE.md
 

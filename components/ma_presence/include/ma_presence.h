@@ -25,6 +25,7 @@ typedef struct {
     void (*on_publish)(bool occupied, void *ctx); /* OCCUPIED / CLEAR, once per transition */
     void (*on_wake)(void *ctx);                  /* a confirmed face after the wake gap: wake the screen, no sound */
     void (*on_clear)(void *ctx);                 /* the room cleared */
+    void (*on_consent)(bool ask, void *ctx);     /* true: show the on-device prompt, false: take it down (D-13) */
     void *ctx;
 } ma_presence_cbs_t;
 
@@ -48,7 +49,17 @@ void ma_presence_set_turn(bool in_turn);
 /* The Home Assistant control entity state; honoured only in mode HA by the core. Posts only. */
 void ma_presence_set_remote(bool on);
 
-/* off, wait, clear, occupied, nocam, error (static string). */
+/*
+ * The on-device answer to the camera prompt: Allow (true) or Deny (false). For the tap path ONLY (D-19): the
+ * stored grant is written from nothing but this call, so no code on the network side (web page, Home Assistant,
+ * POST /api/ha) may ever call it. Posts and returns; ignored unless a prompt is pending and visible.
+ */
+void ma_presence_consent_answer(bool allow);
+
+/* The owner reports the prompt visible (true) or hidden (false); the 30 s answer window runs while visible. Posts. */
+void ma_presence_consent_shown(bool shown);
+
+/* off, wait, clear, occupied, nocam, error, ask, denied (static string). */
 const char *ma_presence_state_name(void);
 
 #ifdef __cplusplus

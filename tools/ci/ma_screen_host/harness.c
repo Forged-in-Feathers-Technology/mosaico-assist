@@ -143,6 +143,11 @@ static int run_arb(void)
                 return 2;
             }
             ma_arb_input(&a, cmd[0] == 'p' ? MA_ARB_IN_PRESS : MA_ARB_IN_TAP, t);
+        } else if (strcmp(cmd, "drop") == 0) {
+            if (sscanf(line, "%*s %u", &t) != 1) {
+                return 2;
+            }
+            ma_arb_screen_drop(&a, t);
         } else if (strcmp(cmd, "tick") == 0) {
             if (sscanf(line, "%*s %u", &t) != 1) {
                 return 2;

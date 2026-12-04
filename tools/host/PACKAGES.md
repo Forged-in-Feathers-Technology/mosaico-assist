@@ -56,6 +56,7 @@ Lock files and the command that installs each (run these only after approval):
 | container (firmware build) | `requirements.lock` | 3.10 | `python -m pip install --require-hashes --only-binary :all: -r requirements.lock` |
 | board host environment | `tools/host/requirements-board.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: --no-binary esptool -r tools/host/requirements-board.lock` |
 | HA host environment | `tools/host/requirements-ha.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: -r tools/host/requirements-ha.lock` |
+| Ideas host set (section 6) | `tools/host/requirements-ideas.lock` | 3.11 | `python -m pip install --require-hashes --only-binary :all: -r tools/ci/requirements-iris.lock -r tools/host/requirements-ideas.lock` |
 
 `--only-binary :all:` keeps pip from running any package's build code. The one exception is
 `esptool` 5.6.0, which PyPI publishes only as a source archive (no wheel; 5.7.0 is also
@@ -309,6 +310,29 @@ package install and approve it as such.
 
 The file also carries older versions for Python < 3.10 (aiohttp 3.10.11, zeroconf 0.136.2 and others).
 
+## 6. Ideas host environment (plan 05-14)
+
+Approved by the user on 2026-12-01 (plan 05-14 Task 2). Compiled with `uv pip compile tools/host/requirements-ideas.in -c tools/ci/requirements-iris.lock --exclude-newer 2026-11-10T00:00:00Z --python-version 3.11 --generate-hashes --only-binary :all:`; every hash was compared with the digests of the exact PyPI release (all match). Used only by `mosaico.py project package` and `project validate` on the author's machine, into `.local/venv-ideas` together with `tools/ci/requirements-iris.lock`; never in CI, never to upload. The system library `libraqm >= 0.9` comes from the distribution.
+
+Install command: `python -m pip install --require-hashes --only-binary :all: -r tools/ci/requirements-iris.lock -r tools/host/requirements-ideas.lock`
+
+| name | version | registry URL | source repository | upload date | seam verdict | wheel or sdist | hash source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| freetype-py | 2.5.1 | https://pypi.org/project/freetype-py/2.5.1/ | https://github.com/rougier/freetype-py | 2024-08-29 | SUS (unknown-downloads); new to this repository | wheel | uv index digests, all in PyPI JSON |
+| pillow | 11.3.0 | https://pypi.org/project/pillow/11.3.0/ | https://github.com/python-pillow/Pillow/releases | 2025-07-01 | SUS (unknown-downloads); upstream pins `<12`, so older than the container lock's Pillow | wheel | uv index digests, all in PyPI JSON |
+| jsonschema | 4.26.0 | https://pypi.org/project/jsonschema/4.26.0/ | https://github.com/python-jsonschema/jsonschema/blob/main/CHANGELOG.rst | 2026-01-07 | SUS (unknown-downloads); same version in the HA lock | wheel | uv index digests, all in PyPI JSON |
+| jsonschema-specifications | 2025.9.1 | https://pypi.org/project/jsonschema-specifications/2025.9.1/ | https://github.com/sponsors/Julian | 2025-09-08 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+| referencing | 0.37.0 | https://pypi.org/project/referencing/0.37.0/ | https://github.com/sponsors/Julian | 2025-10-13 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+| rpds-py | 2026.9.1 | https://pypi.org/project/rpds-py/2026.9.1/ | https://github.com/sponsors/Julian | 2026-10-04 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+| attrs | 26.1.0 | https://pypi.org/project/attrs/26.1.0/ | https://github.com/sponsors/hynek | 2026-03-19 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+| markdown-it-py | 4.2.0 | https://pypi.org/project/markdown-it-py/4.2.0/ | https://github.com/executablebooks/markdown-it-py | 2026-05-07 | SUS (unknown-downloads); same version in the board lock | wheel | uv index digests, all in PyPI JSON |
+| mdurl | 0.1.2 | https://pypi.org/project/mdurl/0.1.2/ | https://github.com/executablebooks/mdurl | 2022-08-14 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+| typing-extensions | 4.16.0 | https://pypi.org/project/typing-extensions/4.16.0/ | https://github.com/python/typing_extensions/issues | 2026-07-02 | dependency, not audited by the seam | wheel | uv index digests, all in PyPI JSON |
+
+Approval line: approved by the user, 2026-12-01 ("approved").
+
+After install, delete the wheel's bundled FreeType so freetype-py loads the system one: `rm .local/venv-ideas/lib/python3*/site-packages/freetype/libfreetype.so`. With the bundled copy, the system libraqm 0.10.4 / HarfBuzz 12 return garbage advances and `project package` fails with "Only horizontal text is supported" (found 2026-12-01).
+
 ## Approvals
 
 All answers were given by the user on 2026-11-24 at the two blocking-human checkpoints of
@@ -325,6 +349,7 @@ plan 01-04 (relayed by the orchestrator). Nothing was refused.
 | Follow-up: `.irisfw` packaging set (section 1b) | the vendor Iris runtime versions, hash-locked, installed into an isolated `--target` directory in the container, on `PYTHONPATH` for the packaging step only | `tools/ci/requirements-iris.lock`, 16 packages | approved (user, 2026-11-24, after the first build failed at `import aiohttp`) |
 | Task 2: npm set | esp-web-tools 10.5.2 and esptool-js 0.7.1 with the listed dependencies (section 4), integrity-checked, install scripts disabled | `dist.integrity` values of section 4 | approved |
 | Plan 04-01 Task 2: presence model set (component registry, for plan 04-19) | `espressif/human_face_detect` 0.5.2 with `espressif/esp-dl` 3.3.15 and `espressif/dl_fft` 0.8.0 (Espressif vendor namespace, spike 01 resolution) | resolved by the plan 04-19 `dependencies.lock`; nothing installed by 04-01 | approved by the user for plan 04-19, 2026-11-30 ("approved packages") |
+| Plan 05-14 Task 2: Ideas host set (section 6) | 10 packages, wheels only, hash-locked, isolated venv under `.local` | `tools/host/requirements-ideas.lock`, 255 hash lines | approved by the user, 2026-12-01 ("approved") |
 
 The approval covers the packages and hash sets listed here only. A later plan that adds a
 package or changes a hash must come back to this sheet.

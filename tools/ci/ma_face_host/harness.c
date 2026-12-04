@@ -23,6 +23,7 @@
  *                                     per part and "roof X1 Y1 X2 Y2 X3 Y3 W"
  *   harness chip N name:remaining:due ...   the chip text for N tracked timers (name may be empty)
  *   harness px FONT TEXT   width in px (ma_face_text_px)
+ *   harness consenthit X Y           "HIT allow|deny|none" (ma_face_consent_hit)
  *   harness card NAME K | ring RINGING GENERIC NAME | dot OPEN | doty MINUTES | clock SECONDS
  *   harness prompt                    stdin lines "M id kind" then a TAB and "request|prompt_text"; stdout per M:
  *                                     "ACCEPT|DROP id kind LAYOUT|- LABEL|- show_text" then a TAB and the held prompt_text
@@ -362,6 +363,11 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "doty") == 0 && argc == 3) {
         printf("%d\n", (int)ma_face_dot_y((uint32_t)strtoul(argv[2], NULL, 10)));
+        return 0;
+    }
+    if (strcmp(argv[1], "consenthit") == 0 && argc == 4) {
+        const ma_face_consent_hit_t h = ma_face_consent_hit(atoi(argv[2]), atoi(argv[3]));
+        printf("HIT %s\n", h == MA_FACE_CONSENT_HIT_ALLOW ? "allow" : h == MA_FACE_CONSENT_HIT_DENY ? "deny" : "none");
         return 0;
     }
     if (strcmp(argv[1], "clock") == 0 && argc == 3) {

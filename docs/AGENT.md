@@ -116,10 +116,12 @@ these two cases are outside what it can block:
 
 Do not expose such entities to the dedicated user.
 
-Anyone on your network can open the device web page and change the switches. That includes the
-presence setting: someone on your network can turn the camera on. The red dot then shows on the
-screen, and no image leaves the device, but keep the device on a network you trust. A confirmation
-on the device before a remote change turns the camera on is planned for Phase 5.
+The device web page has no login (it is unauthenticated): anyone on your network can open it and
+change the switches, so it belongs on a network you trust. That includes the presence setting, but
+a remote change can no longer start the camera by itself: the device asks on its own screen first,
+and the camera starts only after you tap Allow there. The prompt waits 30 seconds; no answer counts
+as Deny, and the camera then stays off until presence is set to Off and back on. Off resets the
+consent. While the camera runs a red dot shows on the screen, and no image leaves the device.
 
 ## What the agent cannot do
 

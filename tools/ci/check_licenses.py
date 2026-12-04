@@ -20,8 +20,8 @@ Compares LICENSES.md with dependencies.lock and fails (exit 1, one
   unknown-status  a row whose licence starts with UNKNOWN does not say so in the
                   redistribution status (it must start with UNKNOWN too, so an
                   unknown licence is never presented as cleared)
-  question        the line recording whether the Espressif question was asked is
-                  missing or malformed
+  question        the line recording whether the Espressif question was asked (and
+                  answered: `asked D, replied D`) is missing or malformed
 
 Matching is by exact component name and exact version, case sensitive, so
 espressif/esp-sr never satisfies espressif/esp-sr-models and a version bump in the lock
@@ -42,8 +42,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = ("component", "version", "licence", "source of the statement", "redistribution status")
+_DATE = r"\d{4}-\d{2}-\d{2}"
+# Three forms: `not asked as of D`, `asked D`, `asked D, replied D`. A reply date never
+# stands without the asked date it answers.
 QUESTION_RE = re.compile(
-    r"^Espressif question status: (?:not asked as of|asked) \d{4}-\d{2}-\d{2}\s*$", re.MULTILINE)
+    r"^Espressif question status: (?:not asked as of %s|asked %s(?:, replied %s)?)\s*$"
+    % (_DATE, _DATE, _DATE), re.MULTILINE)
+REPLIED_RE = re.compile(
+    r"^Espressif question status: asked %s, replied %s\s*$" % (_DATE, _DATE), re.MULTILINE)
 NOT_IN_LOCK_RE = re.compile(r"^(?P<version>.*?)\s*\[not-in-lock:\s*(?P<reason>.*?)\s*\]\s*$")
 # Words that stand for "we do not know" and must therefore be written UNKNOWN.
 PLACEHOLDER_RE = re.compile(
@@ -152,7 +158,7 @@ def check(lock_path, licenses_path):
         errors.append(violation(
             name, 0, "question",
             "missing line `Espressif question status: not asked as of YYYY-MM-DD` "
-            "(or `asked YYYY-MM-DD`)"))
+            "(or `asked YYYY-MM-DD`, or `asked YYYY-MM-DD, replied YYYY-MM-DD`)"))
 
     seen = {}
     matched = set()

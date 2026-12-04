@@ -140,6 +140,11 @@ ma_face_stage_t ma_face_overlay_stage(void);
 /* True while the face must not draw or animate: DOT_ONLY from the start, OFF once its fade has ended. */
 bool ma_face_overlay_stage_pauses_face(void);
 
+/* The camera consent prompt (plan 05-08, D-13): 8 objects on the top layer, above the stage cover and below the
+ * chip and the camera dot, built on open and deleted on close. Opening closes the timer card. */
+void ma_face_overlay_consent_set(bool open, uint32_t now_ms);
+bool ma_face_overlay_consent_is_open(void);
+
 /* ---- ma_face_screen.c: the agent screen renderer (plan 04-17, LVGL task only except where noted) ---- */
 
 /* Remember the session and the face screen the renderer returns to. Call once the face screen exists. */

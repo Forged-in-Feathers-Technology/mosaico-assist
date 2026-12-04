@@ -178,3 +178,11 @@ CONFIG_APP_CLAW_LUA_MODULE_IMAGE=n
 # esp-dl) the -Og image overflowed main_app (0x7d0000 = 8,192,000 B) by 920,272 B, and the
 # partition layout is fixed (Vibe Mode contract). User decision 2026-11-30.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# Plan 05-04 (D-03): the audio player is used for TTS and announcements only (audio_playback.c
+# calls no video or .m3u8 API; plain http(s) and file:// stay on). esp_hls_stream carries
+# LicenseRef-Espressif-Proprietary headers (LICENSES.md), so HLS input and the video path
+# (esp_video_codec, esp_video_render, gmf_video) leave the build; dependencies.lock loses
+# those entries and gains none.
+# CONFIG_ESP_PLAYER_ENABLE_HLS_IO is not set
+# CONFIG_ESP_PLAYER_ENABLE_VIDEO is not set

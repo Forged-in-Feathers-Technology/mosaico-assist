@@ -234,6 +234,16 @@ class UnknownDiscipline(unittest.TestCase):
         text = table(*ROWS.values(), question="Espressif question status: asked\n")
         self.assertEqual(rules(run(LOCK, text)), ["question"])
 
+    def test_question_line_accepts_asked_and_replied(self):
+        text = table(*ROWS.values(),
+                     question="Espressif question status: asked 2026-12-02, replied 2026-12-10\n")
+        self.assertEqual(run(LOCK, text), [])
+
+    def test_question_line_rejects_a_reply_without_an_asked_date(self):
+        for line in ("replied 2026-12-10", "asked 2026-12-02, replied soon", "asked, replied 2026-12-10"):
+            text = table(*ROWS.values(), question="Espressif question status: %s\n" % line)
+            self.assertEqual(rules(run(LOCK, text)), ["question"], line)
+
 
 class CommandLine(unittest.TestCase):
     def run_cli(self, lock_text, licences_text):
